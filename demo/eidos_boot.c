@@ -185,6 +185,27 @@ static int g_ps4_gpu_snapshot_flat;
 static int g_ps4_gpu_native;
 static unsigned g_ps4_gpu_native_reported;
 static int g_ps4_gpu_snapshot_reported;
+typedef enum BootPs4NativeState {
+    PS4_NATIVE_DISABLED,
+    PS4_NATIVE_SNAPSHOT_UNAVAILABLE,
+    PS4_NATIVE_CAPTURE_ACTIVE,
+    PS4_NATIVE_UNSUPPORTED_FEATURE,
+    PS4_NATIVE_BACKDROP_ACTIVE,
+    PS4_NATIVE_GPU_FRAME_UNAVAILABLE,
+    PS4_NATIVE_SCREEN_HIDDEN,
+    PS4_NATIVE_RECORD_FAILED,
+    PS4_NATIVE_COMPOSITE_FAILED,
+    PS4_NATIVE_SUBMITTED,
+    PS4_NATIVE_STATE_COUNT
+} BootPs4NativeState;
+typedef struct BootPs4NativeTelemetry {
+    unsigned long long frames;
+    unsigned long long count[PS4_NATIVE_STATE_COUNT];
+    int last_state;
+    unsigned transitions_reported;
+    unsigned long long cpu_fallback_submitted;
+} BootPs4NativeTelemetry;
+static BootPs4NativeTelemetry g_ps4_native_telemetry = { 0, { 0 }, -1, 0, 0 };
 #define PS4_GPU_SNAPSHOT_VERTEX_CAPACITY 32768u
 static EidosPs4SnapshotVertex
     g_ps4_gpu_snapshot_vertices[PS4_GPU_SNAPSHOT_VERTEX_CAPACITY];
@@ -1333,6 +1354,58 @@ static void boot_ps4_video_failure(const char *stage, int result)
     g_ps4_video_ready = 0;
 }
 
+static const char *boot_ps4_native_state_name(BootPs4NativeState state)
+{
+    static const char *const names[PS4_NATIVE_STATE_COUNT] = {
+        "disabled", "snapshot-unavailable", "capture-fallback",
+        "unsupported-feature", "backdrop-fallback", "gpu-frame-unavailable",
+        "screen-hidden", "record-failed", "composite-failed", "submitted"
+    };
+    return state < PS4_NATIVE_STATE_COUNT ? names[state] : "invalid";
+}
+
+static void boot_ps4_native_note(BootPs4NativeState state, int detail)
+{
+    BootPs4NativeTelemetry *t = &g_ps4_native_telemetry;
+
+    t->frames++;
+    t->count[state]++;
+    /* Reasons partition submitted frames; fallback is a separate total.
+     * Disabled compatibility operation is not a requested-native fallback. */
+    if (state != PS4_NATIVE_DISABLED && state != PS4_NATIVE_SUBMITTED) {
+        t->cpu_fallback_submitted++;
+    }
+    if (t->last_state != (int)state && t->transitions_reported < 16u) {
+        if (detail != 0) {
+            fprintf(stderr, "PS4 native renderer: %s (detail 0x%x)\n",
+                    boot_ps4_native_state_name(state), (unsigned)detail);
+        } else {
+            fprintf(stderr, "PS4 native renderer: %s\n",
+                    boot_ps4_native_state_name(state));
+        }
+        t->transitions_reported++;
+    }
+    t->last_state = (int)state;
+    if ((t->frames % 600u) == 0u) {
+        fprintf(stderr,
+                "PS4 native renderer summary: frames=%llu submitted=%llu "
+                "snapshot=%llu capture=%llu unsupported=%llu backdrop=%llu "
+                "gpu2d=%llu hidden=%llu record-fail=%llu composite-fail=%llu "
+                "cpu-fallback=%llu disabled=%llu\n",
+                t->frames, t->count[PS4_NATIVE_SUBMITTED],
+                t->count[PS4_NATIVE_SNAPSHOT_UNAVAILABLE],
+                t->count[PS4_NATIVE_CAPTURE_ACTIVE],
+                t->count[PS4_NATIVE_UNSUPPORTED_FEATURE],
+                t->count[PS4_NATIVE_BACKDROP_ACTIVE],
+                t->count[PS4_NATIVE_GPU_FRAME_UNAVAILABLE],
+                t->count[PS4_NATIVE_SCREEN_HIDDEN],
+                t->count[PS4_NATIVE_RECORD_FAILED],
+                t->count[PS4_NATIVE_COMPOSITE_FAILED],
+                t->cpu_fallback_submitted,
+                t->count[PS4_NATIVE_DISABLED]);
+    }
+}
+
 /* Transitional presentation path for validating the actual game frame on
  * VideoOut. It composes both DS engines at 256x192, uploads them as a 512x192
  * atlas and samples that atlas into the native 1080p GNM render target. The
@@ -1345,6 +1418,8 @@ static void boot_render_ps4(void *user, u8 *top, u8 *bottom)
     uint32_t snapshot_vertex_count = 0;
     int have_snapshot_vertices = 0;
     int gpu_composed = 0;
+    BootPs4NativeState native_state = PS4_NATIVE_DISABLED;
+    int native_detail = 0;
     const int capture_active = (bw_io_read32(G2D_HW_DISPCAPCNT) & 0x80000000u) != 0;
     int result;
 
@@ -1390,13 +1465,26 @@ static void boot_render_ps4(void *user, u8 *top, u8 *bottom)
         cursor_x = g_ps4_input.cursor_x;
         cursor_y = g_ps4_input.cursor_y;
     }
-    if (g_ps4_gpu_native && snapshot != NULL && !capture_active &&
-        snapshot->unsupported == 0 && !snapshot->backdrop.valid) {
+    if (g_ps4_gpu_native && snapshot == NULL) {
+        native_state = PS4_NATIVE_SNAPSHOT_UNAVAILABLE;
+    } else if (g_ps4_gpu_native && capture_active) {
+        native_state = PS4_NATIVE_CAPTURE_ACTIVE;
+    } else if (g_ps4_gpu_native && snapshot->unsupported != 0) {
+        native_state = PS4_NATIVE_UNSUPPORTED_FEATURE;
+        native_detail = (int)snapshot->unsupported;
+    } else if (g_ps4_gpu_native && snapshot->backdrop.valid) {
+        native_state = PS4_NATIVE_BACKDROP_ACTIVE;
+    } else if (g_ps4_gpu_native) {
         const G2dGpuFrame *frame = g2d_gpu_frame(0);
-        const int visible = frame != NULL && frame->valid && frame->l3_on &&
+        const int frame_ready = frame != NULL && frame->valid && frame->l3_on;
+        const int visible = frame_ready &&
             ((g_ps4_input.presentation_mode == EIDOS_PS4_PRESENT_BOTH) ||
              ((int)g_ps4_input.presentation_mode == frame->screen));
-        if (visible) {
+        if (!frame_ready) {
+            native_state = PS4_NATIVE_GPU_FRAME_UNAVAILABLE;
+        } else if (!visible) {
+            native_state = PS4_NATIVE_SCREEN_HIDDEN;
+        } else {
             EidosPs4TextureUploadStats upload;
             unsigned long long start;
             const u32 width = g_ps4_input.presentation_mode == EIDOS_PS4_PRESENT_BOTH ? 768u : 1440u;
@@ -1410,6 +1498,9 @@ static void boot_render_ps4(void *user, u8 *top, u8 *bottom)
                     g_ps4_video, frame, top, bottom, cursor_x, cursor_y,
                     g_ps4_input.presentation_mode);
                 eidos_prof_end(EIDOS_PROF_PS4_REC2D, start);
+            } else {
+                native_state = PS4_NATIVE_RECORD_FAILED;
+                native_detail = result;
             }
             if (result == 0) {
                 gpu_composed = 1;
@@ -1421,9 +1512,15 @@ static void boot_render_ps4(void *user, u8 *top, u8 *bottom)
                             (unsigned long long)upload.uploaded_bytes);
                     g_ps4_gpu_native_reported |= 1u;
                 }
-            } else if ((g_ps4_gpu_native_reported & 2u) == 0) {
-                fprintf(stderr, "PS4: native 3D/2D composition failed (%d); using CPU reference\n", result);
-                g_ps4_gpu_native_reported |= 2u;
+            } else {
+                if (native_state != PS4_NATIVE_RECORD_FAILED) {
+                    native_state = PS4_NATIVE_COMPOSITE_FAILED;
+                    native_detail = result;
+                }
+                if ((g_ps4_gpu_native_reported & 2u) == 0) {
+                    fprintf(stderr, "PS4: native 3D/2D composition failed (%d); using CPU reference\n", result);
+                    g_ps4_gpu_native_reported |= 2u;
+                }
             }
         }
     }
@@ -1462,6 +1559,10 @@ static void boot_render_ps4(void *user, u8 *top, u8 *bottom)
         boot_ps4_video_failure("flip submission", result);
         return;
     }
+    if (gpu_composed) {
+        native_state = PS4_NATIVE_SUBMITTED;
+    }
+    boot_ps4_native_note(native_state, native_detail);
     (void)user;
 }
 #endif

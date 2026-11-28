@@ -24,7 +24,7 @@ class BootHarness(unittest.TestCase):
         self.root = Path(self.temp.name).resolve()
         self.data = self.root / "data"
         (self.data / "a").mkdir(parents=True)
-        (self.root / "arm9_dec.bin").touch()
+        (self.root / "arm9_dec.bin").write_bytes(b"\0")
         self.env = os.environ.copy()
         self.env["EIDOS_TEST_ALLOWED_ROOT"] = self.root.as_posix()
         for name in ("EIDOS_HOME", "EIDOS_USER_DIR", "BW_SAVE_DIR", "EIDOS_SETTINGS", "EIDOS_MODS_DIR"):
@@ -76,6 +76,18 @@ class BootHarness(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("audio check failed", result.stdout + result.stderr)
 
+    def test_partial_boot_extract_fails(self):
+        arm9 = self.root / "arm9_dec.bin"
+        for contents in (None, b""):
+            arm9.unlink(missing_ok=True)
+            if contents is not None:
+                arm9.write_bytes(contents)
+            for harness in ("boot_run.cmake", "boot_scenario.cmake"):
+                with self.subTest(contents=contents, harness=harness):
+                    result = self.run_boot(harness, "ok", "-DLP64=1")
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertNotIn("SKIPPED:", result.stdout + result.stderr)
+
     def test_ctest_skip_does_not_mask_a_failed_child(self):
         def ctest(mode, data):
             self.env["EIDOS_TEST_BOOT_MODE"] = mode
@@ -92,7 +104,7 @@ class BootHarness(unittest.TestCase):
         result = ctest("skip_marker_error", self.data.as_posix())
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("***Skipped", result.stdout + result.stderr)
-        result = ctest("ok", (self.root / "missing-data").as_posix())
+        result = ctest("ok", (self.root / "absent" / "data").as_posix())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("***Skipped", result.stdout + result.stderr)
 
@@ -101,7 +113,16 @@ class BootHarness(unittest.TestCase):
         command = [sys.executable, str(HERE / "boot_name_cursor.py"),
                    "--boot", args.boot, "--data", str(self.data)]
 
-        # A different cartridge is inapplicable before any executable runs.
+        # Check each preflight verdict before any executable can run.
+        missing = subprocess.run([*command[:-1], str(self.root / "absent" / "data")],
+                                 env=self.env, text=True, capture_output=True, timeout=30)
+        self.assertEqual(missing.returncode, 77, missing.stdout + missing.stderr)
+        for contents in (None, b"truncated", b"\0" * 16):
+            if contents is not None:
+                (self.root / "header.bin").write_bytes(contents)
+            broken = subprocess.run(command, env=self.env, text=True, capture_output=True, timeout=30)
+            self.assertNotIn(broken.returncode, (0, 77), broken.stdout + broken.stderr)
+
         (self.root / "header.bin").write_bytes(b"\0" * 12 + b"IRBO")
         skipped = subprocess.run(command, cwd=self.root, env=self.env, text=True,
                                  capture_output=True, timeout=30)
@@ -110,12 +131,19 @@ class BootHarness(unittest.TestCase):
         # A known White cartridge with a failed or incomplete child is a
         # failure, even if the child writes a skip-like diagnostic.
         (self.root / "header.bin").write_bytes(b"\0" * 12 + b"IRAO")
-        for mode in ("error_after", "missing", "skip_marker_error"):
+        for mode, message in (("error_after", "game run failed (exit 42)"),
+                              ("missing", "game run failed (exit 0)"),
+                              ("skip_marker_error", "game run failed (exit 42)"),
+                              ("asan", "game run failed (exit 0)"),
+                              ("ubsan", "game run failed (exit 0)"),
+                              ("wrong_cart", "game run reported an unexpected cartridge"),
+                              ("ok", "eidos_boot_frame3190.png")):
             with self.subTest(mode=mode):
                 self.env["EIDOS_TEST_BOOT_MODE"] = mode
                 result = subprocess.run(command, cwd=self.root, env=self.env, text=True,
                                         capture_output=True, timeout=30)
                 self.assertNotIn(result.returncode, (0, 77), result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
 
 
 if __name__ == "__main__":

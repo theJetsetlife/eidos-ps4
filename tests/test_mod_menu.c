@@ -295,6 +295,8 @@ static void clean_tree(void)
         T_MOD_B "/eidos_mod.txt",
         T_MOD_C "/eidos_mod.txt",
         T_MOD_D "/eidos_mod.txt",
+        T_ROOT "/mods/zeta/eidos_mod.txt",
+        T_ROOT "/mods/notamod.txt",
         T_SAVE "/mods.ini",
         T_SAVE "/mods.ini.tmp",
         T_MODS "/loose.txt",
@@ -304,6 +306,8 @@ static void clean_tree(void)
         T_MODS "/alpha/settings.ini.tmp"
     };
     static const char *const dirs[] = {
+        T_ROOT "/mods/zeta",
+        T_ROOT "/mods",
         T_MODS "/alpha",
         T_MODS "/left-over",
         T_MODS,
@@ -463,6 +467,13 @@ int main(void)
     u32 index;
     int i;
 
+    /* Exercise the installed-folder default under this fixture even when
+     * the process that launched the test has a personal mod override. */
+#ifdef _WIN32
+    BW_REQUIRE("clear mod directory override", _putenv_s("EIDOS_MODS_DIR", "") == 0);
+#elif !defined(EIDOS_PLATFORM_PS4)
+    BW_REQUIRE("clear mod directory override", unsetenv("EIDOS_MODS_DIR") == 0);
+#endif
     bw_set_save_dir(T_SAVE);
     bw_mod_savedata_set_save(T_SAVE_NAME);
     clean_tree();

@@ -458,6 +458,23 @@ static void test_objs(void)
     render(NULL);
     BW_CHECK_EQ("bitmap OBJ alpha 7 flagged", g_flags[0] & G2D_HW_UNSUP_BITMAP_OBJ,
                 G2D_HW_UNSUP_BITMAP_OBJ);
+
+    /* Affine bitmap OBJ: identity in a double-size canvas, then 2x scale. */
+    vram_fill(0x06400000u, 0, 0x200u);
+    vram16(0x06400000u, (u16)(0x8000u | GREEN));
+    vram16(0x06400000u + 7u * 2u, (u16)(0x8000u | BLUE));
+    oam_affine(0, 5, 256, 0, 0, 256);
+    oam_set(0, 4, (u16)(0x0F00u | 80u), (u16)(80u | (5u << 9)),
+            (u16)(15u << 12));
+    render(NULL);
+    BW_CHECK_EQ("affine bitmap not flagged", g_flags[0] & G2D_HW_UNSUP_BITMAP_OBJ, 0u);
+    BW_CHECK_EQ("affine bitmap double-size margin", rgb_of(g_top, 83, 84), C_RED);
+    BW_CHECK_EQ("affine bitmap left edge", rgb_of(g_top, 84, 84), C_GREEN);
+    BW_CHECK_EQ("affine bitmap right edge", rgb_of(g_top, 91, 84), rgb5(0, 0, 31));
+    oam_affine(0, 5, 128, 0, 0, 128);
+    render(NULL);
+    BW_CHECK_EQ("affine bitmap 2x left", rgb_of(g_top, 80, 80), C_GREEN);
+    BW_CHECK_EQ("affine bitmap 2x right", rgb_of(g_top, 94, 80), rgb5(0, 0, 31));
 }
 
 /* BG0 red everywhere at priority 0, BG1 green everywhere at priority 1. */

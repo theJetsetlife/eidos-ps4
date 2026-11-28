@@ -2143,3 +2143,89 @@ The compositor passed 176 synthetic and 17 White asset checks. A damaged
 title or sprite archive in an existing extraction now fails the asset check.
 The Orbis ELF linked. Console output and the reported menu and starter
 symptoms still require separate evidence.
+
+## 2026-11-28 — Native renderer activation and fallback telemetry
+
+The objective describes a latest hardware run with zero `ps4rec3d` and
+`ps4rec2d` counters and no activation message. The local file inspected at
+`/home/majorxghost/Documents/EIDOS_LOG.txt` is an older run ending at frame
+3600, without those counters or current provenance. It cannot establish
+activation in the latest run; the earlier user-facing claim that the latest
+run never enabled native rendering was too strong.
+
+The PS4 frame driver now records one categorized renderer outcome after each
+successful flip. It distinguishes disabled operation, unavailable snapshots,
+display capture, unsupported snapshot features, enhanced backdrops, missing
+GPU 2D exports, hidden physical screens, 3D recording failures, 2D composite
+failures and successful native submissions. Successful CPU fallbacks have a
+separate total, incremented for every requested-native fallback reason;
+disabled compatibility operation is excluded. State changes are limited to
+sixteen messages per run and aggregate counts are emitted every 600 successful
+presentation submissions. A native frame is counted as
+submitted only after `eidos_ps4_video_present` succeeds, rather than when
+commands are merely recorded.
+
+The inherited Black/White and boot-verdict batch remains uncommitted. Its
+eight synthetic boot-harness tests pass with the exact CTest skip expression.
+The optimized official Orbis build links against the clean explicit Aletheia
+checkout at `995615a30f1b1d47109d435a7cb355983ec32e18`; the resulting ELF
+SHA-256 is `aadc872734f20e884f98915544a9e2248c3bb84f727af97407500e1d4d06f684`.
+No package or console execution was performed for this telemetry batch.
+
+### Dependency selection follow-up
+
+PS4 configuration now rejects an off-pin, dirty, or unverifiable Aletheia
+checkout by default. `EIDOS_PS4_ALLOW_UNVERIFIED_ALETHEIA=ON` is an explicit
+development override and emits a warning. Host configuration retains its
+existing warning behavior. Export stamps alone do not satisfy PS4 verification.
+Script-mode checks accepted the clean `995615a` checkout and rejected the
+dirty `f15bb66` checkout. The latter remains untouched.
+
+The pin includes character/palette payload accessors used by battle gauges
+and command buttons (commit `995615a`), plus native sound argument and voice
+handle corrections (`778cd9e`, `49ad8db`). These establish material dependency
+differences, but do not prove the cause of the reported starter silhouettes.
+
+The actual Orbis regeneration accepted the clean dependency guard after
+restoring `SCE_ORBIS_SDK_DIR=/tmp/eidos-orbis-sdk-zvjgnvre`. Build session
+16133 is still running at this checkpoint; output is redirected to
+`/tmp/eidos-current-orbis.log`. Poll that session before restarting any build.
+The older `/tmp/eidos-audio-run/starter2/sheet.png` only depicts the bedroom,
+so those captures do not test starter selection. Source tracing reaches
+`PSEL_CreateUnits` -> `POKEGRA_RegisterPalette` ->
+`CLACT_RegisterPaletteEx` -> `CLACT_TransferPaletteData`; inspect the transfer
+and native palette proxy next. The scene's fade source accessor already
+resolves the serialized palette offset on LP64.
+
+Follow-up inspection confirms `CLACT_TransferPaletteData` copies the three
+serialized scalar words into a native `PaletteData`, resolves the raw offset,
+and passes that native descriptor to `NNSi_G2dLoadVramResourceBySel`. The
+consumer's three u32 fields followed by `uptr` match that native layout.
+No missing pointer widening was established at this boundary. The existing
+White asset compositor check passes 17 checks (title and a 16-OAM-entry pose);
+it does not exercise PSEL registration or starter selection. Continue with
+runtime palette contents and OAM palette selection in the actual PSEL scene.
+
+### Starter-selection reproduction and affine bitmap OBJ correction
+
+A fresh host run reached the real starter-selection overlay by opening the
+gift box.  The selected Tepig rendered as an opaque brown/grey square while
+the side choices appeared as silhouettes, reproducing the reported symptom
+without the PS4 backend.  Source tracing showed that PSEL intentionally swaps
+the selected creature from its normal actor to an affine, direct-colour
+bitmap OBJ while it moves and scales.  The shared hardware compositor
+explicitly skipped that OBJ class and marked it unsupported.
+
+The compositor now inverse-samples affine bitmap OBJs through their OAM
+matrix, including the DS double-size canvas and both bitmap OBJ mapping
+modes.  A synthetic test covers identity placement and 2x scaling; the full
+focused compositor test passes 183 checks with zero failures.  This is a
+shared renderer correction, not a scene-specific workaround.  Partially
+transparent bitmap OBJ blending remains unsupported and continues to set the
+fallback flag.
+
+The completed official Orbis build produced `eidos_boot.elf` with SHA-256
+`0810d0679ca59603e567ee6bb5ab9d2865898ab0431922609282969594e6dc7f` before
+the affine bitmap correction.  Rebuild it before packaging this checkpoint.
+The host campaign subsequently reached frame 12839 and faulted during a
+later story/map transition; that separate defect remains to be diagnosed.

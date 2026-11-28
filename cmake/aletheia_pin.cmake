@@ -11,7 +11,8 @@
 # This file reports, at configure time, when the checkout is not the pin:
 # either its HEAD is another commit, or its tracked files have uncommitted
 # changes.  Building against a newer checkout is a legitimate choice, so the
-# report is a warning and never an error, and the build proceeds.  The warning
+# host report is a warning and the build proceeds. PS4 builds require the
+# clean pin unless the explicit development override below is enabled. The warning
 # names the pin and the checkout, so a rename or a split in an aletheia lane
 # shows up as a deliberate update rather than a surprise.
 #
@@ -30,6 +31,32 @@ if(EIDOS_ALETHEIA_PIN_CHECKED)
     return()
 endif()
 set(EIDOS_ALETHEIA_PIN_CHECKED TRUE)
+
+# PS4 hardware results must identify the dependency actually validated here.
+# An export stamp alone cannot establish that exported files are unchanged.
+option(EIDOS_PS4_ALLOW_UNVERIFIED_ALETHEIA
+    "Allow a PS4 development build with an unverified Aletheia dependency" OFF)
+if(PS4 AND NOT EIDOS_PS4_ALLOW_UNVERIFIED_ALETHEIA)
+    find_package(Git REQUIRED)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${ALETHEIA_ROOT}" rev-parse HEAD
+        RESULT_VARIABLE _ps4_pin_rc OUTPUT_VARIABLE _ps4_pin_head
+        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${ALETHEIA_ROOT}"
+        status --porcelain --untracked-files=normal
+        RESULT_VARIABLE _ps4_dirty_rc OUTPUT_VARIABLE _ps4_dirty
+        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(NOT _ps4_pin_rc EQUAL 0 OR NOT _ps4_dirty_rc EQUAL 0
+       OR NOT _ps4_pin_head STREQUAL EIDOS_ALETHEIA_PIN OR _ps4_dirty)
+        message(FATAL_ERROR
+            "PS4 requires a clean Aletheia checkout at ${EIDOS_ALETHEIA_PIN}. "
+            "Selected ALETHEIA_ROOT=${ALETHEIA_ROOT}, HEAD=${_ps4_pin_head}. "
+            "Select the validated checkout explicitly with -DALETHEIA_ROOT=<path>. "
+            "For an intentional development experiment only, use "
+            "-DEIDOS_PS4_ALLOW_UNVERIFIED_ALETHEIA=ON.")
+    endif()
+elseif(PS4)
+    message(WARNING "PS4 dependency verification explicitly bypassed for development: ${ALETHEIA_ROOT}")
+endif()
 
 # tools/pinned_checkout.py exports the pin with `git archive`, so the copy is
 # a plain tree with no .git and rev-parse below cannot read it.  The tool

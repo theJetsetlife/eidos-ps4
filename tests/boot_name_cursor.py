@@ -9,6 +9,7 @@ settings, mods and saves live in a temporary directory.
 import argparse
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import tempfile
@@ -61,21 +62,32 @@ def check_frames(folder):
         if not condition:
             raise ValueError(message)
 
-    # White corner brackets move from A to B and then down to L. These
-    # sampled outer corners lie outside the letters and key highlights.
-    require(before(24, 232) > 550 and right(24, 232) < 200,
-            "selection cursor did not leave the A key")
-    require(right(55, 232) > before(55, 232) + 150,
-            "selection cursor did not move right to B")
-    require(down(55, 255) > right(55, 255) + 200,
-            "selection cursor did not move down to L")
+    # Each visible corner has two five-pixel strokes. The cursor expands
+    # slightly during its animation at the sampled frames.
+    def brackets(image, left, top, right, bottom):
+        for x, dx in ((left, 1), (right, -1)):
+            for y, dy in ((top, 1), (bottom, -1)):
+                for i in range(5):
+                    if image(x + i * dx, y) <= 520 or image(x, y + i * dy) <= 520:
+                        return False
+        return True
 
-    # The underscore blinks and advances with the entered characters.
-    require(before(80, 222) > right(80, 222) + 50,
-            "initial text cursor was not visible")
-    require(entered_b(93, 222) > down(93, 222) + 50 and
-            entered_l(107, 222) > down(107, 222) + 50,
-            "text cursor did not advance")
+    key_a, key_b, key_l = (23, 232, 40, 255), (38, 231, 57, 256), (38, 255, 57, 280)
+    require(brackets(before, *key_a) and not brackets(right, *key_a),
+            "selection brackets did not leave A")
+    require(brackets(right, *key_b) and not brackets(down, *key_b),
+            "selection brackets did not visit B")
+    require(brackets(down, *key_l), "selection brackets did not reach L")
+
+    # Compare the entire underscore with its blink-off frame. Only the
+    # active slot should brighten when a character is inserted.
+    for image, blink_off, active in ((before, right, 0), (entered_b, down, 1),
+                                     (entered_l, down, 2)):
+        for slot in range(3):
+            left = 79 + 14 * slot
+            require(all((image(x, 222) > blink_off(x, 222) + 50) == (slot == active)
+                        for x in range(left, left + 14)),
+                    f"text cursor did not occupy slot {active + 1} exclusively")
 
     def glyph(image, x):
         return tuple("".join("#" if image(x + dx, 210 + dy) > 500 else "."
@@ -84,10 +96,12 @@ def check_frames(folder):
     letter_b = ("####.", "#...#", "#...#", "#...#", "####.",
                 "#...#", "#...#", "#...#", "#...#", "####.")
     letter_l = ("#....",) * 9 + ("#####",)
-    require(glyph(entered_b, 83) == letter_b and glyph(entered_l, 83) == letter_b,
-            "the first selected character was not B")
-    require(glyph(entered_l, 97) == letter_l,
-            "the second selected character was not L")
+    blank = (".....",) * 10
+    for frame, name in zip((before, right, entered_b, down, entered_l),
+                           ((blank, blank), (blank, blank), (letter_b, blank),
+                            (letter_b, blank), (letter_b, letter_l))):
+        require((glyph(frame, 83), glyph(frame, 97)) == name,
+                "scripted input did not take the name from empty to B to BL")
 
 
 def main():
@@ -95,11 +109,20 @@ def main():
     parser.add_argument("--boot", required=True)
     parser.add_argument("--data", type=Path, required=True)
     args = parser.parse_args()
-    if not (args.data / "a").exists() or not (args.data.parent / "arm9_dec.bin").exists():
+    tree = args.data / "a"
+    arm9 = args.data.parent / "arm9_dec.bin"
+    header = args.data.parent / "header.bin"
+    if not any(path.exists() for path in (tree, arm9, header)):
         print("SKIPPED: game data and ARM9 image are required")
         return 77
-    header = args.data.parent / "header.bin"
-    if not header.is_file() or header.read_bytes()[12:16] != b"IRAO":
+    if not tree.is_dir() or not arm9.is_file() or not arm9.stat().st_size:
+        raise ValueError(f"incomplete game extraction at {args.data}")
+    with header.open("rb") as src:
+        src.seek(12)
+        code = src.read(4)
+    if not re.fullmatch(rb"[A-Z0-9]{4}", code):  # bw_rom_peek_code
+        raise ValueError(f"invalid cartridge code in {header}")
+    if code != b"IRAO":
         print("SKIPPED: this visual scenario requires English Pokemon White (IRAO)")
         return 77
 
@@ -120,7 +143,8 @@ def main():
                              stderr=subprocess.STDOUT, timeout=300, check=False)
         if (run.returncode != 0 or "eidos_boot: ran after 3400 frames" not in run.stdout or
                 any(marker in run.stdout for marker in
-                    ("CRASH:", "PANIC", "WATCHDOG:", "runtime error:"))):
+                    ("CRASH:", "PANIC", "WATCHDOG:", "AddressSanitizer",
+                     "UndefinedBehaviorSanitizer", "runtime error:"))):
             raise RuntimeError(f"game run failed (exit {run.returncode}):\n{run.stdout}")
         if "Pokemon White (IRAO)" not in run.stdout:
             raise RuntimeError(f"game run reported an unexpected cartridge:\n{run.stdout}")

@@ -884,12 +884,53 @@ static int apply_mosaic(Engine *e)
  * set) and then the OBJ's own rows.  The OBJ's alpha (attr2 bits 12-15):
  * 0 hides it; 15 is opaque; the values between blend it with what is
  * under it, which is not drawn: such an OBJ is drawn opaque and
- * G2D_HW_UNSUP_BITMAP_OBJ is set.  An affine bitmap OBJ is not drawn
- * either (the same flag).  The double 3D display (arm9 double3Ddisp.c:
+ * G2D_HW_UNSUP_BITMAP_OBJ is set.  Affine bitmap OBJs use the same
+ * inverse matrix sampling as tiled affine OBJs.  The double 3D display
+ * (arm9 double3Ddisp.c:
  * DOUBLE3DDISP_InitOam, twelve 64 x 64 OBJs over the screen, alpha 15,
  * 2D 256 dots) shows the other screen's 3D on the sub engine this way
  * every second frame.
  */
+static u32 bitmap_obj_addr(const Engine *e, u32 tile, u32 w, u32 x, u32 y)
+{
+    if (e->dispcnt & 0x40u) {
+        return tile * ((e->dispcnt & 0x400000u) ? 256u : 128u)
+             + (y * w + x) * 2u;
+    }
+    if (e->dispcnt & 0x20u) {
+        return (tile & 0x1Fu) * 0x10u + (tile & ~0x1Fu) * 0x80u
+             + (y * 256u + x) * 2u;
+    }
+    return (tile & 0x0Fu) * 0x10u + (tile & ~0x0Fu) * 0x80u
+         + (y * 128u + x) * 2u;
+}
+
+static int put_bitmap_obj_pixel(Engine *e, u32 sx, u32 sy, u32 prio, u16 c)
+{
+    size_t at;
+    G2dColor col;
+
+    if (sx >= SCREEN_W || sy >= SCREEN_H || (c & 0x8000u) == 0) {
+        return 0;
+    }
+    if (e->obj_rgb == NULL && (e->obj_rgb = (u8 *)calloc(SCREEN_PX, 3)) == NULL) {
+        return -1;
+    }
+    at = (size_t)sy * SCREEN_W + sx;
+    if (e->obj_index[at] != 0 && e->obj_prio[at] <= prio) {
+        return 0;
+    }
+    col = bgr555(c);
+    e->obj_index[at] = 1;
+    e->obj_src[at] = (u8)OBJ_SRC_DIRECT;
+    e->obj_prio[at] = (u8)prio;
+    e->obj_semi[at] = 0;
+    e->obj_rgb[at * 3u] = col.r;
+    e->obj_rgb[at * 3u + 1u] = col.g;
+    e->obj_rgb[at * 3u + 2u] = col.b;
+    return 0;
+}
+
 static int paint_bitmap_obj(Engine *e, u16 a0, u16 a1, u16 a2, u32 w, u32 h)
 {
     u32 tile = a2 & 0x3FFu, prio = ((u32)a2 >> 10) & 3u, alpha = (u32)a2 >> 12;
@@ -913,38 +954,47 @@ static int paint_bitmap_obj(Engine *e, u16 a0, u16 a1, u16 a2, u32 w, u32 h)
         }
         for (px = 0; px < w; px++) {
             u32 sx = (x0 + px) & 0x1FFu, rx = hf ? w - 1u - px : px, addr;
-            size_t at;
             u16 c;
-            G2dColor col;
 
             if (sx >= SCREEN_W) {
                 continue;
             }
-            if (e->dispcnt & 0x40u) {
-                addr = tile * ((e->dispcnt & 0x400000u) ? 256u : 128u) + (ry * w + rx) * 2u;
-            } else if (e->dispcnt & 0x20u) {
-                addr = (tile & 0x1Fu) * 0x10u + (tile & ~0x1Fu) * 0x80u + (ry * 256u + rx) * 2u;
-            } else {
-                addr = (tile & 0x0Fu) * 0x10u + (tile & ~0x0Fu) * 0x80u + (ry * 128u + rx) * 2u;
-            }
+            addr = bitmap_obj_addr(e, tile, w, rx, ry);
             c = bw_rd16(e->objv + addr % e->obj_size);
-            if ((c & 0x8000u) == 0) {
-                continue;
+            if (put_bitmap_obj_pixel(e, sx, sy, prio, c) != 0) {
+                return -1;
             }
-            at = (size_t)sy * SCREEN_W + sx;
-            /* as paint_obj: the lower priority value wins, a tie keeps the
-             * lower OAM index (painted first) */
-            if (e->obj_index[at] != 0 && e->obj_prio[at] <= prio) {
-                continue;
-            }
-            col = bgr555(c);
-            e->obj_index[at] = 1;
-            e->obj_src[at] = (u8)OBJ_SRC_DIRECT;
-            e->obj_prio[at] = (u8)prio;
-            e->obj_semi[at] = 0;
-            e->obj_rgb[at * 3u] = col.r;
-            e->obj_rgb[at * 3u + 1u] = col.g;
-            e->obj_rgb[at * 3u + 2u] = col.b;
+        }
+    }
+    return 0;
+}
+
+static int paint_affine_bitmap_obj(Engine *e, u16 a0, u16 a1, u16 a2,
+                                   u32 w, u32 h, const G2dAffine *m, int dbl)
+{
+    u32 tile = a2 & 0x3FFu, prio = ((u32)a2 >> 10) & 3u;
+    u32 alpha = (u32)a2 >> 12, cw, ch, ox, oy;
+    s32 half_cw, half_ch, half_w, half_h;
+
+    if (alpha == 0u) return 0;
+    if (alpha != 15u) e->unsup |= G2D_HW_UNSUP_BITMAP_OBJ;
+    g2d_obj_affine_size(w, h, dbl, &cw, &ch);
+    half_cw = (s32)(cw / 2u); half_ch = (s32)(ch / 2u);
+    half_w = (s32)(w / 2u); half_h = (s32)(h / 2u);
+    for (oy = 0; oy < ch; oy++) {
+        for (ox = 0; ox < cw; ox++) {
+            s32 tx, ty;
+            u32 sx = ((u32)a1 + ox) & 0x1FFu;
+            u32 sy = ((u32)a0 + oy) & 0xFFu;
+            u32 addr;
+            u16 c;
+
+            g2d_affine_map(m, (s32)ox - half_cw, (s32)oy - half_ch, &tx, &ty);
+            tx += half_w; ty += half_h;
+            if (tx < 0 || ty < 0 || (u32)tx >= w || (u32)ty >= h) continue;
+            addr = bitmap_obj_addr(e, tile, w, (u32)tx, (u32)ty);
+            c = bw_rd16(e->objv + addr % e->obj_size);
+            if (put_bitmap_obj_pixel(e, sx, sy, prio, c) != 0) return -1;
         }
     }
     return 0;
@@ -1041,7 +1091,17 @@ static int build_objs(Engine *e)
         h = g2d_obj_height(shape, (u32)a1 >> 14);
         if (mode == 3u) {
             if (affine) {
-                e->unsup |= G2D_HW_UNSUP_BITMAP_OBJ;
+                const u8 *grp = oam + (((u32)a1 >> 9) & 0x1Fu) * 32u;
+                G2dAffine m;
+
+                m.pa = (s16)bw_rd16(grp + 6);
+                m.pb = (s16)bw_rd16(grp + 14);
+                m.pc = (s16)bw_rd16(grp + 22);
+                m.pd = (s16)bw_rd16(grp + 30);
+                if (paint_affine_bitmap_obj(e, a0, a1, a2, w, h, &m,
+                                            (a0 & 0x200u) != 0) != 0) {
+                    return -1;
+                }
             } else if (paint_bitmap_obj(e, a0, a1, a2, w, h) != 0) {
                 return -1;
             }

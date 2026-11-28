@@ -13,16 +13,20 @@ static int in_test_root(const char *name, const char *root)
     return 0;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     static const char *names[] = {
         "EIDOS_HOME", "EIDOS_USER_DIR", "BW_SAVE_DIR", "EIDOS_SETTINGS", "EIDOS_MODS_DIR"
     };
     const char *root = getenv("EIDOS_TEST_ALLOWED_ROOT");
     const char *mode = getenv("EIDOS_TEST_BOOT_MODE");
+    const char *frames = "1";
+    int arg;
     size_t i;
 
     if (root == NULL || mode == NULL) return 90;
+    for (arg = 1; arg + 1 < argc; ++arg)
+        if (strcmp(argv[arg], "--frames") == 0) frames = argv[arg + 1];
     for (i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
         if (!in_test_root(names[i], root)) return 91;
     }
@@ -44,10 +48,12 @@ int main(void)
         puts("eidos_boot: DS address space identity-mapped");
     else
         puts("eidos_boot: DS address space on movable host blocks");
-    puts("eidos_boot: ran after 1 frames, 1 vblank interrupts");
+    puts(strcmp(mode, "wrong_cart") == 0 ? "eidos: Pokemon Black (IRBO)" : "eidos: Pokemon White (IRAO)");
+    printf("eidos_boot: ran after %s frames, %s vblank interrupts\n", frames, frames);
     puts(strcmp(mode, "wrong_overlay") == 0 ?
          "eidos_boot: resident overlays: 12" : "eidos_boot: resident overlays: 21 93");
     if (strcmp(mode, "panic") == 0) puts("bw-port: PANIC in test fixture");
     if (strcmp(mode, "ubsan") == 0) puts("fixture.c:1: runtime error: signed integer overflow");
+    if (strcmp(mode, "asan") == 0) puts("ERROR: AddressSanitizer: fixture fault");
     return strcmp(mode, "error_after") == 0 ? 42 : 0;
 }
