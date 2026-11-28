@@ -47,7 +47,9 @@ class RegressionVerdicts(unittest.TestCase):
     def test_missing_game_data_skips_only_asset_checks(self):
         missing = self.root / "empty" / "data"
         missing.mkdir(parents=True)
+        compose = self.registered_tests()["test_hwcompose_assets"]["command"][0]
         for executable, extra in ((args.armdata, ()), (args.bmap, ()),
+                                  (compose, ("--assets-only",)),
                                   (args.ui, ("--assets-only",))):
             with self.subTest(executable=executable):
                 result = self.run_test(executable, missing, *extra)
@@ -89,6 +91,17 @@ class RegressionVerdicts(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("FAIL map archive exists", result.stdout)
 
+    def test_compositor_rejects_missing_or_corrupt_title_in_a_game_tree(self):
+        compose = self.registered_tests()["test_hwcompose_assets"]["command"][0]
+        data = self.root / "game-data"
+        (data / "a").mkdir(parents=True)
+        for contents in (None, b"broken NARC"):
+            if contents is not None:
+                (data / "titledemo.narc").write_bytes(contents)
+            result = self.run_test(compose, data, "--assets-only")
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("FAIL title archive opens", result.stdout)
+
     if args.platform:
         def test_sdl_initialization_failure_is_not_a_pass(self):
             env = self.env.copy()
@@ -116,7 +129,7 @@ class RegressionVerdicts(unittest.TestCase):
 
     def test_ctest_registers_missing_data_as_skipped(self):
         tests = self.registered_tests()
-        for name in ("test_armdata_real", "test_bmap", "test_ui_kit_assets",
+        for name in ("test_armdata_real", "test_bmap", "test_hwcompose_assets", "test_ui_kit_assets",
                      "test_ui_kit_write_failure"):
             properties = {p["name"]: p["value"] for p in tests[name].get("properties", [])}
             self.assertEqual(properties.get("SKIP_RETURN_CODE"), 77, name)

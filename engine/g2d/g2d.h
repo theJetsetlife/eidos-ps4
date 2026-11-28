@@ -612,6 +612,10 @@ typedef struct G2dObjEntry {
     s32 x, y;
     u32 priority;      /* attr2 bits 10-11 */
     int semi;          /* attr0 bits 10-11 == 1: a semi-transparent OBJ   */
+    /* NULL, or the pose's colours themselves (bitmap OBJs, attr0 bits
+     * 10-11 == 3: direct colour from OBJ VRAM): width*height RGB8, read
+     * where the pose's index is not 0; `pal` is then unused. */
+    const u8 *rgb;
 } G2dObjEntry;
 
 #define G2D_SCREEN_WIDTH  256u
@@ -989,7 +993,7 @@ typedef struct G2dHwState {
 #define G2D_HW_UNSUP_BG_MODE      0x01u  /* BG mode 6 (large screen), 7   */
 #define G2D_HW_UNSUP_DISPLAY_MODE 0x02u  /* main memory display, or a     */
                                          /* VRAM display on the sub engine */
-#define G2D_HW_UNSUP_BITMAP_OBJ   0x04u  /* OBJ mode 3                    */
+#define G2D_HW_UNSUP_BITMAP_OBJ   0x04u  /* affine or blended bitmap OBJ  */
 #define G2D_HW_UNSUP_MOSAIC       0x08u  /* the mosaic bit on the 3D BG0  */
 #define G2D_HW_UNSUP_NO_3D        0x10u  /* BG0 is 3D but no 3D frame     */
 #define G2D_HW_UNSUP_CAPTURE_FIFO 0x20u  /* capture source B = main       */

@@ -2123,3 +2123,23 @@ official Orbis ELF also linked. These checks establish a host naming example,
 not complete keyboard behavior, battle completion, PS4 output, or performance.
 The multicell renderer still has separate native-layout candidates that need
 review. No package or physical-console test was made in this batch.
+
+## 2026-11-28 — Bitmap sprite and dual-screen regression audit
+
+Six pixel and feature assertions from Project-Holon/eidos `6b30aee` failed
+on the previous release renderer. Its test had required bitmap sprites to
+disappear. Integrated upstream's direct-colour sprite decoding and CPU
+composition. A host check lays out the twelve sprites from
+`DOUBLE3DDISP_InitOam`, compares all 49,152 pixels with an independently
+filled capture, checks the isolated sprite layer, swaps screens, and checks
+GPU export resumes on the next eligible frame. Affine and partially
+transparent bitmap sprites still have rendering limitations.
+
+The SDL GPU differential previously read only the main engine. An injected
+one-pixel error on the sub engine passed all four scenes. With both engines
+checked against their assigned physical screens, the same error failed all
+four. The unmodified host Vulkan run matched across eight screen comparisons.
+The compositor passed 176 synthetic and 17 White asset checks. A damaged
+title or sprite archive in an existing extraction now fails the asset check.
+The Orbis ELF linked. Console output and the reported menu and starter
+symptoms still require separate evidence.

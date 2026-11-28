@@ -49,9 +49,14 @@ static void setup(void)
     bw_wr16(pal, 0x7c00); /* blue backdrop */
     bw_wr16(pal + 2, 0x001f); /* red BG */
     bw_wr16(pal + 0x202, 0x03e0); /* green OBJ */
+    bw_wr16(pal + 0x400, 0x03e0); /* sub: green backdrop, magenta OBJ */
+    bw_wr16(pal + 0x602, 0x7c1f);
     for (unsigned i = 0; i < 16; ++i) vram16(0x06000020u + i * 2u, 0x1111);
     for (unsigned i = 0; i < 1024; ++i) vram16(0x06004800u + i * 2u, 1);
     for (unsigned i = 0; i < 16; ++i) vram16(0x06400000u + i * 2u, 0x1111);
+    for (unsigned i = 0; i < 16; ++i) vram16(0x06600000u + i * 2u, 0x1111);
+    bw_wr16(oam + 0x400, 36);
+    bw_wr16(oam + 0x402, 18);
     for (unsigned y = 0; y < H; ++y) {
         for (unsigned x = 0; x < W; ++x) {
             uint8_t *p = image3d + (y * W + x) * 4u;
@@ -62,32 +67,56 @@ static void setup(void)
     reg16(0x04000008u, 0);               /* BG0 3D, priority 0 */
     reg16(0x0400000au, (9u << 8) | 1u); /* BG1 priority 1 */
     reg32(0x04000000u, 0x10000u | 0x8u | 0x0300u);
-    reg32(0x04001000u, 0x10000u);
+    reg32(0x04001000u, 0x11000u);
 }
 
-static int compare(EidosGpu *gpu, const char *label)
+static int compare_screen(EidosGpu *gpu, const char *label, int slot, int screen)
 {
-    uint32_t flags[2], bad = 0;
-    int result = g2d_hw_render_dsmem(image3d, top, bottom, flags);
-    if (result != 0) return 1;
-    const G2dGpuFrame *f = g2d_gpu_frame(0);
-    if (f == NULL || !f->valid || eidos_gpu_2d_compose(gpu, f, gpu_pixels, -1) != 0) {
-        fprintf(stderr, "%s: GPU composition failed: %s\n", label, SDL_GetError());
+    static const uint8_t green[] = {0, 255, 0}, magenta[] = {255, 0, 255};
+    uint32_t bad = 0;
+    const G2dGpuFrame *f = g2d_gpu_frame(slot);
+    if (f == NULL || !f->valid || f->screen != screen) {
+        fprintf(stderr, "%s: engine %d did not export screen %d\n", label, slot, screen);
         return 1;
     }
-    const uint8_t *ref = f->screen == 0 ? top : bottom;
+    if (eidos_gpu_2d_compose(gpu, f, gpu_pixels, -1) != 0) {
+        fprintf(stderr, "%s: engine %d GPU composition failed: %s\n", label, slot, SDL_GetError());
+        return 1;
+    }
+    const uint8_t *ref = screen == 0 ? top : bottom;
+    if (slot == 1 && (memcmp(ref, green, 3) || memcmp(ref + (36u * W + 18u) * 4u, magenta, 3))) {
+        fprintf(stderr, "%s: sub screen lost its backdrop or sprite\n", label);
+        return 1;
+    }
     for (unsigned i = 0; i < PIXELS; ++i) {
         if (memcmp(ref + 4u * i, gpu_pixels + 4u * i, 4) != 0) {
             if (bad == 0) {
-                fprintf(stderr, "%s: first mismatch at (%u,%u): CPU %u,%u,%u,%u GPU %u,%u,%u,%u\n",
-                    label, i % W, i / W, ref[4*i], ref[4*i+1], ref[4*i+2], ref[4*i+3],
+                fprintf(stderr, "%s: screen %d first mismatch at (%u,%u): CPU %u,%u,%u,%u GPU %u,%u,%u,%u\n",
+                    label, screen, i % W, i / W, ref[4*i], ref[4*i+1], ref[4*i+2], ref[4*i+3],
                     gpu_pixels[4*i], gpu_pixels[4*i+1], gpu_pixels[4*i+2], gpu_pixels[4*i+3]);
             }
             ++bad;
         }
     }
-    printf("%s: %u/%u pixels differ\n", label, bad, PIXELS);
+    printf("%s: screen %d: %u/%u pixels differ\n", label, screen, bad, PIXELS);
     return bad != 0;
+}
+
+static int compare(EidosGpu *gpu, const char *label, int main_screen)
+{
+    uint32_t flags[2];
+    int failed;
+    if (g2d_hw_render_dsmem(image3d, top, bottom, flags) != 0) {
+        fprintf(stderr, "%s: reference composition failed\n", label);
+        return 1;
+    }
+    if (flags[0] || flags[1]) {
+        fprintf(stderr, "%s: unsupported reference features %#x/%#x\n", label, flags[0], flags[1]);
+        return 1;
+    }
+    failed = compare_screen(gpu, label, 0, main_screen);
+    failed |= compare_screen(gpu, label, 1, 1 - main_screen);
+    return failed;
 }
 
 int main(void)
@@ -128,7 +157,7 @@ int main(void)
     }
     g2d_gpu_export(1); g2d_gpu_skip_cpu(0); g2d_gpu_main_3d(0);
     setup();
-    failed |= compare(gpu, "3D and text priority");
+    failed |= compare(gpu, "3D and text priority", 0);
     /* x=0 has transparent 3D and shows the red BG. x=1 is opaque 3D. */
     if (top[0] != 255 || top[1] != 0 || top[2] != 0 ||
         top[4] != 1 || top[5] != 0 || top[6] != 0) {
@@ -137,7 +166,7 @@ int main(void)
     }
     unblended_red = top[7u * 4u];
     reg16(0x04000050u, 0x0200); /* 3D blends with BG1 */
-    failed |= compare(gpu, "3D alpha over BG1");
+    failed |= compare(gpu, "3D alpha over BG1", 0);
     if (top[7u * 4u] <= unblended_red) {
         fprintf(stderr, "reference scene did not exercise 3D alpha blending\n");
         failed = 1;
@@ -152,7 +181,7 @@ int main(void)
     reg16(0x04000052u, 8u | (8u << 8));
     reg16(0x0400006cu, 0x4004u);
     reg32(0x04000000u, 0x10000u | 0x8u | 0x0300u | 0x1000u | 0x2000u | 0x10u);
-    failed |= compare(gpu, "OBJ, window, blend and brightness");
+    failed |= compare(gpu, "OBJ, window, blend and brightness", 0);
     {
         const uint8_t *outside = top + (50u * W + 13u) * 4u;
         const uint8_t *inside = top + (50u * W + 39u) * 4u;
@@ -166,7 +195,7 @@ int main(void)
         }
     }
     reg16(0x04000304u, 0); /* main engine moves to bottom */
-    failed |= compare(gpu, "main screen swap");
+    failed |= compare(gpu, "main screen swap", 1);
     g2d_gpu_export(0); g2d_gpu_main_3d(0);
     eidos_gpu_destroy(gpu); SDL_DestroyWindow(window); SDL_Quit();
     return failed ? 1 : 0;
