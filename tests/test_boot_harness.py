@@ -3,6 +3,7 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -94,6 +95,27 @@ class BootHarness(unittest.TestCase):
         result = ctest("ok", (self.root / "missing-data").as_posix())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("***Skipped", result.stdout + result.stderr)
+
+    def test_name_cursor_skip_cannot_mask_a_failed_boot(self):
+        self.env["TMPDIR"] = str(self.root)
+        command = [sys.executable, str(HERE / "boot_name_cursor.py"),
+                   "--boot", args.boot, "--data", str(self.data)]
+
+        # A different cartridge is inapplicable before any executable runs.
+        (self.root / "header.bin").write_bytes(b"\0" * 12 + b"IRBO")
+        skipped = subprocess.run(command, cwd=self.root, env=self.env, text=True,
+                                 capture_output=True, timeout=30)
+        self.assertEqual(skipped.returncode, 77, skipped.stdout + skipped.stderr)
+
+        # A known White cartridge with a failed or incomplete child is a
+        # failure, even if the child writes a skip-like diagnostic.
+        (self.root / "header.bin").write_bytes(b"\0" * 12 + b"IRAO")
+        for mode in ("error_after", "missing", "skip_marker_error"):
+            with self.subTest(mode=mode):
+                self.env["EIDOS_TEST_BOOT_MODE"] = mode
+                result = subprocess.run(command, cwd=self.root, env=self.env, text=True,
+                                        capture_output=True, timeout=30)
+                self.assertNotIn(result.returncode, (0, 77), result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

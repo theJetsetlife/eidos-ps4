@@ -1873,6 +1873,154 @@ def native_game_allocations(source: str, path: str) -> str:
     return source
 
 
+def native_nns_cell_draw(source: str, path: str, pointer_width: int) -> str:
+    """Read live NNS cell animations through their native LP64 type.
+
+    The upstream renderer's CellDrawCmd is a DS-offset view into CellAnim.
+    On LP64 its pointer-bearing AnimCtrl grows, so that view reads unrelated
+    controller fields instead of the current cell and SRT state. Stage the
+    read-only draw arguments from the canonical native object; its cell and
+    resource ownership remain with the original animation.
+    """
+    if (not pointer_width or pointer_width <= 4 or not
+            path.replace("\\", "/").endswith("/src/game/arm9/nns_g2d_renderer.c")):
+        return source
+    source = _need(source, '#include "nns_g2d_renderer_types.h"',
+                   '#include "nns_g2d_renderer_types.h"\n'
+                   '#include "nns_g2d_anim_types.h"')
+    # The inputs are signed 16-bit SRT or hierarchy coordinates. Negating a
+    # coordinate can produce +32768, so multiplication by FX32_ONE remains
+    # in range while left-shifting a negative value would be undefined C.
+    shift = "NNS_G2dTranslate(x << 12, y << 12, 0);"
+    if source.count(shift) != 3:
+        raise SystemExit("dsaddr.py: unexpected NNS translation sites")
+    source = source.replace(shift, "NNS_G2dTranslate(x * 4096, y * 4096, 0);")
+    source = _need(source, "NNS_G2dTranslate(x_ << 12, y_ << 12, 0);",
+                   "NNS_G2dTranslate(x_ * 4096, y_ * 4096, 0);")
+    return _need(source,
+        "void NNSi_G2dRendererDrawCellTransformed(struct CellDrawCmd *c)\n"
+        "{\n    void *a = c->handle;",
+        "void NNSi_G2dRendererDrawCellTransformed(struct CellDrawCmd *c)\n"
+        "{\n"
+        "    const CellAnim *native = (const CellAnim *)(const void *)c;\n"
+        "    struct CellDrawCmd view = {0};\n"
+        "    view.handle = (void *)native->pCurrentCell;\n"
+        "    view.drawFlag = native->transferStateHandle;\n"
+        "    view.scaleX = native->srtCtrl.scaleX;\n"
+        "    view.scaleY = native->srtCtrl.scaleY;\n"
+        "    view.transX = native->srtCtrl.transX;\n"
+        "    view.transY = native->srtCtrl.transY;\n"
+        "    view.angle = native->srtCtrl.rotZ;\n"
+        "    view.flags = native->srtCtrl.dirtyFlags;\n"
+        "    c = &view;\n"
+        "    void *a = c->handle;")
+
+
+def native_nns_renderer_views(source: str, path: str, pointer_width: int) -> str:
+    """Use native NNS renderer and cell fields at shared LP64 boundaries.
+
+    These upstream views overlay DS offsets on live NNS objects. The native
+    renderer owns the widened pointers, so both the callbacks and CLACT must
+    address its actual members. Serialized cell bounds follow the native cell
+    header constructed by CLACT_CreateNativeCellBankView.
+    """
+    if not pointer_width or pointer_width <= 4:
+        return source
+    path = path.replace("\\", "/")
+    if path.endswith("/src/game/arm9/nns_g2d_renderer_mtx_cache.c"):
+        for value in (0, 1):
+            source = _need(source, "pDrawState->cullResult = %d;" % value,
+                           "((NNSG2dRndCoreInstance *)(void *)pDrawState)"
+                           "->bDrawEnable = %d;" % value)
+    elif path.endswith("/src/game/arm9/nns_g2d_renderer.c"):
+        source = _need_re(r"typedef union \{\n    u32 attr01;.*?\} OamAttr;",
+                          "typedef GXOamAttr OamAttr;", source, re.DOTALL)
+        source = _need(source, "c->oam", "((NNSG2dRndCoreInstance *)"
+                       "(void *)c)->currentOam")
+    elif path.endswith("/src/game/arm9/clact.c"):
+        source = _need_re(
+            r"^struct Renderer \{\n.*?^\};",
+            "struct Renderer {\n"
+            "    NNSG2dRendererInstance native;\n"
+            "    struct Surface *surfaces;\n"
+            "    u32 n_surfaces;\n"
+            "};", source, re.MULTILINE | re.DOTALL)
+        for old, new in (
+            ("cull_reset", "rendererCore.bDrawEnable"),
+            ("active", "spriteZoffsetStep"),
+            ("flags", "overwriteEnableFlag"),
+            ("bg_priority", "overwritePriority"),
+            ("obj_mode", "overwriteObjMode"),
+            ("mosaic", "overwriteMosaicFlag"),
+        ):
+            source = _need(source, "renderer->" + old,
+                           "renderer->native." + new)
+
+        # On ARM the CLACT surface's cull slot aliases the NNS surface's
+        # before-OAM callback. Its first argument is the renderer core, not
+        # the surface. Adapt the original callback to the native signature.
+        source = _need(source,
+            "void CLACT_SetSurfaceCulling(struct Renderer *renderer, int enable)\n{",
+            "static void CLACT_NativeCullOam(void *renderer, void *surface, "
+            "void *cell, void *oam, MtxFx32 *mtx)\n"
+            "{\n"
+            "    (void)cell; (void)oam;\n"
+            "    CLACT_CullOam((struct Surface *)renderer, "
+            "(struct ViewRect *)surface, 0, 0, (struct Affine2D *)(void *)mtx);\n"
+            "}\n\n"
+            "void CLACT_SetSurfaceCulling(struct Renderer *renderer, int enable)\n{")
+        source = _need(source, "renderer->surfaces[i].cull = cull_fn;",
+            "((NNSG2dRenderSurface *)(void *)&renderer->surfaces[i])"
+            "->pBeforeDrawOamBackFunc = cull_fn ? CLACT_NativeCullOam : 0;")
+        cull_signature = ("void CLACT_CullOam(struct Surface *surface, "
+                          "struct ViewRect *view, s32 unused_arg2, "
+                          "s32 unused_arg3, struct Affine2D *affine)")
+        source = _need(source, cull_signature +
+            "\n{\n    s32 shape = surface->oam.attr01 & 0xC000C000;",
+            cull_signature + "\n{\n"
+            "    NNSG2dRndCoreInstance *native = (NNSG2dRndCoreInstance *)(void *)surface;\n"
+            "    struct ViewRect view_copy;\n"
+            "    struct Affine2D affine_copy;\n"
+            "    memcpy(&view_copy, view, sizeof(view_copy));\n"
+            "    memcpy(&affine_copy, affine, sizeof(affine_copy));\n"
+            "    view = &view_copy;\n"
+            "    affine = &affine_copy;\n"
+            "    s32 shape = native->currentOam.attr01 & 0xC000C000;")
+        for axis, size in (("x", "X"), ("y", "Y")):
+            for suffix, extra in (("0", ""), ("1", " + Size%s(shape)" % size)):
+                expr = "Repeat%s(surface->oam.%s)%s" % (size, axis, extra)
+                native_expr = "Repeat%s(native->currentOam.%s)%s" % (size, axis, extra)
+                if extra:
+                    expr, native_expr = "(" + expr + ")", "(" + native_expr + ")"
+                source = _need(source,
+                    "s32 %s%s = %s << 12;" % (axis, suffix, expr),
+                    "s32 %s%s = %s * 4096;" % (axis, suffix, native_expr))
+        source = _need(source, "surface->visible = CLACT_IsRectInView(",
+                       "native->bDrawEnable = CLACT_IsRectInView(")
+
+        attr = "    u16 attr = cell->attr;"
+        branch = "    if (((attr >> 11) & 1) == 1) {\n"
+        if source.count(attr) != 2 or source.count(branch) != 2:
+            raise SystemExit("dsaddr.py: unexpected CLACT cell culling sites")
+        source = source.replace(attr,
+            "    u16 attr;\n"
+            "    memcpy(&attr, (const u8 *)cell + "
+            "offsetof(NNSG2dCellData, cellAttr), sizeof(attr));")
+        source = source.replace(branch, branch +
+            "        s16 bounds[4];\n"
+            "        memcpy(bounds, (const u8 *)cell + "
+            "sizeof(NNSG2dCellData), sizeof(bounds));\n")
+        for field, index in (("max_x", 0), ("max_y", 1),
+                             ("min_x", 2), ("min_y", 3)):
+            old = "cell->%s << 12" % field
+            if source.count(old) != 2:
+                raise SystemExit("dsaddr.py: unexpected CLACT cell bound: " + field)
+            source = source.replace(old, "((s32)bounds[%d] * 4096)" % index)
+        source = _need(source, "(-half_extent) << 12", "(-half_extent) * 4096")
+        source = _need(source, "-half_extent << 12", "-half_extent * 4096")
+    return source
+
+
 def native_variadic_abi(source: str, path: str) -> str:
     """Promote narrow parameters immediately preceding native varargs.
 
@@ -2452,6 +2600,8 @@ def main(argv=None) -> int:
     name = a.name or os.path.abspath(src_path)
     source = _read(src_path)
     source = native_game_allocations(source, src_path)
+    source = native_nns_cell_draw(source, src_path, a.pointer_width)
+    source = native_nns_renderer_views(source, src_path, a.pointer_width)
     source = native_variadic_abi(source, src_path)
     source = native_defined_locals(source, src_path)
     source = native_musical_camera_target(source, src_path)

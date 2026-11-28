@@ -941,6 +941,15 @@ if(_boot_lp64 AND NOT "${_eidos_ovls}" STREQUAL "")
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/boot_scenario.cmake)
     set_tests_properties(test_boot_battle_trainer test_boot_new_game_intro PROPERTIES
         SKIP_REGULAR_EXPRESSION "${EIDOS_BOOT_SKIP_REGEX}" TIMEOUT 1500)
+    # English White: assert visible selection/text cursor movement and the
+    # glyphs produced by scripted input, using the game's own naming screen.
+    # The scenario skips for absent or different game data.
+    if(EIDOS_BOOT_ALL_GAME AND _eidos_ovls STREQUAL "ALL" AND NOT CMAKE_CROSSCOMPILING)
+        add_test(NAME test_boot_name_cursor
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/boot_name_cursor.py
+                    --boot $<TARGET_FILE:eidos_boot> --data ${BW_DATA_ROOT_ABS})
+        set_tests_properties(test_boot_name_cursor PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+    endif()
     # Check for sustained output after 30 seconds, not just isolated peaks.
     # This cannot identify music or establish that its notes are correct.
     add_test(NAME test_boot_intro_audio

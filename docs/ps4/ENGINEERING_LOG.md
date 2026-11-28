@@ -2096,3 +2096,30 @@ survival and overlay residency, and the PS4 source rules and mocked platform
 tests do not exercise a console. The host GPU tests do not execute PS4 PSSL.
 Naming, menu contents, starter selection, battle completion, save durability,
 and PS4 rendering remain unverified. No package or hardware test was made.
+
+## 2026-11-28 — Native sprite renderer and naming regression
+
+In the original White naming screen, the host game updated its two cursor
+actors but the transformed cell draw read the live cell pointer at a DS
+offset, so the renderer submitted no cell. Once that was corrected, the
+next draw corrupted an OAM callback: the culling result was also written at
+a DS offset. Compiler-checked ARM layouts and native types identified related
+overlays in the renderer, OAM callback, CLACT settings and cell bounds. The
+generated LP64 sources now use the native members, and the original ARM input
+is unchanged. The before-OAM culling callback is installed on the real native
+surface and receives the native renderer core through a typed adapter.
+
+The contract tests execute the affected upstream functions against native
+objects, with undefined-behavior checks; separate mutants restore old callback
+and cell-bound paths and must fail. The new English White host scenario drives the real
+naming screen, verifies both cursor positions and checks the rendered B and L
+glyphs after scripted input. It rejects the earlier screenshots without the
+cursors. Its own harness checks that absent or different game data skips,
+while an unsuccessful or incomplete boot cannot become a skip.
+
+The optimized host build, 86 focused source tests, seven harness tests, and
+the existing boot, intro and trainer-battle smoke scenarios passed. The
+official Orbis ELF also linked. These checks establish a host naming example,
+not complete keyboard behavior, battle completion, PS4 output, or performance.
+The multicell renderer still has separate native-layout candidates that need
+review. No package or physical-console test was made in this batch.

@@ -168,6 +168,287 @@ class Forms(unittest.TestCase):
 
 
 class NativeTypes(unittest.TestCase):
+    def _native_source(self, name):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        path = os.path.join(CFG.aletheia_root, "src/game/arm9", name)
+        with open(path, encoding="utf-8") as stream:
+            original = stream.read()
+        native = dsaddr.native_nns_renderer_views(original, path, 8)
+        self.assertEqual(dsaddr.native_nns_renderer_views(original, path, 4), original)
+        self.assertEqual(dsaddr.native_nns_renderer_views(original, "/other.c", 8), original)
+        with self.assertRaises(SystemExit):
+            dsaddr.native_nns_renderer_views("changed upstream", path, 8)
+        return original, native
+
+    def _extract(self, source, pattern):
+        found = re.search(pattern, source, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(found, pattern)
+        return found.group(0)
+
+    def _check_native_contract(self, variants):
+        with tempfile.TemporaryDirectory(prefix="eidos-nns-contract-") as tmp:
+            source_file = os.path.join(tmp, "contract.c")
+            binary_file = os.path.join(tmp, "contract")
+            for program, expected in variants:
+                with open(source_file, "w", encoding="utf-8") as stream:
+                    stream.write(program)
+                sanitizers = (["-fsanitize=undefined", "-fno-sanitize-recover=all"]
+                              if sys.platform.startswith("linux") else [])
+                subprocess.run([CFG.cc or "cc", "-std=c99", "-O2", "-Wall", "-Wextra",
+                                "-Werror", "-Wno-unused-variable", "-Wno-unused-parameter",
+                                "-Wno-sign-compare", *sanitizers,
+                                "-I" + os.path.join(CFG.aletheia_root, "src"),
+                                source_file, "-o", binary_file], check=True)
+                result = subprocess.run([binary_file], check=False)
+                self.assertEqual(result.returncode, expected,
+                                 "native renderer contract returned %d" % result.returncode)
+
+    def test_native_nns_callbacks_preserve_core_and_change_current_oam(self):
+        original, native = self._native_source("nns_g2d_renderer.c")
+        old_cache, new_cache = self._native_source("nns_g2d_renderer_mtx_cache.c")
+        prologue = r'''
+#include "game/arm9/nns_g2d_renderer_types.h"
+static struct { int bDonotUseSRTransform; NNSG2dRendererInstance *pCurrentInstance_; int stackPos_; } g_02147B88;
+static struct { MtxFx32 mtxI_; } g_020A81F8;
+static MtxFx32 g_02147D18[1];
+static int visible, cell_callbacks;
+static MtxFx32 *GetMtx(void) { return &g_02147D18[0]; }
+static void *NNSi_G2dGetCurrentInstanceVramHandle(NNSG2dRendererInstance *p) { (void)p; return (void *)1; }
+static int NNSi_G2dGetVramHandle(void *p, u16 n) { (void)p; (void)n; return 5; }
+static int visibility(void *cell, MtxFx32 *m, void *surface) { (void)cell; (void)m; (void)surface; return visible; }
+static void before_cell(void *r, void *s, void *c, MtxFx32 *m) { (void)r; (void)s; (void)c; (void)m; ++cell_callbacks; }
+static BOOL register_oam(const GXOamAttr *o, u16 n, BOOL b) { (void)o; (void)n; (void)b; return 1; }
+static u16 register_affine(const MtxFx22 *m) { (void)m; return 7; }
+'''
+        main = r'''
+int main(void) {
+    NNSG2dRendererInstance instance = {0};
+    NNSG2dRenderSurface surface = {0};
+    NNSG2dRndCoreInstance *core = &instance.rendererCore;
+    instance.pCurrentTargetSurface = &surface;
+    g_02147B88.pCurrentInstance_ = &instance;
+    core->pFuncOamRegister = register_oam;
+    core->pFuncOamAffineRegister = register_affine;
+    surface.pFuncVisibilityCulling = visibility;
+    surface.pBeforeDrawCellBackFunc = before_cell;
+    visible = 0; core->bDrawEnable = 1;
+    NNSi_G2dRendererBeforeDrawCell((struct CellDrawState *)(void *)core, 0);
+    if (core->bDrawEnable != 0 || core->pFuncOamRegister != register_oam || cell_callbacks) return 1;
+    visible = 1;
+    NNSi_G2dRendererBeforeDrawCell((struct CellDrawState *)(void *)core, 0);
+    if (core->bDrawEnable != 1 || core->pFuncOamRegister != register_oam || cell_callbacks != 1) return 2;
+    NNSi_G2dRendererPreDrawOam((struct RndOamCell *)(void *)core, 0, 0);
+    if (core->currentOam.cParam != 5 || core->pFuncOamAffineRegister != register_affine) return 3;
+    instance.overwriteEnableFlag = 31; instance.overwritePriority = 2;
+    instance.overwritePlttNo = 6; instance.overwritePlttNoOffset = 3;
+    instance.overwriteMosaicFlag = 1; instance.overwriteObjMode = 1;
+    NNSi_G2dRendererPreDrawOam((struct RndOamCell *)(void *)core, 0, 0);
+    if (core->currentOam.priority != 2 || core->currentOam.cParam != 9 ||
+        core->currentOam.mosaic != 1 || core->currentOam.objMode != 1 ||
+        core->pFuncOamAffineRegister != register_affine) return 4;
+    return 0;
+}
+'''
+        variants = []
+        for render, cache, native_render, expected in (
+                (original, old_cache, False, 1), (original, new_cache, False, 3),
+                (native, old_cache, True, 1), (native, new_cache, True, 0)):
+            oam_type = (self._extract(render, r"^typedef GXOamAttr OamAttr;") if native_render else
+                        self._extract(render, r"^typedef union \{\n    u32 attr01;.*?^\} OamAttr;"))
+            pieces = [oam_type, self._extract(render, r"^struct RndOamCell \{.*?^\};"),
+                      self._extract(cache, r"^struct CellDrawState \{.*?^\};")]
+            for name, src in (("GetColorParam", render), ("SetObjMode", render),
+                              ("NNSi_G2dRendererPreDrawOam", render),
+                              ("NNSi_G2dRendererBeforeDrawCell", cache)):
+                pieces.append(self._extract(src, r"^(?:static inline )?(?:int|void) " + name +
+                                             r"\([^\n]*\)\n\{.*?^\}"))
+            variants.append((prologue + "\n".join(pieces) + main, expected))
+        self._check_native_contract(variants)
+
+    def test_native_clact_renderer_and_cell_bounds_follow_native_types(self):
+        original, native = self._native_source("clact.c")
+        prologue = r'''
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+#include "game/arm9/nns_g2d_renderer_types.h"
+struct ViewRect; struct Affine2D; struct Surface;
+struct SurfaceInit { int unused; };
+struct ClactActor { u32 affine_mode, mode, mosaic, obj_mode, bg_priority; };
+'''
+        stubs = r'''
+static struct Surface allocated[1];
+static const char *s_clact_c = "test";
+static const u16 NNSi_objSizeWTbl[3][4] = {{8, 8, 8, 8}, {8, 8, 8, 8}, {8, 8, 8, 8}};
+static const u16 NNSi_objSizeHTbl[3][4] = {{8, 8, 8, 8}, {8, 8, 8, 8}, {8, 8, 8, 8}};
+static BOOL register_oam(const GXOamAttr *o, u16 n, BOOL b) { (void)o; (void)n; (void)b; return 1; }
+static void NNS_G2dInitRenderer(NNSG2dRendererInstance *r) { memset(r, 0, sizeof(*r)); r->rendererCore.pFuncOamRegister = register_oam; }
+static void *GFL_HEAP_Alloc(u32 h, u32 size, int f, const char *s, int line) { (void)h; (void)size; (void)f; (void)s; (void)line; return allocated; }
+static void CLACT_InitSurface(struct Surface *s, const struct SurfaceInit *i) { (void)i; memset(s, 0, sizeof(*s)); }
+static void NNS_G2dSetRendererTargetSurface(NNSG2dRendererInstance *r, NNSG2dRenderSurface *s) { (void)r; (void)s; }
+void NNS_G2dSetRndCoreAffineOverwriteMode(NNSG2dRndCoreInstance *r, u32 m) { (void)r; (void)m; }
+void NNS_G2dSetRndCoreFlipMode(NNSG2dRndCoreInstance *r, BOOL y, BOOL x) { (void)r; (void)y; (void)x; }
+static u32 CLACT_GetActorFlip(struct ClactActor *a, int n) { (void)a; (void)n; return 0; }
+#define fxmul(a, b) ((s32)((((s64)(a) * (s64)(b)) + 0x800) >> 12))
+'''
+        main = r'''
+int main(void) {
+    struct Renderer r = {0};
+    struct SurfaceInit init = {0};
+    struct ClactActor actor = {0, 5, 1, 2, 3};
+    NNSG2dRendererInstance *n = (NNSG2dRendererInstance *)(void *)&r;
+    NNSG2dRenderSurface *target;
+    struct { NNSG2dCellData head; s16 max_x, max_y, min_x, min_y; } cell = {0};
+    struct Affine2D a = {4096, 0, 0, 4096, 10 * 4096, 10 * 4096};
+    struct ViewRect v = {0, 0, 256 * 4096, 192 * 4096};
+    MtxFx32 mtx = {4096, 0, 0, 4096, 0, 0};
+    CLACT_InitRenderer(&r, &init, 1, 0);
+    if (n->spriteZoffsetStep != 1 || n->rendererCore.pFuncOamRegister != register_oam) return 1;
+    target = (NNSG2dRenderSurface *)(void *)&r.surfaces[0];
+    CLACT_SetSurfaceCulling(&r, 0);
+    if (n->rendererCore.bDrawEnable != 1 || n->rendererCore.pFuncOamRegister != register_oam || target->pBeforeDrawOamBackFunc) return 2;
+    CLACT_SetSurfaceCulling(&r, 1);
+    if (!target->pBeforeDrawOamBackFunc) return 3;
+    n->overwriteEnableFlag = 255;
+    CLACT_SetupActorDraw(&actor, &r);
+    if (n->overwriteEnableFlag != 5 || n->overwriteMosaicFlag != 1 ||
+        n->overwriteObjMode != 2 || n->overwritePriority != 3) return 4;
+    cell.head.cellAttr = 0x800;
+    cell.head.pOamAttrArray = (void *)(uintptr_t)0x7000700070007000ull;
+    cell.max_x = cell.max_y = 8; cell.min_x = cell.min_y = -8;
+    if (!CLACT_IsCellInView((struct CellData *)(void *)&cell, &a, &v)) return 5;
+    if (!CLACT_IsAffineCellInView((struct CellData *)(void *)&cell, &a, &v)) return 6;
+    a.tx = 300 * 4096;
+    if (CLACT_IsCellInView((struct CellData *)(void *)&cell, &a, &v) ||
+        CLACT_IsAffineCellInView((struct CellData *)(void *)&cell, &a, &v)) return 7;
+    a.tx = 10 * 4096; cell.head.cellAttr = 4;
+    if (!CLACT_IsCellInView((struct CellData *)(void *)&cell, &a, &v) ||
+        !CLACT_IsAffineCellInView((struct CellData *)(void *)&cell, &a, &v)) return 8;
+    memcpy(target, &v, sizeof(v));
+    n->rendererCore.currentOam.x = 10; n->rendererCore.currentOam.y = 10;
+    target->pBeforeDrawOamBackFunc(n, target, 0, 0, &mtx);
+    if (n->rendererCore.bDrawEnable != 1 || n->rendererCore.pFuncOamRegister != register_oam) return 9;
+    n->rendererCore.currentOam.x = 256;
+    target->pBeforeDrawOamBackFunc(n, target, 0, 0, &mtx);
+    if (n->rendererCore.bDrawEnable != 0 || n->rendererCore.pFuncOamRegister != register_oam) return 10;
+    CLACT_SetSurfaceCulling(&r, 0);
+    if (target->pBeforeDrawOamBackFunc || n->rendererCore.bDrawEnable != 1) return 11;
+    return 0;
+}
+'''
+        variants = []
+        # Mutants exercise each boundary independently; an earlier failure
+        # cannot accidentally make a later broken contract look covered.
+        for src, legacy_part, expected in ((original, "", 1), (native, "", 0),
+                (native, "CLACT_IsCellInView", 5),
+                (native, "CLACT_IsAffineCellInView", 6),
+                (native, "CLACT_CullOam", 10), (native, "callback_slot", 3)):
+            surface = [self._extract(src, r"^typedef union \{\n    u32 attr01;.*?^\} OamAttr;"),
+                       self._extract(src, r"^typedef void \(\*OamCullFn\)[^\n]*;"),
+                       self._extract(src, r"^struct Surface \{.*?^\};")]
+            pieces = [self._extract(src, r"^struct " + name + r" \{.*?^\};")
+                      for name in ("Renderer", "CellData")]
+            for name in ("Affine2D", "ViewRect"):
+                pieces.append(self._extract(src, r"^struct " + name + r" \{[^\n]*\};"))
+            for name in ("RepeatX", "RepeatY", "SizeX", "SizeY"):
+                pieces.append(self._extract(src, r"^static inline (?:s32|u16) " + name +
+                                             r"\([^\n]*\)\n\{.*?^\}"))
+            pieces.append(self._extract(src, r"^int CLACT_IsRectInView\([^;{}]*\)\n\{.*?^\}"))
+            cull_src = original if legacy_part == "CLACT_CullOam" else src
+            pieces.append(self._extract(cull_src, r"^void CLACT_CullOam\([^\n]*\)\n\{.*?^\}"))
+            if src is native and legacy_part != "callback_slot":
+                pieces.append(self._extract(src, r"^static void CLACT_NativeCullOam\([^\n]*\)\n\{.*?^\}"))
+            for name in ("CLACT_InitRenderer", "CLACT_SetSurfaceCulling", "CLACT_SetupActorDraw",
+                         "CLACT_IsAffineCellInView", "CLACT_IsCellInView"):
+                selected = original if name == legacy_part else src
+                function = self._extract(selected, r"^(?:void|int) " + name + r"\([^\n]*\)\n\{.*?^\}")
+                if name == "CLACT_SetSurfaceCulling" and legacy_part == "callback_slot":
+                    function = function.replace(
+                        "((NNSG2dRenderSurface *)(void *)&renderer->surfaces[i])->pBeforeDrawOamBackFunc = cull_fn ? CLACT_NativeCullOam : 0;",
+                        "renderer->surfaces[i].cull = cull_fn;")
+                pieces.append(function)
+            variants.append((prologue + "\n".join(surface) + stubs + "\n".join(pieces) + main, expected))
+        self._check_native_contract(variants)
+
+    def test_native_nns_cell_draw_uses_live_animation_fields(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        path = os.path.join(CFG.aletheia_root, "src/game/arm9/nns_g2d_renderer.c")
+        with open(path, encoding="utf-8") as stream:
+            original = stream.read()
+        native = dsaddr.native_nns_cell_draw(original, path, 8)
+        self.assertEqual(dsaddr.native_nns_cell_draw(original, path, 4), original)
+        self.assertEqual(dsaddr.native_nns_cell_draw(original, "/other.c", 8), original)
+        with self.assertRaises(SystemExit):
+            dsaddr.native_nns_cell_draw("changed upstream", path, 8)
+
+        def extract(source, pattern):
+            found = re.search(pattern, source, re.MULTILINE | re.DOTALL)
+            self.assertIsNotNone(found)
+            return found.group(0)
+
+        record = extract(native, r"^struct CellDrawCmd \{.*?^\};")
+        draw = extract(native, r"^static inline void Draw\(struct CellDrawCmd \*c, void \*a\)\n\{.*?^\}")
+        function_pattern = (r"^void NNSi_G2dRendererDrawCellTransformed"
+                            r"\(struct CellDrawCmd \*c\)\n\{.*?^\}")
+        prologue = r'''
+#include "game/arm9/nns_g2d_anim_types.h"
+struct NNSG2dRndCoreInstance { int unused; };
+static struct { struct NNSG2dRndCoreInstance *pCurrentInstance_; } g_02147B88;
+static struct { int currenVramTransferHandle_; } g_020A81F8 = {-1};
+static short FX_SinCosTable_[8192];
+static void *seen_cell;
+static int seen_handle, draws, pushes, pops, tx, ty, sx, sy, sine, cosine, flip_h;
+static void NNSi_G2dRendererDrawCellToSurfaces(void *p) {
+    seen_cell = p; seen_handle = g_020A81F8.currenVramTransferHandle_; ++draws;
+}
+static void NNS_G2dPushMtx(void) { ++pushes; }
+static void NNS_G2dPopMtx(int n) { pops += n; }
+static int NNSi_G2dIsRndCoreFlipH(struct NNSG2dRndCoreInstance *p) { (void)p; return flip_h; }
+static int NNSi_G2dIsRndCoreFlipV(struct NNSG2dRndCoreInstance *p) { (void)p; return 0; }
+static void NNS_G2dTranslate(int x, int y, int z) { (void)z; tx=x; ty=y; }
+static void NNS_G2dRotZ(int s, int c) { sine=s; cosine=c; }
+static void NNS_G2dScale(int x, int y, int z) { (void)z; sx=x; sy=y; }
+'''
+        main = r'''
+int main(void) {
+    int payload = 7;
+    CellAnim anim = {0};
+    anim.pCurrentCell = &payload;
+    anim.transferStateHandle = -1;
+    NNSi_G2dRendererDrawCellTransformed((struct CellDrawCmd *)(void *)&anim);
+    if (seen_cell != &payload || seen_handle != -1 || draws != 1 || pushes || pops) return 1;
+    anim.transferStateHandle = 17;
+    anim.srtCtrl.dirtyFlags = 14;
+    anim.srtCtrl.transX = 3; anim.srtCtrl.transY = 5; flip_h = 1;
+    anim.srtCtrl.scaleX = 4096; anim.srtCtrl.scaleY = 8192; anim.srtCtrl.rotZ = 32;
+    FX_SinCosTable_[4] = 111; FX_SinCosTable_[5] = 222;
+    NNSi_G2dRendererDrawCellTransformed((struct CellDrawCmd *)(void *)&anim);
+    if (seen_cell != &payload || seen_handle != 17 || draws != 2) return 2;
+    if (g_020A81F8.currenVramTransferHandle_ != -1 || pushes != 1 || pops != 1) return 3;
+    if (tx != -3 * 4096 || ty != 5 * 4096 || sx != 4096 || sy != 8192) return 4;
+    if (sine != 111 || cosine != 222) return 5;
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix="eidos-nns-draw-") as tmp:
+            source_file = os.path.join(tmp, "draw.c")
+            binary_file = os.path.join(tmp, "draw")
+            for transformed, expected in ((original, False), (native, True)):
+                function = extract(transformed, function_pattern)
+                with open(source_file, "w", encoding="utf-8") as stream:
+                    stream.write(prologue + record + "\n" + draw + "\n" + function + main)
+                sanitizers = (["-fsanitize=undefined", "-fno-sanitize-recover=all"]
+                              if sys.platform.startswith("linux") else [])
+                subprocess.run([CFG.cc or "cc", "-std=c99", "-O2", "-Wall", "-Wextra",
+                                "-Werror", *sanitizers,
+                                "-I" + os.path.join(CFG.aletheia_root, "src"),
+                                source_file, "-o", binary_file], check=True)
+                result = subprocess.run([binary_file], check=False)
+                self.assertEqual(result.returncode == 0, expected,
+                                 "native draw contract returned %d" % result.returncode)
+
     def test_native_callback_allocation_uses_native_extent(self):
         source = ("void f(void) {\n"
                   "    anArg = (GPRecvBuddyStatusArg *)gsimalloc(0xc);\n"
