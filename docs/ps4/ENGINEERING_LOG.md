@@ -2710,3 +2710,22 @@ SDK 12.508.041 and clean pinned Aletheia
 preserved untracked user artifacts, so build provenance reports its tree as
 dirty. `git diff --check` passed. No tests, package, or console operation were
 performed; depth output and fog pixels have not been runtime-validated.
+
+## 2026-11-29 — Add the opaque battle-map front-occlusion pass
+
+Ported the desktop backdrop's normal-scene front pass into the PS4 frame
+recorder. After game polygons, the recorder projects the Pokémon/trainer boxes,
+clears only the corresponding depth rectangle with the existing offline
+`depthclear` PSSL program, then redraws opaque map geometry using backdrop
+shader `flags.front`. A stencil-equal `0x80` test restricts the pass to pixels
+written by game polygons; the backdrop shader retains only map fragments in
+front of the sprite boxes. The depth clear keeps stencil and color untouched.
+Preflight continues to fall back for front-only scenes, leaves, leaf-marked
+draws, and translucency.
+
+The official Orbis `eidos_boot.elf` incremental target compiled and linked
+against SDK 12.508.041 and clean pinned Aletheia
+`995615a30f1b1d47109d435a7cb355983ec32e18`, including the offline depth-clear
+shader. This is compile/link evidence only. The projected clear rectangle,
+stencil values, visual occlusion, GPU lifetime, and pixels are not validated on
+hardware; no tests, package, or console operation were performed.

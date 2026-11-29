@@ -29,8 +29,9 @@ prove a displayed-FPS improvement.
 Mapped scene rendering is experimental and incomplete: front-only maps,
 translucent draws, and leaves still fall back. Sprite-key matching, sprite
 depth remapping, and optional sprite fog are now represented in native game
-draw uniforms, but are not runtime-validated. Map front-cover passes, leaf
-ordering, full map ordering, and GPU pixel parity remain incomplete. The
+draw uniforms. A stencil-constrained map front-cover pass with depth clearing
+is also implemented, but has compile evidence only. Leaf ordering, full map
+ordering, and GPU pixel parity remain incomplete. The
 user-reported battle initialization failure is a separate
 unresolved behavior until traced to an actual violated invariant; do not
 assume it is itself a 3D rendering defect.

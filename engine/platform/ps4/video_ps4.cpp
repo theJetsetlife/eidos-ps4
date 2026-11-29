@@ -82,9 +82,11 @@ struct GameProgram {
     uint32_t modifier = 0;
     sce::Gnmx::InputOffsetsCache vs_offsets = {}, ps_offsets = {};
     sce::Gnmx::PsShader *clear_ps = nullptr;
+    sce::Gnmx::PsShader *depthclear_ps = nullptr;
     sce::Gnmx::PsShader *g2d_ps = nullptr;
     sce::Gnmx::InputOffsetsCache g2d_offsets = {};
     sce::Gnmx::InputOffsetsCache clear_offsets = {};
+    sce::Gnmx::InputOffsetsCache depthclear_offsets = {};
     sce::Gnmx::VsShader *backdrop_vs = nullptr;
     sce::Gnmx::PsShader *backdrop_ps = nullptr;
     void *backdrop_fetch = nullptr;
@@ -852,15 +854,21 @@ int initialize_game_program(GameProgram *program)
     }
     const EidosPs4ShaderBlob *backdrop_vs_blob = eidos_ps4_backdrop_vertex_shader();
     const EidosPs4ShaderBlob *backdrop_ps_blob = eidos_ps4_backdrop_pixel_shader();
+    const EidosPs4ShaderBlob *depthclear_blob = eidos_ps4_depthclear_pixel_shader();
     sce::Gnmx::ShaderInfo backdrop_vs_info = {}, backdrop_ps_info = {};
     sce::Gnmx::parseShader(&backdrop_vs_info, backdrop_vs_blob->data);
     sce::Gnmx::parseShader(&backdrop_ps_info, backdrop_ps_blob->data);
+    sce::Gnmx::ShaderInfo depthclear_info = {};
+    sce::Gnmx::parseShader(&depthclear_info, depthclear_blob->data);
     size_t backdrop_vs_struct, backdrop_vs_offset, backdrop_vs_size;
     size_t backdrop_ps_struct, backdrop_ps_offset, backdrop_ps_size;
+    size_t depthclear_struct, depthclear_offset, depthclear_size;
     if (!vertex_shader_layout(backdrop_vs_info, &backdrop_vs_struct,
                               &backdrop_vs_offset, &backdrop_vs_size) ||
         !shader_layout(backdrop_ps_info, &backdrop_ps_struct,
-                       &backdrop_ps_offset, &backdrop_ps_size)) {
+                       &backdrop_ps_offset, &backdrop_ps_size) ||
+        !shader_layout(depthclear_info, &depthclear_struct,
+                       &depthclear_offset, &depthclear_size)) {
         return -1;
     }
     const uint32_t fetch_size = sce::Gnmx::computeVsFetchShaderSize(vs_info.m_vsShader);
@@ -870,7 +878,8 @@ int initialize_game_program(GameProgram *program)
     if (fetch_size == 0 || backdrop_fetch_size == 0 ||
         !add_size(&required, vs_size) ||
         !add_size(&required, ps_size) || !add_size(&required, clear_size) ||
-        !add_size(&required, g2d_size) || !add_size(&required, backdrop_vs_size) ||
+        !add_size(&required, depthclear_size) || !add_size(&required, g2d_size) ||
+        !add_size(&required, backdrop_vs_size) ||
         !add_size(&required, backdrop_ps_size) ||
         !add_size(&required, fetch_size) || !add_size(&required, backdrop_fetch_size)) {
         return -1;
@@ -898,6 +907,13 @@ int initialize_game_program(GameProgram *program)
     }
     sce::Gnmx::generateInputOffsetsCache(&program->clear_offsets,
         sce::Gnm::kShaderStagePs, program->clear_ps);
+    program->depthclear_ps = copy_shader(&program->arena, depthclear_info,
+        depthclear_struct, depthclear_offset, depthclear_size);
+    if (program->depthclear_ps == nullptr) {
+        return -1;
+    }
+    sce::Gnmx::generateInputOffsetsCache(&program->depthclear_offsets,
+        sce::Gnm::kShaderStagePs, program->depthclear_ps);
     program->g2d_ps = copy_shader(&program->arena, g2d_info,
         g2d_struct, g2d_offset, g2d_size);
     if (program->g2d_ps == nullptr) {
@@ -1393,7 +1409,8 @@ bool backdrop_scene_supported(const G3dBackdrop &backdrop)
             draw.first > scene->nv || draw.count > scene->nv - draw.first ||
             draw.cull > 2u || draw.billboard > 3u || draw.tex < -1 ||
             (draw.tex >= 0 && static_cast<uint32_t>(draw.tex) >= scene->nt) ||
-            draw.uvanim > scene->nuva) return false;
+            draw.uvanim > scene->nuva || draw.leafy != 0 || draw.nleaf != 0)
+            return false;
         if (draw.uvanim != 0) {
             const BmapUvAnim &animation = scene->uva[draw.uvanim - 1u];
             if (animation.frames == 0 || animation.m == nullptr) return false;
@@ -1529,7 +1546,8 @@ int backdrop_game_draw_uniforms(const G3dSnapshot &snapshot,
 }
 
 void backdrop_fill_uniforms(const G3dBackdrop &backdrop, const BmapScene &scene,
-                            uint32_t frame, bool sky, const BmapDraw *draw,
+                            uint32_t frame, bool sky, bool front,
+                            const BmapDraw *draw,
                             BackdropVertexUniforms *vs,
                             BackdropPixelUniforms *ps)
 {
@@ -1586,7 +1604,7 @@ void backdrop_fill_uniforms(const G3dBackdrop &backdrop, const BmapScene &scene,
         fog_enabled ? (scene.fog_curve > 0.0f ? 1.0f + scene.fog_curve : 1.0f) : 0.0f);
     ps->flags = {};
     ps->flags.v[0] = sky || (draw != nullptr && draw->tex >= 0);
-    ps->flags.v[1] = 0;
+    ps->flags.v[1] = front ? 1 : 0;
     ps->flags.v[2] = static_cast<int32_t>(std::min<uint32_t>(
         backdrop.n_poke, G3D_BACKDROP_SPRITES));
     ps->flags.v[3] = static_cast<int32_t>(std::min<uint32_t>(
@@ -1619,19 +1637,151 @@ void backdrop_fill_uniforms(const G3dBackdrop &backdrop, const BmapScene &scene,
     }
 }
 
+int backdrop_front_depth_clear(sce::Gnmx::GfxContext *context,
+                               const EidosPs4Video *video, int index,
+                               uint32_t width, uint32_t height,
+                               const G3dBackdrop &backdrop,
+                               const float matrix[4][4])
+{
+    if (context == nullptr || video == nullptr || backdrop.n_poke == 0 ||
+        width == 0 || height == 0) return 0;
+    float x0 = 1.0e9f, y0 = 1.0e9f, x1 = -1.0e9f, y1 = -1.0e9f;
+    for (uint32_t i = 0; i < backdrop.n_poke && i < G3D_BACKDROP_SPRITES; ++i) {
+        float direction[3];
+        for (unsigned axis = 0; axis < 3; ++axis)
+            direction[axis] = backdrop.poke[i][axis] - backdrop.eye[axis];
+        const float length = sqrtf(direction[0] * direction[0] +
+                                   direction[1] * direction[1] +
+                                   direction[2] * direction[2]);
+        if (length < 1e-3f) continue;
+        for (float &component : direction) component /= length;
+        float side[3] = {-direction[2], 0.0f, direction[0]};
+        const float side_length = sqrtf(side[0] * side[0] + side[2] * side[2]);
+        if (side_length < 1e-3f) continue;
+        side[0] /= side_length;
+        side[2] /= side_length;
+        const float box_height = fabsf(backdrop.poke[i][3]);
+        for (unsigned corner = 0; corner < 4; ++corner) {
+            const float sx = (corner & 1u) ? 0.47f * box_height
+                                           : -0.47f * box_height;
+            const float up = (corner & 2u) ? box_height : -1.0f;
+            const float position[3] = {
+                backdrop.poke[i][0] + side[0] * sx,
+                backdrop.poke[i][1] + up,
+                backdrop.poke[i][2] + side[2] * sx
+            };
+            float clip[4];
+            for (unsigned row = 0; row < 4; ++row)
+                clip[row] = matrix[row][0] * position[0] +
+                            matrix[row][1] * position[1] +
+                            matrix[row][2] * position[2] + matrix[row][3];
+            if (clip[3] < 0.05f) {
+                x0 = y0 = -1.0e9f;
+                x1 = y1 = 1.0e9f;
+                continue;
+            }
+            x0 = std::min(x0, clip[0] / clip[3]);
+            x1 = std::max(x1, clip[0] / clip[3]);
+            y0 = std::min(y0, clip[1] / clip[3]);
+            y1 = std::max(y1, clip[1] / clip[3]);
+        }
+    }
+    if (x1 < x0) return 0;
+    x0 = std::max(x0, -1.0f); y0 = std::max(y0, -1.0f);
+    x1 = std::min(x1, 1.0f); y1 = std::min(y1, 1.0f);
+    if (x1 <= x0 || y1 <= y0) return 0;
+    int left = static_cast<int>(floorf((x0 * 0.5f + 0.5f) * width)) - 2;
+    int right = static_cast<int>(ceilf((x1 * 0.5f + 0.5f) * width)) + 2;
+    int top = static_cast<int>(floorf((1.0f - y1) * 0.5f * height)) - 2;
+    int bottom = static_cast<int>(ceilf((1.0f - y0) * 0.5f * height)) + 2;
+    left = std::max(left, 0); top = std::max(top, 0);
+    right = std::min(right, static_cast<int>(width));
+    bottom = std::min(bottom, static_cast<int>(height));
+    if (right <= left || bottom <= top) return 0;
+
+    BmapVertex *vertices = static_cast<BmapVertex *>(
+        context->m_dcb.allocateFromTheEndOfTheBuffer(
+            6u * sizeof(BmapVertex), sce::Gnm::kEmbeddedDataAlignment4));
+    if (vertices == nullptr) return -1;
+    const float corners[6][2] = {
+        {x0, y0}, {x1, y0}, {x1, y1}, {x0, y0}, {x1, y1}, {x0, y1}
+    };
+    for (unsigned i = 0; i < 6; ++i) {
+        vertices[i] = {};
+        vertices[i].x = corners[i][0];
+        vertices[i].y = corners[i][1];
+        vertices[i].z = 1.0f;
+        vertices[i].r = vertices[i].g = vertices[i].b = vertices[i].a = 255;
+    }
+    BackdropVertexUniforms vs = {};
+    for (unsigned i = 0; i < 4; ++i) vs.r[i].v[i] = 1.0f;
+    backdrop_set_float4(&vs.uv0, 1.0f, 0.0f, 0.0f, 0.0f);
+    backdrop_set_float4(&vs.uv1, 0.0f, 1.0f, 0.0f, 0.0f);
+    auto *vs_memory = static_cast<BackdropVertexUniforms *>(
+        context->allocateFromCommandBuffer(sizeof(vs), sce::Gnm::kEmbeddedDataAlignment16));
+    auto *ps_memory = static_cast<BackdropFloat4 *>(
+        context->allocateFromCommandBuffer(sizeof(BackdropFloat4), sce::Gnm::kEmbeddedDataAlignment16));
+    if (vs_memory == nullptr || ps_memory == nullptr) return -1;
+    *vs_memory = vs;
+    backdrop_set_float4(ps_memory, 1.0f, 0.0f, 0.0f, 0.0f);
+
+    sce::Gnm::Buffer streams[3];
+    streams[0].initAsVertexBuffer(&vertices[0].x,
+        sce::Gnm::kDataFormatR32G32B32Float, sizeof(BmapVertex), 6);
+    streams[1].initAsVertexBuffer(&vertices[0].u,
+        sce::Gnm::kDataFormatR32G32Float, sizeof(BmapVertex), 6);
+    streams[2].initAsVertexBuffer(&vertices[0].r,
+        sce::Gnm::kDataFormatR8G8B8A8Unorm, sizeof(BmapVertex), 6);
+    context->setVertexBuffers(sce::Gnm::kShaderStageVs, 0, 3, streams);
+    sce::Gnm::Buffer constants;
+    constants.initAsConstantBuffer(vs_memory, sizeof(*vs_memory));
+    context->setConstantBuffers(sce::Gnm::kShaderStageVs, 0, 1, &constants);
+    constants.initAsConstantBuffer(ps_memory, sizeof(*ps_memory));
+    context->setConstantBuffers(sce::Gnm::kShaderStagePs, 0, 1, &constants);
+    context->setVsShader(video->game_program.backdrop_vs,
+        video->game_program.backdrop_modifier, video->game_program.backdrop_fetch,
+        &video->game_program.backdrop_vs_offsets);
+    context->setPsShader(video->game_program.depthclear_ps,
+        &video->game_program.depthclear_offsets);
+    context->setupScreenViewport(0, 0, width, height, 1.0f, 0.0f);
+    context->setScreenScissor(left, top, right, bottom);
+    context->setDepthRenderTarget(&video->game_targets[index].depth);
+    sce::Gnm::DepthStencilControl depth;
+    depth.init();
+    depth.setDepthEnable(true);
+    depth.setStencilEnable(false);
+    depth.setDepthControl(sce::Gnm::kDepthControlZWriteEnable,
+                          sce::Gnm::kCompareFuncAlways);
+    context->setDepthStencilControl(depth);
+    context->setRenderTargetMask(0);
+    sce::Gnm::BlendControl blend;
+    blend.init();
+    blend.setBlendEnable(false);
+    context->setBlendControl(0, blend);
+    sce::Gnm::PrimitiveSetup primitive;
+    primitive.init();
+    primitive.setCullFace(sce::Gnm::kPrimitiveSetupCullFaceNone);
+    context->setPrimitiveSetup(primitive);
+    context->drawIndexAuto(6);
+    context->setScreenScissor(0, 0, width, height);
+    return 0;
+}
+
 int record_backdrop(EidosPs4Video *video, const G3dSnapshot *snapshot,
-                    uint32_t width, uint32_t height,
+                    uint32_t width, uint32_t height, bool front,
                     size_t constant_storage)
 {
     const G3dBackdrop &backdrop = snapshot->backdrop;
     if (!backdrop.valid || backdrop.scene == nullptr) return 0;
     const BmapScene *scene = static_cast<const BmapScene *>(backdrop.scene);
+    if (front && (scene->nd == 0 || backdrop.n_poke == 0)) return 0;
     const int index = video->current_index;
     BackdropSceneCache &cache = video->backdrop_scenes[index];
     int result = prepare_backdrop_scene(&cache, scene, backdrop.scene_gen);
     if (result < 0) return result;
 
-    const size_t draw_count = (scene->sky_count != 0 ? 1u : 0u) + scene->nd;
+    const size_t draw_count = front ? scene->nd
+        : (scene->sky_count != 0 ? 1u : 0u) + scene->nd;
     if (draw_count == 0) return 0;
     if (constant_storage > std::numeric_limits<uint32_t>::max()) return -1;
     sce::Gnmx::GfxContext *context = &video->gfx_contexts[index];
@@ -1645,8 +1795,8 @@ int record_backdrop(EidosPs4Video *video, const G3dSnapshot *snapshot,
         uniform_memory + draw_count * sizeof(BackdropVertexUniforms));
     const uint32_t frame = snapshot->serial;
     size_t uniform_index = 0;
-    if (scene->sky_count != 0) {
-        backdrop_fill_uniforms(backdrop, *scene, frame, true, nullptr,
+    if (!front && scene->sky_count != 0) {
+        backdrop_fill_uniforms(backdrop, *scene, frame, true, false, nullptr,
             &vs_uniforms[uniform_index], &ps_uniforms[uniform_index]);
         ++uniform_index;
     }
@@ -1654,7 +1804,7 @@ int record_backdrop(EidosPs4Video *video, const G3dSnapshot *snapshot,
         const BmapDraw &draw = scene->d[i];
         if (draw.count == 0 || draw.alpha == 0 ||
             (draw.mount && bmap_mount_hidden())) continue;
-        backdrop_fill_uniforms(backdrop, *scene, frame, false, &draw,
+        backdrop_fill_uniforms(backdrop, *scene, frame, false, front, &draw,
             &vs_uniforms[uniform_index], &ps_uniforms[uniform_index]);
         ++uniform_index;
     }
@@ -1671,9 +1821,31 @@ int record_backdrop(EidosPs4Video *video, const G3dSnapshot *snapshot,
     sce::Gnm::DepthStencilControl depth;
     depth.init();
     depth.setDepthEnable(true);
-    depth.setStencilEnable(false);
+    depth.setStencilEnable(front);
     depth.setDepthControl(sce::Gnm::kDepthControlZWriteEnable,
                           sce::Gnm::kCompareFuncLess);
+    if (front) {
+        depth.setStencilFunction(sce::Gnm::kCompareFuncEqual);
+        sce::Gnm::StencilOpControl ops;
+        ops.init();
+        ops.setStencilOps(sce::Gnm::kStencilOpKeep, sce::Gnm::kStencilOpKeep,
+                          sce::Gnm::kStencilOpKeep);
+        ops.setStencilOpsBack(sce::Gnm::kStencilOpKeep, sce::Gnm::kStencilOpKeep,
+                              sce::Gnm::kStencilOpKeep);
+        context->setStencilOpControl(ops);
+        sce::Gnm::StencilControl stencil;
+        stencil.init();
+        stencil.m_testVal = 0x80;
+        stencil.m_mask = 0x80;
+        stencil.m_writeMask = 0;
+        context->setStencil(stencil);
+        float matrix[4][4];
+        backdrop_matrix(backdrop, matrix);
+        result = backdrop_front_depth_clear(context, video, index, width, height,
+                                            backdrop, matrix);
+        if (result < 0) return result;
+        context->setRenderTargetMask(0x0fu);
+    }
     context->setDepthStencilControl(depth);
     sce::Gnm::BlendControl blend;
     blend.init();
@@ -1759,7 +1931,7 @@ int record_backdrop(EidosPs4Video *video, const G3dSnapshot *snapshot,
         ++command;
         return 0;
     };
-    if (scene->sky_count != 0) {
+    if (!front && scene->sky_count != 0) {
         result = draw_backdrop(scene->sky_first, scene->sky_count,
                                scene->sky_tex, true, nullptr);
         if (result < 0) return result;
@@ -1940,15 +2112,21 @@ extern "C" int eidos_ps4_video_record_game_frame(
         storage += 2u * (sizeof(EidosPs4GameUniforms) + 16u) + 1024u;
     }
     size_t backdrop_constant_storage = 0;
+    size_t backdrop_front_constant_storage = 0;
     if (snapshot->backdrop.valid && snapshot->backdrop.scene != nullptr) {
         const BmapScene *scene = static_cast<const BmapScene *>(snapshot->backdrop.scene);
         const size_t backdrop_draws = static_cast<size_t>(scene->nd) +
                                       (scene->sky_count != 0 ? 1u : 0u);
+        const size_t backdrop_front_draws = snapshot->backdrop.n_poke != 0
+            ? static_cast<size_t>(scene->nd) : 0u;
         const size_t bytes_per_draw = sizeof(BackdropVertexUniforms) +
                                       sizeof(BackdropPixelUniforms);
         if (backdrop_draws > std::numeric_limits<size_t>::max() / bytes_per_draw) return -1;
         backdrop_constant_storage = backdrop_draws * bytes_per_draw;
         if (!add_size(&storage, backdrop_constant_storage)) return -1;
+        if (backdrop_front_draws > std::numeric_limits<size_t>::max() / bytes_per_draw) return -1;
+        backdrop_front_constant_storage = backdrop_front_draws * bytes_per_draw;
+        if (!add_size(&storage, backdrop_front_constant_storage)) return -1;
     }
     storage += vertices * sizeof(EidosPs4GameVertex);
     if (storage > kDrawCommandBufferSize || vertices > UINT32_MAX) return -1;
@@ -2042,7 +2220,7 @@ extern "C" int eidos_ps4_video_record_game_frame(
     context->setPsShader(program.clear_ps, &program.clear_offsets);
     context->setConstantBuffers(sce::Gnm::kShaderStagePs, 0, 1, &constants);
     sce::Gnmx::renderFullScreenQuad(context);
-    result = record_backdrop(video, snapshot, width, height,
+    result = record_backdrop(video, snapshot, width, height, false,
                              backdrop_constant_storage);
     if (result < 0) return result;
     context->setVsShader(program.vs, program.modifier, program.fetch, &program.vs_offsets);
@@ -2094,6 +2272,9 @@ extern "C" int eidos_ps4_video_record_game_frame(
         }
         first += n;
     }
+    result = record_backdrop(video, snapshot, width, height, true,
+                             backdrop_front_constant_storage);
+    if (result < 0) return result;
     context->flushShaderCachesAndWait(sce::Gnm::kCacheActionWriteBackAndInvalidateL1andL2,
         sce::Gnm::kExtendedCacheActionFlushAndInvalidateCbCache |
         sce::Gnm::kExtendedCacheActionFlushAndInvalidateDbCache,
