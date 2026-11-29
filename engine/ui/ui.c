@@ -698,13 +698,13 @@ static void *ui_game_system(void)
            ? *(void **)bw_dsref__GameSystemGlobal : NULL;
 }
 
-static void *ui_game_data(void *gameSystem)
+static u8 *ui_game_data(const void *gameSystem)
 {
     return gameSystem != NULL && GAMESYSTEM_GetGameData != NULL
-           ? GAMESYSTEM_GetGameData(gameSystem) : NULL;
+           ? (u8 *)GAMESYSTEM_GetGameData(gameSystem) : NULL;
 }
 
-static void *ui_field_map(void *gameSystem)
+static void *ui_field_map(const void *gameSystem)
 {
     return gameSystem != NULL && GAMESYSTEM_GetFieldMap != NULL
            ? GAMESYSTEM_GetFieldMap(gameSystem) : NULL;
@@ -982,27 +982,6 @@ extern u32 MYITEM_SAVEDATA_AddItem(void *bag, u16 itemId, u16 quantity, u16 heap
 extern u32 bw_debug_whiteouts __attribute__((weak));
 
 /* The party's size while the field runs; -1 before. */
-/* Native GameSystem fields move when pointers widen. Use the game's own
- * accessors for every field/data view, including debug encounter injection. */
-struct GameSystem;
-struct GameData;
-extern struct GameData *GAMESYSTEM_GetGameData(const struct GameSystem *system)
-    __attribute__((weak));
-extern void *GAMESYSTEM_GetFieldMap(const struct GameSystem *system)
-    __attribute__((weak));
-
-static u8 *ui_game_data(const void *system)
-{
-    return system != NULL && GAMESYSTEM_GetGameData != NULL
-        ? (u8 *)GAMESYSTEM_GetGameData((const struct GameSystem *)system) : NULL;
-}
-
-static void *ui_field_map(const void *system)
-{
-    return system != NULL && GAMESYSTEM_GetFieldMap != NULL
-        ? GAMESYSTEM_GetFieldMap((const struct GameSystem *)system) : NULL;
-}
-
 static int debug_party_count(void)
 {
     u8 *gs, *gd;
@@ -1969,6 +1948,7 @@ static void debug_where(void)
     u8 *gs;
     void *gd, *pw;
     const s32 *p;
+    u16 zone;
 
     if (done || getenv("EIDOS_DEBUG_WHERE") == NULL || &bw_dsref__GameSystemGlobal == NULL
         || GAMESYSTEM_GetEvent == NULL) {
@@ -1984,10 +1964,15 @@ static void debug_where(void)
     }
     done = 1;
     gd = ui_game_data(gs);
-    pw = gd + 4 + 4 * 0x44;
-    p = (const s32 *)(pw + 4);
+    pw = gd != NULL && GAME_DATA_GetMyPlayerWork != NULL ? GAME_DATA_GetMyPlayerWork(gd) : NULL;
+    p = pw != NULL && GAME_DATA_GetPlayerPosition != NULL
+        ? (const s32 *)GAME_DATA_GetPlayerPosition(pw) : NULL;
+    zone = pw != NULL && GAME_DATA_GetPlayerZoneId != NULL ? GAME_DATA_GetPlayerZoneId(pw) : 0;
+    if (p == NULL) {
+        return;
+    }
     fprintf(stderr, "eidos: debug where: EIDOS_DEBUG_WARP=\"%u %.0f %.0f %.0f 1\"\n",
-            (unsigned)(pw[0] | (pw[1] << 8)), p[0] / 4096.0, p[1] / 4096.0, p[2] / 4096.0);
+            (unsigned)zone, p[0] / 4096.0, p[1] / 4096.0, p[2] / 4096.0);
 }
 
 /* Tests: EIDOS_EVENT_LOG=1 logs the running game event's chain (each

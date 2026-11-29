@@ -189,9 +189,7 @@ static int game_ready(void)
            && bw_ui_dressup_mark != NULL;
 }
 
-/* The fitting's work, through the proc on top (GameSystem: procSys 0x08;
- * ProcSys: current 0x08; Proc: work 0x14; MusicalDressupWork: the fitting's
- * work 0x04), or NULL. */
+/* The fitting's work through the native process stack. */
 static void *dressup_work(void)
 {
     void *cur, *mw, *dw;
@@ -199,9 +197,10 @@ static void *dressup_work(void)
     if (!bw_overlay_is_loaded(OV_DRESSUP)) {
         return NULL;
     }
-    memcpy(&gs, bw_dsref__GameSystemGlobal, sizeof gs);
-    if (!gptr_ok(gs) || !gptr_ok(ps = rdp(gs, 0x08)) || !gptr_ok(cur = rdp(ps, 0x08))
-        || !gptr_ok(mw = rdp(cur, 0x14)) || !gptr_ok(dw = rdp(mw, 0x04))) {
+    cur = eidos_ui_current_proc();
+    if (!gptr_ok(cur) || eidos_ui_proc_overlay(cur) != OV_DRESSUP ||
+        !gptr_ok(mw = eidos_ui_proc_work(cur)) ||
+        !gptr_ok(dw = *(void **)((u8 *)mw + sizeof(void *)))) {
         return NULL;
     }
     return dw;
