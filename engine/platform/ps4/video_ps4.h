@@ -103,9 +103,9 @@ int eidos_ps4_video_record_game_frame(EidosPs4Video *video,
     EidosPs4TextureUploadStats *stats);
 
 /* Compose the exported main-engine layer stack over the recorded native 3D
- * target, then place it in the existing screen layout. The other screen is
- * supplied by the CPU reference. Returns an error before changing ownership
- * if a required resource or presentation mode is unavailable. */
+ * target when the frame has a 3D layer, or directly as 2D otherwise, then
+ * place it in the existing screen layout. The other screen is supplied by
+ * the CPU reference. A 3D frame must have been recorded first. */
 int eidos_ps4_video_draw_game_composite(EidosPs4Video *video,
     const struct G2dGpuFrame *frame, const void *top_rgba, const void *bottom_rgba,
     int cursor_x, int cursor_y, uint8_t presentation_mode);

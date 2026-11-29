@@ -205,6 +205,32 @@ class GpuDepth(unittest.TestCase):
         self.assertRegex(flat, r'vertex_data\s*=.*?m_dcb\.allocateFromTheEndOfTheBuffer\s*\(')
 
 
+class NativeComposition(unittest.TestCase):
+    def test_two_d_only_frames_do_not_require_a_three_d_target(self):
+        gpu = read("engine/platform/ps4/video_ps4.cpp")
+        upload = gpu.split("int prepare_game_2d_textures(", 1)[1]
+        upload = upload.split("int snapshot_texture_layout(", 1)[0]
+        self.assertIn("!frame->valid", upload)
+        self.assertNotIn("!frame->l3_on", upload)
+
+        composite = gpu.split(
+            'extern "C" int eidos_ps4_video_draw_game_composite(', 1)[1]
+        composite = composite.split(
+            'extern "C" int eidos_ps4_video_on_resume(', 1)[0]
+        self.assertIn("const bool has_game_3d = frame != nullptr && frame->l3_on", composite)
+        self.assertIn("has_game_3d ? !video->game_frame_recorded : video->game_frame_recorded", composite)
+        self.assertIn("nullptr, 0, has_game_3d", composite)
+        self.assertIn("textures[5] = video->ds_textures[index]", composite)
+
+    def test_boot_routes_valid_two_d_frames_without_snapshot_requirement(self):
+        boot = read("demo/eidos_boot.c")
+        render = boot.split("static void boot_render_ps4(", 1)[1]
+        render = render.split("/* A crash, panic or watchdog report", 1)[0]
+        self.assertIn("frame != NULL && frame->valid;", render)
+        self.assertIn("else if (frame->l3_on && snapshot == NULL)", render)
+        self.assertIn("if (frame->l3_on) {", render)
+
+
 class UsbClaims(unittest.TestCase):
     def test_messages_do_not_promise_usb_logging(self):
         # The SDK documents no application access to USB storage, and the

@@ -928,7 +928,7 @@ int initialize_game_targets(GameTargets *targets, uint32_t width, uint32_t heigh
  * using the actual pitch returned by the SDK. */
 int prepare_game_2d_textures(Game2dTextures *cache, const G2dGpuFrame *frame)
 {
-    if (cache == nullptr || frame == nullptr || !frame->valid || !frame->l3_on ||
+    if (cache == nullptr || frame == nullptr || !frame->valid ||
         frame->bgv == nullptr || frame->bgv_size == 0 || frame->obj == nullptr ||
         frame->bgv_size > static_cast<uint32_t>(INT32_MAX)) {
         return -1;
@@ -1633,8 +1633,11 @@ extern "C" int eidos_ps4_video_draw_game_composite(
     const void *top_rgba, const void *bottom_rgba,
     int cursor_x, int cursor_y, uint8_t presentation_mode)
 {
-    if (video == nullptr || frame == nullptr || !frame->valid || !frame->l3_on ||
-        video->current_index < 0 || !video->game_frame_recorded || video->gpu_frame_ready ||
+    const bool has_game_3d = frame != nullptr && frame->l3_on;
+    if (video == nullptr || frame == nullptr || !frame->valid ||
+        video->current_index < 0 ||
+        (has_game_3d ? !video->game_frame_recorded : video->game_frame_recorded) ||
+        video->gpu_frame_ready ||
         !video->scanout_unorm_ready || video->width != 1920u || video->height != 1080u ||
         frame->screen < 0 || frame->screen > 1 || presentation_mode > EIDOS_PS4_PRESENT_BOTH ||
         (presentation_mode == EIDOS_PS4_PRESENT_TOP && frame->screen != 0) ||
@@ -1648,7 +1651,7 @@ extern "C" int eidos_ps4_video_draw_game_composite(
     const uint32_t width = presentation_mode == EIDOS_PS4_PRESENT_BOTH ? 768u : 1440u;
     const uint32_t height = presentation_mode == EIDOS_PS4_PRESENT_BOTH ? 576u : 1080u;
     GameTargets &targets = video->game_targets[index];
-    if (targets.width != width || targets.height != height) return -1;
+    if (has_game_3d && (targets.width != width || targets.height != height)) return -1;
     Game2dTextures &layers = video->game_2d[index];
     int result = prepare_game_2d_textures(&layers, frame);
     if (result < 0) return result;
@@ -1658,8 +1661,8 @@ extern "C" int eidos_ps4_video_draw_game_composite(
     if (uniforms == nullptr) return -1;
     g2d_gpu_fill_uniforms(frame, uniforms);
     uniforms[U_G3M] = 2;
-    uniforms[U_G3SZ] = static_cast<int32_t>(targets.width);
-    uniforms[U_G3SZ + 1] = static_cast<int32_t>(targets.height);
+    uniforms[U_G3SZ] = static_cast<int32_t>(has_game_3d ? targets.width : width);
+    uniforms[U_G3SZ + 1] = static_cast<int32_t>(has_game_3d ? targets.height : height);
     uniforms[U_OSZ] = static_cast<int32_t>(width);
     uniforms[U_OSZ + 1] = static_cast<int32_t>(height);
     uniforms[U_ORIGIN] = static_cast<int32_t>(x);
@@ -1668,7 +1671,7 @@ extern "C" int eidos_ps4_video_draw_game_composite(
         uniforms[U_CURSOR] = (cursor_x + 1) | ((cursor_y + 1) << 16);
     }
     result = draw_ds_compatibility(video, top_rgba, bottom_rgba, cursor_x,
-                                   cursor_y, presentation_mode, nullptr, 0, true);
+                                   cursor_y, presentation_mode, nullptr, 0, has_game_3d);
     if (result < 0) return result;
     /* End CB writes through the sRGB view before rebinding the same scanout
      * bytes with the UNORM view. The 3D target was transitioned at the end
@@ -1690,8 +1693,15 @@ extern "C" int eidos_ps4_video_draw_game_composite(
     textures[2] = layers.objects;
     textures[3] = layers.objects; /* bound but unused when G3M=2 */
     textures[4] = layers.raster;
-    textures[5].initFromRenderTarget(&targets.color[0], false);
-    textures[5].setResourceMemoryType(sce::Gnm::kResourceMemoryTypeRO);
+    if (has_game_3d) {
+        textures[5].initFromRenderTarget(&targets.color[0], false);
+        textures[5].setResourceMemoryType(sce::Gnm::kResourceMemoryTypeRO);
+    } else {
+        /* No 3D layer is enabled in this frame. The shader never samples t5;
+         * bind the already initialized DS image rather than an unallocated
+         * render target so this path remains valid for pure 2D scenes. */
+        textures[5] = video->ds_textures[index];
+    }
     context->setTextures(sce::Gnm::kShaderStagePs, 0, 6, textures);
     sce::Gnm::Sampler samplers[6];
     for (int i = 0; i < 5; ++i) samplers[i] = video->ds_sampler;

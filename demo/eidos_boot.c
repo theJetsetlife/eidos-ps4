@@ -1485,18 +1485,11 @@ static void boot_render_ps4(void *user, u8 *top, u8 *bottom)
         cursor_x = g_ps4_input.cursor_x;
         cursor_y = g_ps4_input.cursor_y;
     }
-    if (g_ps4_gpu_native && snapshot == NULL) {
-        native_state = PS4_NATIVE_SNAPSHOT_UNAVAILABLE;
-    } else if (g_ps4_gpu_native && capture_active) {
+    if (g_ps4_gpu_native && capture_active) {
         native_state = PS4_NATIVE_CAPTURE_ACTIVE;
-    } else if (g_ps4_gpu_native && snapshot->unsupported != 0) {
-        native_state = PS4_NATIVE_UNSUPPORTED_FEATURE;
-        native_detail = (int)snapshot->unsupported;
-    } else if (g_ps4_gpu_native && snapshot->backdrop.valid) {
-        native_state = PS4_NATIVE_BACKDROP_ACTIVE;
     } else if (g_ps4_gpu_native) {
         const G2dGpuFrame *frame = g2d_gpu_frame(0);
-        const int frame_ready = frame != NULL && frame->valid && frame->l3_on;
+        const int frame_ready = frame != NULL && frame->valid;
         const int visible = frame_ready &&
             ((g_ps4_input.presentation_mode == EIDOS_PS4_PRESENT_BOTH) ||
              ((int)g_ps4_input.presentation_mode == frame->screen));
@@ -1504,14 +1497,26 @@ static void boot_render_ps4(void *user, u8 *top, u8 *bottom)
             native_state = PS4_NATIVE_GPU_FRAME_UNAVAILABLE;
         } else if (!visible) {
             native_state = PS4_NATIVE_SCREEN_HIDDEN;
+        } else if (frame->l3_on && snapshot == NULL) {
+            native_state = PS4_NATIVE_SNAPSHOT_UNAVAILABLE;
+        } else if (frame->l3_on && snapshot->unsupported != 0) {
+            native_state = PS4_NATIVE_UNSUPPORTED_FEATURE;
+            native_detail = (int)snapshot->unsupported;
+        } else if (frame->l3_on && snapshot->backdrop.valid) {
+            native_state = PS4_NATIVE_BACKDROP_ACTIVE;
         } else {
             EidosPs4TextureUploadStats upload;
             unsigned long long start;
             const u32 width = g_ps4_input.presentation_mode == EIDOS_PS4_PRESENT_BOTH ? 768u : 1440u;
             const u32 height = g_ps4_input.presentation_mode == EIDOS_PS4_PRESENT_BOTH ? 576u : 1080u;
-            start = eidos_prof_begin();
-            result = eidos_ps4_video_record_game_frame(g_ps4_video, snapshot, width, height, &upload);
-            eidos_prof_end(EIDOS_PROF_PS4_REC3D, start);
+            if (frame->l3_on) {
+                start = eidos_prof_begin();
+                result = eidos_ps4_video_record_game_frame(g_ps4_video, snapshot, width, height, &upload);
+                eidos_prof_end(EIDOS_PROF_PS4_REC3D, start);
+            } else {
+                result = 0;
+                memset(&upload, 0, sizeof(upload));
+            }
             if (result == 0) {
                 start = eidos_prof_begin();
                 result = eidos_ps4_video_draw_game_composite(
@@ -1525,10 +1530,12 @@ static void boot_render_ps4(void *user, u8 *top, u8 *bottom)
             if (result == 0) {
                 gpu_composed = 1;
                 if ((g_ps4_gpu_native_reported & 1u) == 0) {
-                    fprintf(stderr, "PS4: experimental native 3D/2D commands recorded: "
+                    fprintf(stderr, "PS4: experimental native %s/2D commands recorded: "
                             "polygons=%u target=%ux%u textures=%u uploaded=%llu bytes; "
                             "CPU reference and capture retained\n",
-                            snapshot->n_polys, width, height, upload.uploaded_textures,
+                            frame->l3_on ? "3D" : "2D-only",
+                            snapshot != NULL ? snapshot->n_polys : 0u,
+                            width, height, upload.uploaded_textures,
                             (unsigned long long)upload.uploaded_bytes);
                     g_ps4_gpu_native_reported |= 1u;
                 }
