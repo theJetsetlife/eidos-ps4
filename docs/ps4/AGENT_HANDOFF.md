@@ -1,15 +1,15 @@
 # Eidos PS4 — agent handoff
 
 Checkpoint: 2026-11-29. `origin/release` is
-`a1f8fe6ad442f441bac81dc12d2e26b0db3c9ef3`; the product goal remains open and
-this is not a playable alpha.
+`e08bb37d4b7801ec32e1698ead5053a77857490b`; the product goal remains open
+and this is not a playable alpha.
 
 ## Current state
 
 - Repository: `https://github.com/theJetsetlife/eidos-ps4`.
 - Authoritative remote: `origin/release` at
-  `a1f8fe6ad442f441bac81dc12d2e26b0db3c9ef3` (verified with `git ls-remote`
-  after the package-evidence checkpoint).
+  `e08bb37d4b7801ec32e1698ead5053a77857490b` (verified with `git ls-remote`
+  at this checkpoint).
 - Active checkout: `/home/majorxghost/eidos-ps4`, local branch
   `port/ps4-orbis-sdk1250` at the same commit as the last-verified
   `origin/release`; tracked files are clean. The working tree contains the

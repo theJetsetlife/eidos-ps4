@@ -1,25 +1,21 @@
 # PS4 porting blockers
 
-Updated 2026-11-29 against `origin/release` base
-`56294eececa870a93ed71e7af6473a9281137f4d`. The save-name, installer and
-presentation changes are currently uncommitted. This list reflects known
-product blockers; historical build
-facts are in `ENGINEERING_LOG.md`. Order follows dependencies and observed
-impact.
+Updated 2026-11-29 against `origin/release`
+`e08bb37d4b7801ec32e1698ead5053a77857490b`. The save-name, installer,
+vertical-presentation, icon, and one-package milestones are committed. This
+list reflects unresolved product blockers; historical build facts are in
+`ENGINEERING_LOG.md`. Order follows dependencies and observed impact.
 
-1. **Battle initialization and lifecycle.** Existing host battle trace
-   `eidos-codex-battle-only-probe6.log` reaches overlays 93–96 and faults in
-   `PARTICLE_EMITTER_SetEmitPos` during `BTLV_EFFVM_ParticleStartCallback`.
-   Source inspection confirmed that native LP64 `SPL_StartNativeEmitter`
-   passed a widened `SPLEmitter *` where callback code dereferences an
-   `Obj3D` with its own widened LP64 fields. The LP64 generator now supplies
-   a persistent compatible view, behavior block, and update bridge; Sony
-   compiler object builds passed for the transformed particle units. Runtime
-   battle initialization remains unverified, and the remaining battle
-   progression/return lifecycle is still open. Do not replay to validate each
-   source edit; use existing traces, source-derived layout checks, and focused
-   compiler evidence. A hardware run is only needed if physical behavior
-   remains the unresolved proof gate.
+1. **Battle initialization and lifecycle.** A historical host battle trace
+   faulted in `PARTICLE_EMITTER_SetEmitPos` during
+   `BTLV_EFFVM_ParticleStartCallback`. The LP64 generator was corrected to
+   pass a persistent `Obj3D`-compatible view and synchronize it with the native
+   emitter; transformed particle units compiled with the Sony compiler. Later
+   bounded host battle-only runs for Black and White reached overlay 93,
+   sequence 2 without that fault. These synthetic runs do not exercise the
+   natural field-event handoff. Natural encounter entry, full player-controlled
+   battle progression, and return to the field remain unverified. Use source
+   and existing evidence before scheduling any integrated runtime run.
 2. **Native 3D/2D production renderer.** Current HEAD has an opt-in
    experimental game snapshot path and GPU layer composition, with eligible
    CPU rasterization/main-screen composition deferral and fallback. It is not
