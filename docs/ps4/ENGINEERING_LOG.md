@@ -17,11 +17,14 @@ paths reconstruct CPU output before compatibility presentation. CPU output is
 retained temporarily for these exceptions and validation while native coverage
 expands, with the long-term direction to remove the compatibility presenter
 once equivalent native output and resource/synchronization behavior are
-established. The changed PS4 boot translation unit compiled with the official
-Orbis compiler, and the configured game ELF linked against clean pinned
-Aletheia. That cache covers seven overlays only and the Eidos tree is dirty;
-this is not the full-overlay release build. It has not been run on hardware;
-no package was generated, and additional package generation remains deferred.
+established. The changed boot unit compiled, then the full all-overlay Orbis
+`eidos_boot.elf` linked using EIDOS_BOOT, clean pinned Aletheia
+`995615a30f1b1d47109d435a7cb355983ec32e18`, and SDK 12.508.041. It is
+25,207,628 bytes; SHA-256
+`6db48dc7121641b01d71eb8081a25875e6a96f2f66067654f45ce1e2909a518c`.
+This establishes compilation and executable linking only. It has not been
+run on hardware; no package was generated, and further package generation
+remains deferred.
 
 The supplied d8 hardware log predates this selection change and explicitly
 selected `GNMX-DS-composite source=default`. Its renderer-disabled summaries
@@ -45,6 +48,25 @@ through `tools/dsaddr.py`, not by editing disposable generated output or the
 clean Aletheia/32-bit sources. Regenerated code compiled, and the full target
 relinked. This correction does not audit unrelated compiler warnings.
 
+The renderer source audit confirmed why translucent mapped backdrops must
+remain on the reference path. `bmap_data.c` marks material alpha below 31 and
+partial-alpha textures as translucent, and `finish()` groups opaque draws
+before translucent draws. The desktop SDL GPU renderer then builds a separate
+far-to-near per-piece triangle index order and uses a blended pass; the PS4
+backdrop recorder currently rejects any `BmapDraw.translucent` and has
+blending disabled for ordinary map draws. Removing that rejection alone would
+overwrite scene color and lose depth/order semantics. The next renderer step
+needs shared/source-derived ordering and equivalent blend/depth behavior,
+including sprite/front occlusion, before those scenes can be eligible.
+
+The linked ELF's embedded provenance was inspected directly. It reports Eidos
+revision `46d19ad5ffe4ed40f21d53434bbc36ef7f61f80c`, Eidos tree `dirty`, clean
+Aletheia pin `995615a30f1b1d47109d435a7cb355983ec32e18`, Sony SDK
+12.508.041, 24 shaders, and shader-manifest SHA-256
+`28196244d0cb6fc17e49d61d351b4424c3381c44a5f10fbe3e42b553915306d9`. This
+was built immediately before commit `c0ab099` from its then-dirty worktree;
+the recorded identity is not a clean commit build. No package was made.
+
 The user supplied `/home/majorxghost/Downloads/FULLYTPLAY.mp4` as an emulator
 playthrough reference for campaign flow and original screens. It is
 2,876,990,144 bytes, 47,730.381 seconds, 640x360 H.264 at 30 fps, SHA-256
@@ -55,11 +77,9 @@ overworld interior, so the samples do not independently establish credits or
 completion. It is a game reference, not Eidos execution evidence. The video
 was not copied into the repository.
 
-The user also supplied a 13-hour full-playthrough video as a possible campaign
-reference: <https://www.youtube.com/watch?v=seFqHJQzm-Y>. Its public title and
-game version could not be retrieved in this session, so it has not yet been
-mapped to Black/White campaign checkpoints. Video duration alone is not Eidos
-campaign acceptance evidence.
+The local emulator recording described above is the available campaign-flow
+and visual reference. It is not evidence that Eidos completed any portion of
+the campaign.
 
 ## 2026-11-29 — Supplied d8 PS4 installer and runtime log
 

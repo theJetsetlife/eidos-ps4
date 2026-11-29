@@ -1,15 +1,15 @@
 # Eidos PS4 — agent handoff
 
-Checkpoint: 2026-11-29. The product goal remains open and this is not a
-playable alpha. The blocker-evidence correction in this handoff was pushed to
-`origin/release` as `c797abc`; verify the live remote head before future work.
+Checkpoint: 2026-11-29, release `c0ab099cec6cd46d292bb020c5e398db8dae1bb7`.
+The product goal remains open and this is not a playable alpha. Verify
+`origin/release` before future release operations.
 
 ## Current state
 
 - Repository: `https://github.com/theJetsetlife/eidos-ps4`.
-- The source checkout and Aletheia pin are recorded below. The latest release
-  operation from this checkpoint pushed the blocker-evidence correction as
-  `c797abc`; verify `origin/release` with `git ls-remote` before the next push.
+- The source checkout and Aletheia pin are recorded below. The last release
+  operation pushed `c0ab099` directly to the existing `release` branch; the
+  remote currently points to that commit.
 - Active checkout: `/home/majorxghost/eidos-ps4`, local branch
   `port/ps4-orbis-sdk1250`; the tracked tree is clean. The working tree
   contains the committed save, installer, icon integration, and
@@ -32,9 +32,18 @@ playable alpha. The blocker-evidence correction in this handoff was pushed to
 - Sony Orbis SDK 12.508.041 (`0x12508041`):
   `/tmp/eidos-orbis-sdk-zvjgnvre`; wrappers/tools:
   `/tmp/eidos-build-tools/bin`.
-- Incremental Orbis build: `/tmp/eidos-lp64-audit-build`, configured with
-  official Orbis C/C++ compilers, `PS4=ON`, pin guard enabled, and
-  `ALETHEIA_ROOT=/tmp/aletheia-upstream-integration`.
+- Current full Orbis build: `/tmp/eidos-native-default-full`, configured
+  Release with `PS4=ON`, EIDOS_BOOT on, `EIDOS_OVERLAYS=ALL`, official Orbis
+  C/C++ compilers, and `ALETHEIA_ROOT=/tmp/aletheia-upstream-integration`.
+- Its complete `eidos_boot.elf` linked on the native-default source; size
+  25,207,628 bytes, SHA-256
+  `6db48dc7121641b01d71eb8081a25875e6a96f2f66067654f45ce1e2909a518c`.
+  This is object compile/full executable link evidence only. It was not run on
+  hardware and no package was generated from it.
+- Embedded provenance identifies pre-commit Eidos `46d19ad` with a dirty
+  tree, clean Aletheia pin, SDK 12.508.041, and 24 shaders. The worktree's
+  tracked implementation became `c0ab099`; treat the ELF as pre-commit
+  compile/link evidence, not a clean commit build.
 - Aletheia is clean at `995615a30f1b1d47109d435a7cb355983ec32e18`.
 - The committed Eidos milestone `d8b8680` links host `eidos_boot` against the
   full overlay graph. Its official Orbis package build used the clean detached
@@ -67,8 +76,8 @@ playable alpha. The blocker-evidence correction in this handoff was pushed to
   filename migration to `pokewhite.sav` while retaining `pokeblack.sav`.
   SaveData still failed with `0x809f000f`, using `/data/eidos/saves`. Every
   launch in that old binary explicitly selected
-  `requested=GNMX-DS-composite source=default`; the current uncommitted source
-  now selects native by default, so those runs do not test the new selection.
+  `requested=GNMX-DS-composite source=default`; release `c0ab099` selects
+  native by default, so those runs do not test the current selection.
   GNM work was display-only. Short frame intervals ranged roughly
   16.65–22.03 ms and do not establish sustained 60 FPS. The log does not
   establish save contents, writes/reload/durability, battle, visual parity,
@@ -105,7 +114,7 @@ playable alpha. The blocker-evidence correction in this handoff was pushed to
 - Both-screen presentation now defaults to a centered vertical top-over-
   bottom stack: 720x540 per screen, preserving each screen's 4:3 aspect in
   1920x1080 output. Touchpad cycling to single-screen modes remains available.
-- Current uncommitted source makes native GNMX rendering the default PS4
+- Release `c0ab099` makes native GNMX rendering the default PS4
   selection and adds `--ps4-compat-renderer` for explicit compatibility
   diagnostics. The previous d8 hardware log predates this change and selected
   the old default compatibility path. The changed boot unit compiled with the
@@ -117,6 +126,12 @@ playable alpha. The blocker-evidence correction in this handoff was pushed to
   parity, and performance remain unverified; compatibility output remains a
   temporary safety path for capture, unsupported frames, failures, and parity
   validation, with eventual removal contingent on equivalent native behavior.
+- A source comparison confirms mapped translucent scenery is still rejected:
+  desktop performs far-to-near triangle-piece sorting and a blended pass, while
+  the PS4 recorder rejects `BmapDraw.translucent` and disables blending on
+  ordinary backdrop draws. Do not remove that gate without the matching order,
+  blending, depth, sprite, and front-occlusion semantics. Details are in the
+  current `ENGINEERING_LOG.md` entry.
 - User supplied `/home/majorxghost/Downloads/FULLYTPLAY.mp4` as an emulator
   campaign/visual reference. Sparse samples and evidence limits are recorded
   in `ENGINEERING_LOG.md`; it is not Eidos runtime evidence.

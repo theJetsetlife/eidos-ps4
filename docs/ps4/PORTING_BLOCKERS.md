@@ -1,7 +1,7 @@
 # PS4 porting blockers
 
 Updated 2026-11-29 against `origin/release`
-`46d19ad5ffe4ed40f21d53434bbc36ef7f61f80c`. The save-name, installer,
+`c0ab099cec6cd46d292bb020c5e398db8dae1bb7`. The save-name, installer,
 vertical-presentation, icon, and one-package milestones are committed. This
 list reflects unresolved product blockers; historical build facts are in
 `ENGINEERING_LOG.md`. Order follows dependencies and observed impact.
@@ -16,7 +16,7 @@ list reflects unresolved product blockers; historical build facts are in
    natural field-event handoff. Natural encounter entry, full player-controlled
    battle progression, and return to the field remain unverified. Use source
    and existing evidence before scheduling any integrated runtime run.
-2. **Native 3D/2D production renderer.** Current uncommitted source selects
+2. **Native 3D/2D production renderer.** Release `c0ab099` selects
    the experimental native game snapshot path and GPU layer composition by
    default, with `--ps4-compat-renderer` retained as a diagnostic override.
    Eligible frames defer CPU rasterization/main-screen composition. The full

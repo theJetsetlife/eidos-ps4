@@ -317,7 +317,7 @@
       "Game boot path connection to actual G3dSnapshot frames.",
       "Texture/material/depth/blend semantics, explicit capability classifier, and CPU fallback behavior for partially supported frames."
     ],
-    "next_experiment": "Use an authorized hardware run with native renderer telemetry and captures to check actual supported-frame submission, fallback reasons, resource lifetime, and pixels against the CPU reference. Continue adding shared native feature semantics before reducing compatibility coverage.",
+    "next_experiment": "Trace opaque/translucent BmapDraw ordering from scene construction through the desktop per-piece sorter and PS4 recorder. Implement shared or source-equivalent far-to-near triangle ordering, blend/depth behavior, and front/sprite occlusion while preserving whole-frame CPU fallback; compile the focused Orbis targets, then validate against reference pixels before any authorized hardware acceptance run.",
     "effort_budget": "One bounded implementation checkpoint; stop after the isolated target build and conversion evidence, or record the exact SDK/API blocker and next discriminating check.",
     "stopping_condition": "Do not claim production renderer acceptance or remove the remaining compatibility/CPU safety paths until physical image evidence, semantic differential checks, feature classification, resource ownership, synchronization, and whole-frame recovery for unsupported content are established."
   }
