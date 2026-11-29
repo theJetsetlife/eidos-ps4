@@ -2865,23 +2865,85 @@ extern void BTL_SETUP_SetupWild(void *bs, void *gd, void *wildParty, const struc
 extern void PROCSYS_PushGlobal(u32 overlayId, const void *procData, void *param) __attribute__((weak));
 extern void *bw_dsref_ov010_d_021EFDAC __attribute__((weak));   /* the battle's ProcData (ov093) */
 extern void *bw_dsref_ov010_ov093_id __attribute__((weak));     /* its overlay */
+extern int FS_LoadOverlay(u32 target, u32 id) __attribute__((weak));
 
 static int g_battle_only_done;
 
 /* The proc on show (the global ProcSys's current one, +0x08): its overlay. */
 extern void *g_ProcSys __attribute__((weak));
 extern void *bw_dsref_g_ProcSys __attribute__((weak));
+typedef struct BwTraceProc {
+    const void *data;
+    u32 overlayId;
+    u32 seq;
+    u32 subSeq;
+    void *procWork;
+    void *work;
+} BwTraceProc;
+typedef struct BwTraceProcSys {
+    u16 heapId;
+    u16 padding02;
+    u32 unused04;
+    BwTraceProc *current;
+} BwTraceProcSys;
+typedef struct BwTraceBattleTask {
+    void *current;
+    void *queued;
+    void *arg;
+    u32 step;
+} BwTraceBattleTask;
+typedef struct BwTraceBattleHeader {
+    void *setup;
+    void *viewCore;
+    void *server;
+} BwTraceBattleHeader;
+
+/* btl_main_types.h places BtlMain.task at DS offset 0x450. In this
+ * native LP64 build, its pointer-bearing fields expand the preceding
+ * BtlMain members, moving task to offsetof(BtlMain, task) == 0x6b0 and
+ * tick to 0x6d8. */
+#define BW_TRACE_BTL_MAIN_TASK_OFFSET 0x6b0u
+#define BW_TRACE_BTL_MAIN_TICK_OFFSET 0x6d8u
 
 static int current_overlay(void)
 {
     void *sys = &g_ProcSys != NULL ? g_ProcSys
               : &bw_dsref_g_ProcSys != NULL && bw_dsref_g_ProcSys != NULL ? *(void **)bw_dsref_g_ProcSys : NULL;
-    const u8 *proc;
+    BwTraceProc *proc;
 
-    if (sys == NULL || (proc = *(const u8 *const *)((const u8 *)sys + 0x08)) == NULL) {
+    if (sys == NULL || (proc = ((BwTraceProcSys *)sys)->current) == NULL) {
         return -1;
     }
-    return (int)*(const u32 *)(proc + sizeof(void *));
+    return (int)proc->overlayId;
+}
+
+static void battle_proc_trace(void)
+{
+    static unsigned last_frame;
+    unsigned frame = bw_input_frame_number();
+    void *sys = &g_ProcSys != NULL ? g_ProcSys
+              : &bw_dsref_g_ProcSys != NULL && bw_dsref_g_ProcSys != NULL ? *(void **)bw_dsref_g_ProcSys : NULL;
+    BwTraceProc *proc;
+
+    if (getenv("EIDOS_BATTLE_PROC_TRACE") == NULL || frame - last_frame < 60u) return;
+    last_frame = frame;
+    proc = sys != NULL ? ((BwTraceProcSys *)sys)->current : NULL;
+    if (proc == NULL) {
+        fprintf(stderr, "eidos: battle proc frame %u: none\n", frame);
+        return;
+    }
+    fprintf(stderr, "eidos: battle proc frame %u: overlay %u seq %u sub %u procWork %p work %p",
+            frame, proc->overlayId, proc->seq, proc->subSeq, proc->procWork, proc->work);
+    if (proc->overlayId == 93u && proc->work != NULL) {
+        const u8 *main = (const u8 *)proc->work;
+        const BwTraceBattleTask *task = (const BwTraceBattleTask *)(main + BW_TRACE_BTL_MAIN_TASK_OFFSET);
+        const BwTraceBattleHeader *header = (const BwTraceBattleHeader *)main;
+        const void *tick = *(const void *const *)(main + BW_TRACE_BTL_MAIN_TICK_OFFSET);
+        fprintf(stderr, " viewCore %p server %p tick %p taskStep %u current %p queued %p arg %p",
+                header->viewCore, header->server, tick, task->step, task->current,
+                task->queued, task->arg);
+    }
+    fputc('\n', stderr);
 }
 
 /* Battle only: the battle is over when its module gives the screen back;
@@ -2925,6 +2987,9 @@ static void battle_only(void)
         return;
     }
     g_battle_only_done = 1;
+    if (FS_LoadOverlay != NULL && !bw_overlay_is_loaded(10u)) {
+        (void)FS_LoadOverlay(0, 10u);
+    }
     if (GFL_HEAP_CreateChildHeap == NULL || GAME_DATA_Create == NULL || GAME_DATA_GetMyParty == NULL
         || POKE_TOOL_Create == NULL || POKEPARTY_Add == NULL || BTL_SETUP_Create == NULL
         || BTL_SETUP_InitFieldSituation == NULL || PROCSYS_PushGlobal == NULL
@@ -3368,6 +3433,7 @@ void eidos_ui_game_frame(void)
         g_call_head = h + 1;
     }
     battle_only();
+    battle_proc_trace();
     battle_only_watch();
     if (!eidos_ui_battle_only()) {
         debug_party();
