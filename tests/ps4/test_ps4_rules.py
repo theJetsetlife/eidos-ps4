@@ -12,6 +12,10 @@ the SDK page the rule comes from and the symptom the console showed.
 import os
 import re
 import sys
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -37,6 +41,47 @@ def ps4_sources():
                 out.append(os.path.join(rel, name))
     out.append("demo/eidos_boot.c")
     return out
+
+
+class DependencySelection(unittest.TestCase):
+    def test_recheck_rejects_changes_after_configuration(self):
+        cmake, git = shutil.which("cmake"), shutil.which("git")
+        if not cmake or not git:
+            self.skipTest("CMake and Git are required for dependency execution")
+        with tempfile.TemporaryDirectory(prefix="eidos-pin-test-") as tmp:
+            root = Path(tmp)
+            def run(*args):
+                return subprocess.run(args, cwd=root, text=True, capture_output=True)
+            self.assertEqual(run(git, "init", "-q").returncode, 0)
+            (root / "source.c").write_text("original\n")
+            self.assertEqual(run(git, "add", "source.c").returncode, 0)
+            self.assertEqual(run(git, "-c", "user.name=fixture", "-c",
+                                 "user.email=fixture@example.invalid", "commit",
+                                 "-qm", "fixture").returncode, 0)
+            revision = run(git, "rev-parse", "HEAD").stdout.strip()
+            source = read("cmake/aletheia_pin.cmake")
+            pin = re.search(r'set\(EIDOS_ALETHEIA_PIN "([0-9a-f]+)"\)', source).group(1)
+            # The isolated Git repository represents a dependency pin.
+            script = root / "guard.cmake"
+            script.write_text(source.replace(pin, revision))
+            # Ignore the fixture script while checking the committed source.
+            (root / ".git/info/exclude").write_text("guard.cmake\n")
+            command = (cmake, "-DPS4=ON", f"-DALETHEIA_ROOT={root}", "-P", str(script))
+            clean = run(*command)
+            self.assertEqual(clean.returncode, 0, clean.stderr)
+            (root / "source.c").write_text("modified after configuration\n")
+            dirty = run(*command)
+            self.assertNotEqual(dirty.returncode, 0, dirty.stdout + dirty.stderr)
+            (root / "source.c").write_text("original\n")
+            (root / "new-header.h").write_text("untracked input\n")
+            self.assertNotEqual(run(*command).returncode, 0)
+            (root / "new-header.h").unlink()
+            script.write_text(source.replace(pin, "0" * 40))
+            self.assertNotEqual(run(*command).returncode, 0)
+            override = run(cmake, "-DPS4=ON", f"-DALETHEIA_ROOT={root}",
+                           "-DEIDOS_PS4_ALLOW_UNVERIFIED_ALETHEIA=ON", "-P", str(script))
+            self.assertEqual(override.returncode, 0, override.stderr)
+            self.assertIn("explicitly bypassed", override.stderr)
 
 
 class SaveData(unittest.TestCase):

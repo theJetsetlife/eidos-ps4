@@ -150,9 +150,41 @@ struct EidosPs4Video {
     };
     int64_t next_flip_arg = 0;
     int current_index = -1;
+    EidosPs4VideoStats stats = {};
+    uint64_t *gpu_timestamps[kBufferCount] = {};
+    bool gpu_timing_pending[kBufferCount] = {};
 };
 
+extern "C" int eidos_ps4_video_stats(const EidosPs4Video *video,
+                                     EidosPs4VideoStats *stats)
+{
+    if (video == nullptr || stats == nullptr) return -1;
+    *stats = video->stats;
+    stats->gpu_clock_hz = sce::Gnm::getGpuCoreClockFrequency();
+    stats->direct_bytes = video->direct_allocated ? video->direct_size : 0;
+    stats->arena_bytes_used = 0;
+    const GpuArena *arenas[] = {
+        &video->garlic_arena, &video->onion_arena, &video->game_program.arena,
+        &video->game_textures[0].arena, &video->game_textures[1].arena,
+        &video->game_targets[0].arena, &video->game_targets[1].arena,
+        &video->game_2d[0].arena, &video->game_2d[1].arena
+    };
+    for (const GpuArena *arena : arenas) {
+        if (arena->allocated) stats->direct_bytes += arena->size;
+        stats->arena_bytes_used += arena->cursor;
+    }
+    return 0;
+}
+
 namespace {
+
+void start_gpu_timing(EidosPs4Video *video, int index)
+{
+    uint64_t *timestamps = video->gpu_timestamps[index];
+    timestamps[0] = timestamps[1] = 0;
+    video->gfx_contexts[index].writeTimestampAtEndOfPipe(
+        sce::Gnm::kEopFlushCbDbCaches, timestamps, sce::Gnm::kCacheActionNone);
+}
 
 int wait_for_flip(EidosPs4Video *video, int64_t flip_arg)
 {
@@ -525,7 +557,10 @@ int initialize_gnm(EidosPs4Video *video,
         void *ccb = gpu_arena_allocate(
             &video->onion_arena, kConstantCommandBufferSize,
             sce::Gnm::kAlignmentOfBufferInBytes);
-        if (cue_heap == nullptr || dcb == nullptr || ccb == nullptr) {
+        video->gpu_timestamps[i] = static_cast<uint64_t *>(gpu_arena_allocate(
+            &video->onion_arena, 2 * sizeof(uint64_t), 8));
+        if (cue_heap == nullptr || dcb == nullptr || ccb == nullptr ||
+            video->gpu_timestamps[i] == nullptr) {
             return -1;
         }
         video->gfx_contexts[i].init(
@@ -703,6 +738,19 @@ extern "C" int eidos_ps4_video_begin_frame(EidosPs4Video *video,
     const int result = wait_for_flip(video, video->last_flip[index] + 1);
     if (result < 0) {
         return result;
+    }
+    if (video->gpu_timing_pending[index]) {
+        /* This buffer's flip fence has completed. The EOP writes precede
+         * that flip, so reading these CPU-coherent onion words is safe. */
+        const volatile uint64_t *timestamps = video->gpu_timestamps[index];
+        const uint64_t start = timestamps[0], end = timestamps[1];
+        if (start != 0 && end >= start) {
+            const uint64_t elapsed = end - start;
+            ++video->stats.gpu_timing_samples;
+            video->stats.gpu_ticks_total += elapsed;
+            if (elapsed > video->stats.gpu_ticks_max) video->stats.gpu_ticks_max = elapsed;
+        }
+        video->gpu_timing_pending[index] = false;
     }
     video->current_index = index;
     video->game_frame_recorded = false;
@@ -1160,6 +1208,7 @@ extern "C" int eidos_ps4_video_record_game_frame(
     GameProgram &program = video->game_program;
     sce::Gnmx::GfxContext *context = &video->gfx_contexts[index];
     context->reset();
+    start_gpu_timing(video, index);
     video->game_frame_recorded = false;
     EidosPs4GameVertex *data = nullptr;
     if (vertices != 0) {
@@ -1283,13 +1332,20 @@ extern "C" int eidos_ps4_video_present(EidosPs4Video *video)
     }
     const int index = video->current_index;
     if (video->gpu_frame_ready) {
+        video->gfx_contexts[index].writeTimestampAtEndOfPipe(
+            sce::Gnm::kEopFlushCbDbCaches, video->gpu_timestamps[index] + 1,
+            sce::Gnm::kCacheActionNone);
         sce::Gnm::flushGarlic();
+        ++video->stats.gpu_submission_attempts;
         const int submit_result = video->gfx_contexts[index].submitAndFlip(
             static_cast<uint32_t>(video->output), static_cast<uint32_t>(index),
             SCE_VIDEO_OUT_FLIP_MODE_VSYNC, video->next_flip_arg);
         if (submit_result != sce::Gnm::kSubmissionSuccess) {
+            ++video->stats.gpu_submission_failures;
             return submit_result < 0 ? submit_result : -submit_result;
         }
+        ++video->stats.gpu_submissions;
+        video->gpu_timing_pending[index] = true;
         video->last_flip[index] = video->next_flip_arg++;
         video->current_index = -1;
         video->gpu_frame_ready = false;
@@ -1303,6 +1359,7 @@ extern "C" int eidos_ps4_video_present(EidosPs4Video *video)
     if (result < 0) {
         return result;
     }
+    ++video->stats.display_only_flips;
     video->last_flip[index] = video->next_flip_arg++;
     video->current_index = -1;
     /* VideoOut has accepted the flip. Keep that ownership transition even if
@@ -1322,6 +1379,7 @@ extern "C" int eidos_ps4_video_draw_color_bars(EidosPs4Video *video)
     const int index = video->current_index;
     sce::Gnmx::GfxContext *context = &video->gfx_contexts[index];
     context->reset();
+    start_gpu_timing(video, index);
     video->game_frame_recorded = false;
     context->initializeDefaultHardwareState();
     context->setupScreenViewport(0, 0, video->width, video->height, 0.5f, 0.5f);
@@ -1431,6 +1489,7 @@ extern "C" int eidos_ps4_video_draw_snapshot_flat(
     const int index = video->current_index;
     sce::Gnmx::GfxContext *context = &video->gfx_contexts[index];
     context->reset();
+    start_gpu_timing(video, index);
     video->game_frame_recorded = false;
     context->initializeDefaultHardwareState();
     if (draw_snapshot_flat_commands(video, context, index, vertices,
@@ -1512,6 +1571,7 @@ static int draw_ds_compatibility(
     sce::Gnmx::GfxContext *context = &video->gfx_contexts[index];
     if (!preserve_game_frame) {
         context->reset();
+        start_gpu_timing(video, index);
         video->game_frame_recorded = false;
     }
     context->initializeDefaultHardwareState();

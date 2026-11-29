@@ -852,6 +852,10 @@ if(PS4)
     # configuration cannot leave stale source provenance in the executable.
     set(_eidos_prov_c "${CMAKE_CURRENT_BINARY_DIR}/ps4-build-provenance.c")
     add_custom_target(eidos_ps4_build_provenance
+        COMMAND "${CMAKE_COMMAND}" "-DALETHEIA_ROOT=${ALETHEIA_ROOT}"
+            -DPS4=ON
+            "-DEIDOS_PS4_ALLOW_UNVERIFIED_ALETHEIA=${EIDOS_PS4_ALLOW_UNVERIFIED_ALETHEIA}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/aletheia_pin.cmake"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/ps4/build_provenance.py"
             --manifest "${EIDOS_PS4_SHADER_MANIFEST}" --out "${_eidos_prov_c}"
             --eidos-root "${CMAKE_CURRENT_SOURCE_DIR}"

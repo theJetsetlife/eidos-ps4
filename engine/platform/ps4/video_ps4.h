@@ -12,6 +12,23 @@ extern "C" {
 typedef struct EidosPs4Video EidosPs4Video;
 struct G2dGpuFrame;
 
+typedef struct EidosPs4VideoStats {
+    uint64_t direct_bytes;
+    uint64_t arena_bytes_used;
+    uint64_t gpu_submission_attempts;
+    uint64_t gpu_submissions;
+    uint64_t gpu_submission_failures;
+    uint64_t display_only_flips;
+    uint64_t gpu_timing_samples;
+    uint64_t gpu_ticks_total;
+    uint64_t gpu_ticks_max;
+    uint64_t gpu_clock_hz;
+} EidosPs4VideoStats;
+
+/* Current owned direct memory includes scanout, shaders, command buffers,
+ * textures and native targets. Arena usage includes alignment padding. */
+int eidos_ps4_video_stats(const EidosPs4Video *video, EidosPs4VideoStats *stats);
+
 /* Open a 16:9 VideoOut main-bus display and allocate two SDK-compatible
  * scanout buffers. Width and height describe the actual output mode; the
  * caller renders into these buffers and owns all color conversion and

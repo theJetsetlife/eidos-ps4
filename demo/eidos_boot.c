@@ -1403,6 +1403,26 @@ static void boot_ps4_native_note(BootPs4NativeState state, int detail)
                 t->count[PS4_NATIVE_COMPOSITE_FAILED],
                 t->cpu_fallback_submitted,
                 t->count[PS4_NATIVE_DISABLED]);
+        EidosPs4VideoStats gpu;
+        if (eidos_ps4_video_stats(g_ps4_video, &gpu) == 0) {
+            fprintf(stderr,
+                    "PS4 GPU resources: direct-bytes=%llu arena-used=%llu "
+                    "submit-attempts=%llu accepted=%llu failed=%llu display-only=%llu\n",
+                    (unsigned long long)gpu.direct_bytes,
+                    (unsigned long long)gpu.arena_bytes_used,
+                    (unsigned long long)gpu.gpu_submission_attempts,
+                    (unsigned long long)gpu.gpu_submissions,
+                    (unsigned long long)gpu.gpu_submission_failures,
+                    (unsigned long long)gpu.display_only_flips);
+            if (gpu.gpu_timing_samples && gpu.gpu_clock_hz) {
+                fprintf(stderr, "PS4 GPU execution: samples=%llu avg-ms=%.3f max-ms=%.3f clock-hz=%llu\n",
+                        (unsigned long long)gpu.gpu_timing_samples,
+                        (double)gpu.gpu_ticks_total * 1000.0 /
+                            ((double)gpu.gpu_clock_hz * gpu.gpu_timing_samples),
+                        (double)gpu.gpu_ticks_max * 1000.0 / gpu.gpu_clock_hz,
+                        (unsigned long long)gpu.gpu_clock_hz);
+            }
+        }
     }
 }
 
@@ -5476,13 +5496,18 @@ int main(int argc, char **argv)
     /* Retail launches do not normally supply argv. A developer can opt in
      * locally without rebuilding the package; absence or any other value
      * keeps the existing renderer. No game or save data is modified. */
+    const char *native_selection = g_ps4_gpu_native ? "command-line" : "default";
     if (!g_ps4_gpu_native) {
         FILE *flag = fopen("/data/eidos/native-3d.enable", "rb");
         if (flag != NULL) {
             g_ps4_gpu_native = fgetc(flag) == '1';
+            native_selection = g_ps4_gpu_native ? "native-3d.enable=1" : "native-3d.enable-invalid";
             fclose(flag);
         }
     }
+    fprintf(stderr, "PS4 renderer selection: requested=%s source=%s cpu-raster=enabled\n",
+            g_ps4_gpu_native ? "experimental-native-3d-2d" : "GNMX-DS-composite",
+            native_selection);
     if (g_ps4_gpu_snapshot_flat) {
         fprintf(stderr,
                 "runtime option: --g3d-snapshot-flat enabled (diagnostic overlay; CPU raster remains active)\n");

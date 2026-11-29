@@ -2229,3 +2229,41 @@ The completed official Orbis build produced `eidos_boot.elf` with SHA-256
 the affine bitmap correction.  Rebuild it before packaging this checkpoint.
 The host campaign subsequently reached frame 12839 and faulted during a
 later story/map transition; that separate defect remains to be diagnosed.
+
+## 2026-11-28 — Dependency recheck and GPU execution instrumentation
+
+Physical evidence supplied by the user for Eidos `af885df` includes starter
+silhouettes and rectangles, incomplete secondary graphics, raster peaks of
+239.72 ms, a slow-interval raster average of 17.94 ms, main 2D average up to
+10.60 ms, zero native recording counters and SaveData mount failure. Its
+Aletheia dependency was dirty `f15bb66`. These results cannot establish how
+the clean `995615a` build behaves. FTP retrieval of the latest hardware log
+was attempted in this batch and port 2121 was unreachable.
+
+The PS4 provenance target now rechecks the dependency before generating its
+build identity on every build. This closes the configuration-to-build gap.
+An isolated Git fixture exercises clean, modified, untracked and off-pin
+inputs plus the explicit development override.
+
+Video diagnostics now report current direct-memory ownership across scanout,
+shaders, command buffers, cached textures, 2D uploads and native targets,
+along with arena consumption and accepted/failed GPU submission counts.
+These describe GNM resources separately from the simulated DS VRAM counters.
+GPU EOP timestamps bracket each submitted command stream. Samples are read
+only after the corresponding flip fence completes and converted with the
+SDK GPU clock frequency. Aggregate durations include compatibility draws,
+clears, transitions and EOP cache flushing. Native recording counters and
+categorized fallback counts remain necessary to identify game GPU work.
+The final two outstanding buffers may not yet contribute samples to a log.
+
+The native backend remains experimental. Removing CPU reference rendering,
+validating original starter/menu resources end to end, native SaveData,
+and physical GPU timing/output are outstanding acceptance work.
+
+Validation for this batch passed 21 PS4 rules/dependency checks and four
+focused CTests covering synthetic composition, White assets, boot harness
+verdicts and the original White naming screen. Actual dependency script
+execution accepted clean `995615a` and rejected the dirty local `f15bb66`.
+The official Orbis ELF linked with the timestamp APIs. Startup now logs the
+requested renderer and activation source, including invalid flag content.
+No hardware execution or package was produced for this batch.
