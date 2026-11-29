@@ -1033,8 +1033,13 @@ def _read(path: str) -> str:
 # (`TABLE[i].fn(...)`) need the DS element layout and are not touched here.
 
 _DS_BIND_RE = re.compile(r'\{\s*"(\w+)",\s*0x[0-9A-Fa-f]+u?,\s*&bw_dsref_\w+,\s*BW_DATA_BIND_DS\b')
+# One level of nested subscripting is common in the index expression itself
+# (`handlers[work->slots[i].kind](...)`).  The old flat expression matched
+# `table[i](...)` but silently missed those calls, leaving a 32-bit DS code
+# word to be read as an LP64 function pointer.
+_DS_FN_INDEX = r"((?:[^\[\]]|\[[^\[\]]*\])+)"
 _DS_FN_CALL_RE = re.compile(
-    r"\b([A-Za-z_]\w*)\s*\[([^\[\]]+)\](?:\s*\[([^\[\]]+)\])?\s*(?=\()")
+    r"\b([A-Za-z_]\w*)\s*\[" + _DS_FN_INDEX + r"\](?:\s*\[" + _DS_FN_INDEX + r"\])?\s*(?=\()")
 # DS-bound records retain ARM EABI strides and field offsets. The entries
 # below come from compiler record layouts of their canonical declarations;
 # they are deliberately separate from the native sizeof/offsetof values.
@@ -3989,6 +3994,57 @@ static void (*bw_save_callback(unsigned int address))(void)
 def _ds_fntables(a, text: str, name: str) -> str:
     if not (a.pointer_width and a.pointer_width > 4):
         return text
+    if name.replace("\\", "/").endswith("/src/game/arm9/button_man.c"):
+        # This two-entry DS data table is a code-dispatch table, not game
+        # state.  Build a real native table from the handlers declared in
+        # this translation unit.  The DS image's 4-byte addresses remain
+        # serialized data and are never indexed as LP64 function pointers.
+        text = _need(text,
+            "extern s32 (*const g_020A15E8[])(struct ButtonSlot *, s32, s32);",
+            "typedef s32 (*ButtonManHandler)(struct ButtonSlot *, s32, s32);\n"
+            "static s32 ButtonMan_IdleNative(struct ButtonSlot *slot, s32 touch, s32 selected)\n"
+            "{\n"
+            "    return BUTTON_MAN_SlotHandlerIdle(slot, touch, selected);\n"
+            "}\n"
+            "static s32 ButtonMan_PressedNative(struct ButtonSlot *slot, s32 touch, s32 selected)\n"
+            "{\n"
+            "    (void)selected;\n"
+            "    return BUTTON_MAN_SlotHandlerPressed(slot, (u32)touch);\n"
+            "}\n"
+            "static ButtonManHandler const sButtonManHandlers[] = {\n"
+            "    ButtonMan_IdleNative, ButtonMan_PressedNative\n"
+            "};")
+        text = _need(text,
+            "g_020A15E8[c->slots[i].kind](&c->slots[i], h, sel)",
+            "sButtonManHandlers[c->slots[i].kind](&c->slots[i], h, sel)")
+    if name.replace("\\", "/").endswith("/src/game/ov068/option_menu.c"):
+        # NCBR/TTLP resource bodies retain their 32-bit self-relative offsets
+        # in LP64 builds.  Decode both through the shared G2D wire helpers;
+        # native pointer members in these views do not overlap the wire words.
+        text = _need(text,
+            '#include "../arm9/arc_util.h"',
+            '#include "../arm9/arc_util.h"\n#include "../arm9/nns_g2d_res_types.h"')
+        text = _need(text,
+            "void OPTION_MENU_InitGfx(OptionMenuGfx *gfx, u16 heapId)\n{",
+            "static const u8 *bw_option_menu_palette_colors(const OptionMenuPaletteResource *pltt)\n"
+            "{\n"
+            "#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4\n"
+            "    u32 offset = *(const u32 *)((const u8 *)pltt + 0x0c);\n"
+            "    return (const u8 *)pltt + offset;\n"
+            "#else\n"
+            "    return pltt->colors;\n"
+            "#endif\n"
+            "}\n\n"
+            "typedef char option_menu_palette_wire_offset[\n"
+            "    (sizeof(void *) > 4 ? __builtin_offsetof(OptionMenuPaletteResource, colors) == 0x10\n"
+            "                        : __builtin_offsetof(OptionMenuPaletteResource, colors) == 0x0c) ? 1 : -1];\n\n"
+            "void OPTION_MENU_InitGfx(OptionMenuGfx *gfx, u16 heapId)\n{")
+        text = _need(text,
+            "MI_CpuCopy8(pltt->colors + 0xe0, gfx->palette, 0x20);",
+            "MI_CpuCopy8(bw_option_menu_palette_colors(pltt) + 0xe0, gfx->palette, 0x20);")
+        text = _need(text,
+            "charData = gfx->screenData->charData;",
+            "charData = (u8 *)NNSG2d_CharacterPixels(gfx->screenData);")
     if name.replace("\\", "/").endswith("src/game/ov070/itemmenu.c"):
         # The one local alias to a DS record is not a direct `.member` read.
         # Keep the range scan in wire bytes, before the generic member pass.

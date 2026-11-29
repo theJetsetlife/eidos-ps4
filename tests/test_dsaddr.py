@@ -181,6 +181,37 @@ class NativeTypes(unittest.TestCase):
             dsaddr.native_nns_renderer_views("changed upstream", path, 8)
         return original, native
 
+    def test_button_manager_uses_native_handler_table(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        path = os.path.join(CFG.aletheia_root, "src/game/arm9/button_man.c")
+        with open(path, encoding="utf-8") as stream:
+            original = stream.read()
+        native = dsaddr._ds_fntables(
+            argparse.Namespace(pointer_width=8, output=path), original, path)
+        self.assertIn("static ButtonManHandler const sButtonManHandlers[]", native)
+        self.assertIn("ButtonMan_IdleNative, ButtonMan_PressedNative", native)
+        self.assertIn("sButtonManHandlers[c->slots[i].kind]", native)
+        self.assertNotIn("g_020A15E8[c->slots[i].kind]", native)
+        self.assertEqual(dsaddr._ds_fntables(
+            argparse.Namespace(pointer_width=4, output=path), original, path), original)
+
+    def test_option_palette_uses_ds_relative_wire_offset_on_lp64(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        path = os.path.join(CFG.aletheia_root, "src/game/ov068/option_menu.c")
+        with open(path, encoding="utf-8") as stream:
+            original = stream.read()
+        native = dsaddr._ds_fntables(
+            argparse.Namespace(pointer_width=8, output=path), original, path)
+        self.assertIn("(const u8 *)pltt + 0x0c", native)
+        self.assertIn("bw_option_menu_palette_colors(pltt) + 0xe0", native)
+        self.assertNotIn("MI_CpuCopy8(pltt->colors + 0xe0", native)
+        self.assertIn("NNSG2d_CharacterPixels(gfx->screenData)", native)
+        self.assertNotIn("gfx->screenData->charData", native)
+        self.assertEqual(dsaddr._ds_fntables(
+            argparse.Namespace(pointer_width=4, output=path), original, path), original)
+
     def _extract(self, source, pattern):
         found = re.search(pattern, source, re.MULTILINE | re.DOTALL)
         self.assertIsNotNone(found, pattern)

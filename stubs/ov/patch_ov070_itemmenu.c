@@ -62,21 +62,16 @@
  *   ITEMMENU_PrintToWindow 0x021BB6E0 thumb ov070
  *   ITEMMENU_FlushWindowAt 0x021BB724 thumb ov070
  *
- * The game's own record
- * ---------------------
- * ItemMenuWork (src/game/ov070/itemmenu_types.h), as far as these read it:
- * msgBank 0x51C, wordSet 0x520, tempString 0x524, messageString 0x528, heapId
- * 0x544, cellRes 0x548, cellAnimRes 0x54C, cellTransRes 0x550, typeIconRes
- * 0x59C,
- * cursorCharRes2 0x5E0 (the type palette), cursorPaletteRes2 0x5E4 (the type
- * icons' cell), slotBitmap 0x614, clactSys 0x69C, movingCursorActor 0x6A0,
- * cursorActor 0x6A8, damageClassActors 0x6C0, typeActors 0x6CC, listWindows
- * 0x734 (8 bytes each), screenState 0x840.
+ * Use the same canonical record as itemmenu.c. Its documented offsets above
+ * describe the serialized DS build. Repeating those offsets in an LP64 mirror
+ * is invalid: pointer members widen and move later fields in both the game's
+ * allocation and this consumer. The X-menu Bag failure exposed that split
+ * when ITEMMENU_DrawMoveInfo passed a null actor from the stale DS-offset view
+ * into CLACT_SetActorDrawEnable.
  */
 
-typedef unsigned char u8;
-typedef unsigned short u16;
-typedef unsigned int u32;
+#include <stddef.h>
+#include "itemmenu_types.h"
 
 #define PM_LANG_HALF_WIDTH_DIGITS 1
 #define GAME_TYPES 17u
@@ -90,68 +85,19 @@ struct WordSet;
 struct Strbuf;
 struct Unit;
 
-typedef struct ItemMenuWindow {
-    struct BmpWin *window;
-    u32 extra;
-} ItemMenuWindow;
+typedef signed short TextCoord;
 
-typedef struct BagSlot {
-    u16 itemId;
-    u16 count;
-} BagSlot;
-
-typedef int TextCoord;
-
-enum {
-    ITEMMENU_WINDOW_ITEM_NAME = 0,
-    ITEMMENU_WINDOW_ITEM_COUNT = 1,
-    ITEMMENU_WINDOW_ITEM_PRICE = 2,
-    ITEMMENU_WINDOW_ITEM_DESC = 3,
-    ITEMMENU_WINDOW_MENU_0 = 4,
-    ITEMMENU_WINDOW_MENU_3 = 7,
-    ITEMMENU_WINDOW_MENU_4 = 8
-};
-
-typedef struct ItemMenuWork {
-    u8 pad_000[0x51C];
-    struct MsgBank *msgBank;            /* 0x51C */
-    struct WordSet *wordSet;            /* 0x520 */
-    struct Strbuf *tempString;          /* 0x524 */
-    struct Strbuf *messageString;       /* 0x528 */
-    u8 pad_52c[0x544 - 0x52C];
-    u16 heapId;                         /* 0x544 */
-    u8 pad_546[2];
-    int cellRes;                        /* 0x548 */
-    int cellAnimRes;                    /* 0x54C */
-    int cellTransRes;                   /* 0x550 */
-    u8 pad_554[0x59C - 0x554];
-    u32 typeIconRes[17];                /* 0x59C */
-    u32 cursorCharRes2;                 /* 0x5E0: the type palette */
-    u32 cursorPaletteRes2;              /* 0x5E4: the type icons' cell */
-    u8 pad_5e8[0x614 - 0x5E8];
-    struct Bmp *slotBitmap[8];          /* 0x614 */
-    u8 pad_634[0x69C - 0x634];
-    void *clactSys;                     /* 0x69C */
-    struct Actor *movingCursorActor;    /* 0x6A0 */
-    struct Actor *selectorActor;        /* 0x6A4 */
-    struct Actor *cursorActor;          /* 0x6A8 */
-    struct Actor *tabActor[5];          /* 0x6AC */
-    struct Actor *damageClassActors[3]; /* 0x6C0 */
-    struct Actor *typeActors[17];       /* 0x6CC */
-    struct Actor *sideActor[7];         /* 0x710 */
-    struct Actor *inputGuard;           /* 0x72C */
-    void *touchTask;                    /* 0x730 */
-    ItemMenuWindow listWindows[9];      /* 0x734 */
-    u8 pad_77c[0x80C - 0x77C];
-    int currentPocket;                  /* 0x80C */
-    u8 pad_810[0x840 - 0x810];
-    int screenState;                    /* 0x840 */
-} ItemMenuWork;
-
-typedef char item_menu_heap_at_0x544[sizeof(void *) != 4 || __builtin_offsetof(ItemMenuWork, heapId) == 0x544 ? 1 : -1];
-typedef char item_menu_type_actors_at_0x6cc[sizeof(void *) != 4 || __builtin_offsetof(ItemMenuWork, typeActors) == 0x6CC ? 1 : -1];
-typedef char item_menu_windows_at_0x734[sizeof(void *) != 4 || __builtin_offsetof(ItemMenuWork, listWindows) == 0x734 ? 1 : -1];
-typedef char item_menu_state_at_0x840[sizeof(void *) != 4 || __builtin_offsetof(ItemMenuWork, screenState) == 0x840 ? 1 : -1];
+typedef char item_menu_ds_actor_array_layout[sizeof(void *) != 4 ||
+    (offsetof(ItemMenuWork, damageClassActors) == 0x6C0 &&
+     offsetof(ItemMenuWork, typeActors) == 0x6CC &&
+     offsetof(ItemMenuWork, listWindows) == 0x734 &&
+     offsetof(ItemMenuWork, screenState) == 0x840) ? 1 : -1];
+typedef char item_menu_lp64_actor_array_layout[sizeof(void *) != 8 ||
+    (offsetof(ItemMenuWork, damageClassActors) == 0x7A8 &&
+     offsetof(ItemMenuWork, typeActors) == 0x7C0 &&
+     offsetof(ItemMenuWork, listWindows) == 0x890 &&
+     offsetof(ItemMenuWork, screenState) == 0xA0C &&
+     sizeof(ItemMenuWork) == 0xA50) ? 1 : -1];
 
 /* sdk/type_icons.h */
 extern void bw_type_screen_push(const void *owner, int engine, int base, int row, void *palanm, int bank,
