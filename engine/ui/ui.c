@@ -2114,7 +2114,8 @@ extern void ov119_POKETRADE_NEGO_StoreRemoteOffer(void *p, int i, void *src) __a
 static void debug_ltrade(void)
 {
     const char *what = getenv("EIDOS_DEBUG_OPEN");
-    u8 *gs, *ps, *cur, *w;
+    UiProc *cur;
+    u8 *w;
     int b;
 
     if (what == NULL || strcmp(what, "ltrade") != 0 || &bw_dsref__GameSystemGlobal == NULL
@@ -2122,10 +2123,8 @@ static void debug_ltrade(void)
         || !bw_overlay_is_loaded(119)) {
         return;
     }
-    gs = *(u8 **)bw_dsref__GameSystemGlobal;
-    ps = gs != NULL ? *(u8 **)(gs + 0x08) : NULL;
-    cur = ps != NULL ? *(u8 **)(ps + 0x08) : NULL;
-    if (cur == NULL || *(u32 *)(cur + 0x04) != 119u || (w = *(u8 **)(cur + 0x14)) == NULL) {
+    cur = ui_current_proc();
+    if (cur == NULL || cur->overlay_id != 119u || (w = cur->work) == NULL) {
         return;
     }
     /* no partner: its name is the player's, its offers the player's own */

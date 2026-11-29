@@ -1259,6 +1259,19 @@ typedef struct SaveInfo {
     void *sub;
 } SaveInfo;
 
+typedef struct ReportEventWorkNative {
+    void *saveControl, *gameSystem, *fieldMap, *msgContext;
+    u16 heapId; u8 pad12[2]; u32 *resultOut; void *res;
+} ReportEventWorkNative;
+typedef struct ReportEventWindowNative { void *bmpWin; u8 queuePending, pad[3]; } ReportEventWindowNative;
+typedef struct ReportTaskMenuItemNative { void *str; u16 msgColor; u16 pad; u32 type; } ReportTaskMenuItemNative;
+typedef struct ReportEventResNative {
+    void *tcbl, *msgData; ReportEventWindowNative window;
+    void *printStream, *printQue, *message, *keyCursor;
+    u32 printWait; ReportTaskMenuItemNative menuItems[2];
+    void *taskMenuRes, *taskMenu, *timeIcon, *saveEffect; u32 waitFrames;
+} ReportEventResNative;
+
 static int s_save_disp;     /* the save bar's eased fill, 0..1000 */
 static char s_save_text[256]; /* the last message line shown while saving */
 
@@ -1273,20 +1286,21 @@ static int save_read(SaveInfo *s)
     }
     fm = GAMESYSTEM_GetFieldMap != NULL ? GAMESYSTEM_GetFieldMap(gs) : NULL;
     ev = GAMESYSTEM_GetEvent != NULL ? GAMESYSTEM_GetEvent(gs) : NULL;
-    if (fm == NULL || ev == NULL) {
+    if (fm == NULL || ev == NULL || GAME_EVENT_GetWork == NULL || GAME_EVENT_GetSeq == NULL) {
         return 0;
     }
     sub = FIELDMAP_GetSubscreen != NULL ? FIELDMAP_GetSubscreen(fm) : NULL;
     if (sub == NULL || rd32(sub, 0x00) != 7u || !bw_overlay_is_loaded(34)) {
         return 0;
     }
-    rew = rdp(ev, 0x0C);
-    if (rew == NULL || rdp(rew, 0x04) != gs || rdp(rew, 0x08) != fm) {
+    rew = GAME_EVENT_GetWork(ev);
+    if (rew == NULL || ((ReportEventWorkNative *)rew)->gameSystem != gs ||
+        ((ReportEventWorkNative *)rew)->fieldMap != fm) {
         return 0;
     }
     s->rew = rew;
     s->sub = sub;
-    s->state = (int)rd32(ev, 0x08);
+    s->state = *GAME_EVENT_GetSeq(ev);
     return 1;
 }
 
@@ -1330,12 +1344,12 @@ static void event_message(const SaveInfo *s, char *out, int max)
     if (s->state >= RS_CANCEL || STRBUF_ToChars == NULL) {
         return;
     }
-    res = rdp(s->rew, 0x18);
-    if (res != NULL && rdp(res, 0x18) != NULL) {
+    res = ((ReportEventWorkNative *)s->rew)->res;
+    if (res != NULL && ((ReportEventResNative *)res)->message != NULL) {
         u16 chars[256];
 
         memset(chars, 0xFF, sizeof chars);
-        STRBUF_ToChars(rdp(res, 0x18), chars, 255);
+        STRBUF_ToChars(((ReportEventResNative *)res)->message, chars, 255);
         chars[255] = 0xFFFFu;
         units_utf8(chars, 255, out, max);
     }
@@ -1448,7 +1462,7 @@ static void save_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         y += 17;
         if (dex_shown && ZUKAN_SAVE_CountSeen != NULL && ZUKAN_SAVE_GetFromGameData != NULL) {
             snprintf(buf, sizeof buf, "%u", ZUKAN_SAVE_CountSeen(ZUKAN_SAVE_GetFromGameData(gd),
-                                                               rd16(s.rew, 0x10)));
+                                                               ((ReportEventWorkNative *)s.rew)->heapId));
             info_line(c, x, y, w, "POK\xC3\x89" "DEX", buf);
             y += 17;
         }
@@ -1502,8 +1516,8 @@ static void save_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
     if (!msgmode) {
         const char *ch[2];
         u8 cur = 0;
-        void *res = rdp(s.rew, 0x18);
-        void *menu = res != NULL ? rdp(res, 0x40) : NULL;
+        void *res = ((ReportEventWorkNative *)s.rew)->res;
+        void *menu = res != NULL ? ((ReportEventResNative *)res)->taskMenu : NULL;
 
         ch[0] = game_text(2, 168, 8, NULL);
         ch[1] = game_text(2, 168, 9, NULL);
@@ -1613,8 +1627,8 @@ static void save_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         /* A decides the game's cursor; after a touch the cursor is hidden
          * and the first A only brings it back, so the answer is tapped */
         if (st_yes_no) {
-            void *res = rdp(s.rew, 0x18);
-            void *menu = res != NULL ? rdp(res, 0x40) : NULL;
+            void *res = ((ReportEventWorkNative *)s.rew)->res;
+            void *menu = res != NULL ? ((ReportEventResNative *)res)->taskMenu : NULL;
             u8 cur = (menu != NULL && APP_TASKMENU_GetCursorPos != NULL) ? APP_TASKMENU_GetCursorPos(menu) : 0;
 
             tap(224, cur == 0 ? 60 : 84);
