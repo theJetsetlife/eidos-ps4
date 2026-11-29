@@ -1,0 +1,5 @@
+// Battle backdrop vertex stage, shared with the SDL GPU and Vulkan shader.
+#define EIDOS_PSSL 1
+#define EIDOS_BACKDROP_VERTEX_ONLY 1
+#define vs_main main
+#include "../../engine/platform/shaders/backdrop.hlsl"

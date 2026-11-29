@@ -4,6 +4,14 @@
 // as g3d.hlsl's: the colour, the ID (the pipeline does not write it) and
 // the depth.
 
+#ifdef EIDOS_PSSL
+#define SV_Position S_POSITION
+#define SV_Target0 S_TARGET_OUTPUT0
+#define SV_Target1 S_TARGET_OUTPUT1
+#define SV_Target2 S_TARGET_OUTPUT2
+#define SampleLevel SampleLOD
+#endif
+
 struct VSIn
 {
     float3 pos : TEXCOORD0;
@@ -20,7 +28,11 @@ struct VSOut
     float tag : TEXCOORD3;      // a tree's tag (bmap_place.c find_trees; 0: none)
 };
 
+#ifdef EIDOS_PSSL
+ConstantBuffer VertexUniforms : register(b0)
+#else
 cbuffer VertexUniforms : register(b0, space1)
+#endif
 {
     float4 r[4];        // clip = rows dot (x, y, z, 1)
     float4 eye;
@@ -56,10 +68,18 @@ VSOut vs_main(VSIn i)
     return o;
 }
 
+#ifdef EIDOS_BACKDROP_VERTEX_ONLY
+/* The vertex entry point does not need fragment resources or uniforms. */
+#else
+#ifdef EIDOS_PSSL
+Texture2D<float4> tex : register(t0);
+SamplerState smp : register(s0);
+ConstantBuffer FragmentUniforms : register(b0)
+#else
 [[vk::combinedImageSampler]] Texture2D<float4> tex : register(t0, space2);
 [[vk::combinedImageSampler]] SamplerState smp : register(s0, space2);
-
 cbuffer FragmentUniforms : register(b0, space3)
+#endif
 {
     float4 feye;
     float4 fog;
@@ -69,11 +89,13 @@ cbuffer FragmentUniforms : register(b0, space3)
     float4 poke[32];
     float4 clr[32];     // the camera's clearance: places the camera passed this shot (x, y, z, radius)
     float4 sky;         // the sky pass: on, the layer's height, (unused), the horizon's bend
-    float4 skyu;        // ... the picture's u of a layer point (x, z, 1)
-    float4 skyv;        // ... and its v
+    float4 skyu;         // ... the picture's u of a layer point (x, z, 1)
+    float4 skyv;         // ... and its v
     float4 fog2;        // research: a second fog measure (the thicker of the two is taken); zeros: none
 };
+#endif /* !EIDOS_BACKDROP_VERTEX_ONLY */
 
+#ifndef EIDOS_BACKDROP_VERTEX_ONLY
 struct FSOut
 {
     float4 color : SV_Target0;
@@ -217,3 +239,4 @@ FSOut fs_main(VSOut i)
     o.depth = i.pos.z;
     return o;
 }
+#endif /* !EIDOS_BACKDROP_VERTEX_ONLY */

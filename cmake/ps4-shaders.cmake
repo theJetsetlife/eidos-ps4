@@ -62,6 +62,10 @@ eidos_ps4_compile_shader(game_g3d_vs.pssl sce_vs_vs_orbis
     "${CMAKE_CURRENT_SOURCE_DIR}/engine/platform/shaders/g3d.hlsl")
 eidos_ps4_compile_shader(game_g3d_ps.pssl sce_ps_orbis
     "${CMAKE_CURRENT_SOURCE_DIR}/engine/platform/shaders/g3d.hlsl")
+eidos_ps4_compile_shader(backdrop_vs.pssl sce_vs_vs_orbis
+    "${CMAKE_CURRENT_SOURCE_DIR}/engine/platform/shaders/backdrop.hlsl")
+eidos_ps4_compile_shader(backdrop_ps.pssl sce_ps_orbis
+    "${CMAKE_CURRENT_SOURCE_DIR}/engine/platform/shaders/backdrop.hlsl")
 get_property(_eidos_pssl_outputs GLOBAL PROPERTY EIDOS_PS4_SHADER_OUTPUTS)
 get_property(_manifest_args GLOBAL PROPERTY EIDOS_PS4_SHADER_ARGS)
 set(_manifest "${_eidos_pssl_output_dir}/manifest.json")

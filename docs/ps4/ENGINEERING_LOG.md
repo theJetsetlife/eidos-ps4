@@ -2443,3 +2443,14 @@ runtime trace of that story transition is still missing. Native PS4 preflight
 continues to reject `backdrop.valid`, as the complete `BmapScene` map,
 translucency, fog, leaves, sky, sprite-depth, and front-pass behavior is not
 implemented there. No package or hardware run was made.
+
+## 2026-11-28 — Compile the missing battle backdrop shaders
+
+Added PS4 PSSL wrappers and build/embed rules for both stages of the existing
+shared battle backdrop shader. The vertex and pixel stages both compile with
+the official Sony Orbis PSSL compiler and produce embedded `.sb` headers. The
+shared source now selects PSSL cbuffer/register syntax and PSSL's `SampleLOD`
+method while retaining the existing Vulkan declarations. Shader accessors
+are available to the native backend, but no draw pass or `BmapScene` resource
+binding was added; preflight still rejects `backdrop.valid` until that runtime
+path is complete. No package or hardware run was made.

@@ -28,6 +28,9 @@ const EidosPs4ShaderBlob *eidos_ps4_game_g2d_pixel_shader(void);
 /* Upstream polygon shaders; require texture/uniform and MRT bindings. */
 const EidosPs4ShaderBlob *eidos_ps4_game_g3d_vertex_shader(void);
 const EidosPs4ShaderBlob *eidos_ps4_game_g3d_pixel_shader(void);
+/* Battle backdrop shaders; compiled and embedded pending runtime pass wiring. */
+const EidosPs4ShaderBlob *eidos_ps4_backdrop_vertex_shader(void);
+const EidosPs4ShaderBlob *eidos_ps4_backdrop_pixel_shader(void);
 const EidosPs4ShaderBlob *eidos_ps4_snapshot_flat_vertex_shader(void);
 const EidosPs4ShaderBlob *eidos_ps4_snapshot_flat_pixel_shader(void);
 
