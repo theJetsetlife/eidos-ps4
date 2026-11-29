@@ -189,7 +189,7 @@ and destruction.
 
 ## Current technical lead
 
-The release branch is at `50365ca76f059fd6ddf4015d05cf82f340814029`,
+The release branch is at `371dcaee986b2c2022ae3c07b6badd8483a2f2c6`,
 also confirmed at `origin/release`. A focused host battle-only run on the
 current worktree and clean pinned Aletheia `995615a30f1b1d47109d435a7cb355983ec32e18`
 reached overlay 93 sequence 2 with non-null `BtlMain.server`, `viewCore`, and
