@@ -2771,3 +2771,11 @@ linked the host UI library with the updated logger. It emitted three existing
 The PS4 Orbis target does not compile `engine/ui/ui.c`, so the earlier Orbis
 link is not evidence for this host-only instrumentation. No runtime trace,
 test, package, or console operation was performed.
+
+Extended the same host battle trace to print `GAMESYSTEM_GetProcStatus` beside
+the process overlay and sequence every 60 frames. `GAME_EVENT_CallProcSeq`
+waits on this status, so the paired event and proc logs now expose both sides
+of that wait. The same host `eidos_platform` target was rebuilt after this
+extension and linked successfully with only the three unrelated
+`ui_script_step` format-truncation warnings above. This is still diagnostic
+preparation; it does not establish a natural field battle result.

@@ -658,6 +658,8 @@ void eidos_ui_hold_canvas(void)
 extern u8 *bw_dsref__GameSystemGlobal __attribute__((weak));
 extern void *g_ProcSys __attribute__((weak));
 extern void *bw_dsref_g_ProcSys __attribute__((weak));
+struct GameSystem;
+extern u32 GAMESYSTEM_GetProcStatus(const struct GameSystem *gameSystem) __attribute__((weak));
 extern void *GAMESYSTEM_GetGameData(const void *gameSystem) __attribute__((weak));
 extern void *GAMESYSTEM_GetFieldMap(const void *gameSystem) __attribute__((weak));
 extern void *GAME_DATA_GetMyPlayerWork(void *gameData) __attribute__((weak));
@@ -2980,6 +2982,12 @@ static void battle_proc_trace(void)
 {
     static unsigned last_frame;
     unsigned frame = bw_input_frame_number();
+    void *game_system = &bw_dsref__GameSystemGlobal != NULL &&
+        bw_dsref__GameSystemGlobal != NULL
+        ? *(void **)bw_dsref__GameSystemGlobal : NULL;
+    u32 proc_status = game_system != NULL && GAMESYSTEM_GetProcStatus != NULL
+        ? GAMESYSTEM_GetProcStatus((const struct GameSystem *)game_system)
+        : 0xffffffffu;
     void *sys = &g_ProcSys != NULL ? g_ProcSys
               : &bw_dsref_g_ProcSys != NULL && bw_dsref_g_ProcSys != NULL ? *(void **)bw_dsref_g_ProcSys : NULL;
     BwTraceProc *proc;
@@ -2988,11 +2996,13 @@ static void battle_proc_trace(void)
     last_frame = frame;
     proc = sys != NULL ? ((BwTraceProcSys *)sys)->current : NULL;
     if (proc == NULL) {
-        fprintf(stderr, "eidos: battle proc frame %u: none\n", frame);
+        fprintf(stderr, "eidos: battle proc frame %u: none procStatus 0x%08x\n",
+                frame, proc_status);
         return;
     }
-    fprintf(stderr, "eidos: battle proc frame %u: overlay %u seq %u sub %u procWork %p work %p",
-            frame, proc->overlayId, proc->seq, proc->subSeq, proc->procWork, proc->work);
+    fprintf(stderr, "eidos: battle proc frame %u: overlay %u seq %u sub %u procStatus 0x%08x procWork %p work %p",
+            frame, proc->overlayId, proc->seq, proc->subSeq, proc_status,
+            proc->procWork, proc->work);
     if (proc->overlayId == 93u && proc->work != NULL) {
         const u8 *main = (const u8 *)proc->work;
         const BwTraceBattleTask *task = (const BwTraceBattleTask *)(main + BW_TRACE_BTL_MAIN_TASK_OFFSET);
