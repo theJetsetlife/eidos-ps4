@@ -208,6 +208,19 @@ class NativeTypes(unittest.TestCase):
                 self.assertEqual(result.returncode, expected,
                                  "native renderer contract returned %d" % result.returncode)
 
+    def test_battle_bag_effect_row_aliases(self):
+        from unittest.mock import patch
+        if not CFG.aletheia_root:
+            self.skipTest("requires Aletheia")
+        path = os.path.join(CFG.aletheia_root, "src/game/ov093/btl_server_flow.c")
+        with open(path, encoding="utf-8") as stream:
+            source = stream.read()
+        with patch.object(dsaddr, "_ds_bound_names", return_value={"093": {"gBagItemEffectTable"}}):
+            native, _ = dsaddr._ds_record_rewrite(source, path, path)
+        self.assertNotIn("e = gBagItemEffectTable", native)
+        self.assertNotIn("e->effectFunc", native)
+        self.assertEqual(native.count("bw_ds_code_word((const void *)gBagItemEffectTable"), 2)
+
     def test_native_nns_matrix_reset_and_affine_read_share_storage(self):
         _, render = self._native_source("nns_g2d_renderer.c")
         _, cache = self._native_source("nns_g2d_renderer_mtx_cache.c")

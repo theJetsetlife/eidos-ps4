@@ -1231,6 +1231,18 @@ def _ds_record_rewrite(text: str, output_path: str, name: str):
     names &= _DS_RECORD_FIELDS.keys()
     if not names or not any(sym in text for sym in names):
         return text, 0
+    if "gBagItemEffectTable" in names and name.replace("\\", "/").endswith("/ov093/btl_server_flow.c"):
+        # The bag handler uses a local row pointer in two loops. Normalize
+        # both to indexed accesses before applying the same wire decoder as
+        # the direct-access loop. The callback occupies one DS word.
+        decl = text.index("  const BagItemEffectEntry *e;")
+        end = text.index("\n}", decl)
+        body = text[decl:end]
+        body = _need(body, "  const BagItemEffectEntry *e;\n", "")
+        body = _need(body, "      e = gBagItemEffectTable;\n      e = e + i;\n", "")
+        body = _need(body, "    e = gBagItemEffectTable + i;\n", "")
+        body = re.sub(r"\be->", "gBagItemEffectTable[i].", body)
+        text = text[:decl] + body + text[end:]
     spans = _code_spans(text)
 
     def in_span(p):
