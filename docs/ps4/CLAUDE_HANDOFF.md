@@ -166,21 +166,32 @@ all symptoms. Resource tracing must cover archive lookup through allocation,
 palette, registration, animation, visibility, draw submission, composition,
 and destruction.
 
-## Immediate technical lead at stop
+## Current technical lead
 
-The duplicated battle backdrop camera/projection calculation was consolidated
-as `bmap_battle_view_matrix` in `engine/world/bmap.h`. The OpenGL and SDL GPU
-backends call the same helper while retaining their existing `g3d_mtx_view_scale`
-conversion. The new ROM-independent `test_bmap_matrix` checks all matrix
-coefficients for a known projection and nonuniform scale (16/16 passed). Both
-desktop GPU translation units pass syntax-only compilation with configured
-optimized flags. CMake build target validation was interrupted while it
-regenerated the full overlay plan; the direct strict-C99/GNU-C99 test passed.
-This removes backend transform drift, but does not fix battle initialization,
-render battle maps on PS4, or establish hardware output. Keep the backdrop
-rejection guard. The next source task is to trace battle startup separately
-from backdrop rendering, then implement and validate actual battle map semantics
-in the native path.
+The release branch is clean at `4649272608a8b9b4c5f29e4b0c91642ca86693df`,
+also confirmed at `origin/release`. A focused host battle-only run on the
+current worktree and clean pinned Aletheia `995615a30f1b1d47109d435a7cb355983ec32e18`
+reached overlay 93 sequence 2 with non-null `BtlMain.server`, `viewCore`, and
+`tick`. This shows that the debug path's battle setup task completes and the
+main battle loop starts. It does not exercise the story event's
+`GAME_EVENT_CallProc` handoff or prove the battle's visible graphics, actual
+gameplay, or PS4 behavior.
+
+The trace initially read `BtlMain.task` at DS offset `0x450`. The native LP64
+layout moves it to `0x6b0` (`sizeof(BtlMain) == 0x6f0`; `tick` at `0x6d8`). The
+existing `tools/dsaddr.py` transform already changes the allocation and clear
+in `btl_main.c` to `sizeof(*main)`, so this audit found no allocation defect.
+The corrected opt-in trace is in `engine/ui/ui.c`. Future host battle runs must
+set `BW_SAVE_DIR` to an isolated directory; a previous run created only an
+empty default-profile lock, which was removed.
+
+The story event source calls `GAME_EVENT_CallProc` for overlay 93 at battle
+task state 3. `GAME_EVENT_CallProcSeq` calls `GAMESYSTEM_CallProc` and waits
+for the proc to finish. This source inspection does not establish which state
+the reported story run reached. The next battle task is to trace that real
+handoff with existing evidence or an isolated host path. Separately, keep
+working on native battle map rendering; keep the current `backdrop.valid`
+rejection guard until the full `BmapScene` semantics are implemented.
 
 Current native preflight in `engine/platform/ps4/video_ps4.cpp` rejects a
 snapshot with `backdrop.valid`; native snapshot conversion in

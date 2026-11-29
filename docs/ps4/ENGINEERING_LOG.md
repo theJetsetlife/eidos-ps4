@@ -2412,3 +2412,34 @@ was reconfigured with clean pinned Aletheia `995615a` and linked
 `c2d29b42a670d8a7533436a5a92624a6a4b7e108611315d2fdee58443e6f6a51`.
 This establishes source/build integration only: command ownership and pixels
 still require future authorized hardware validation.
+
+## 2026-11-28 — Native battle initialization trace
+
+The pushed release checkpoint is `4649272608a8b9b4c5f29e4b0c91642ca86693df`.
+The host build at `/tmp/eidos-release-host-native-compare` uses this worktree
+and clean pinned Aletheia `995615a30f1b1d47109d435a7cb355983ec32e18`.
+
+A compiler probe of the pinned `ov093/btl_main_types.h` on the same LP64 ABI
+reported `sizeof(BtlMain) == 0x6f0`, `task == 0x6b0`, and `tick == 0x6d8`.
+`tools/dsaddr.py` already rewrites the battle proc-work allocation and clear
+from the DS literal `0x474` to `sizeof(*main)` for native builds. The opt-in
+trace in `engine/ui/ui.c` had been reading the task at the old DS offset; it
+now reads the LP64 task and reports the server, view core, and tick as well.
+
+After rebuilding `eidos_boot`, a 240-frame isolated host run with
+`EIDOS_BATTLE_ONLY=1`, `EIDOS_DEBUG_BATTLE='trainer 18'`, and
+`BW_SAVE_DIR=/tmp/eidos-battle-run/saves` reported resident overlays
+`10 11 93 94 95 96`, overlay 93 sequence 2, and non-null server, view core,
+and tick pointers. The one-shot setup task had returned, leaving its current
+callback null. This supports that the synthetic battle path reaches the main
+loop; it is not evidence for the actual story event handoff, visible battle
+graphics, gameplay progression, or PS4 hardware behavior. The run used an
+isolated save directory and did not write user saves.
+
+Source inspection confirms the story event's state 3 calls
+`GAME_EVENT_CallProc` with overlay 93's ProcData; the child event invokes
+`GAMESYSTEM_CallProc` and waits for `GAMESYSTEM_GetProcStatus`. A current
+runtime trace of that story transition is still missing. Native PS4 preflight
+continues to reject `backdrop.valid`, as the complete `BmapScene` map,
+translucency, fog, leaves, sky, sprite-depth, and front-pass behavior is not
+implemented there. No package or hardware run was made.
