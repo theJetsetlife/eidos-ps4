@@ -1642,7 +1642,7 @@ static void boot_render_ps4(void *user, u8 *top, u8 *bottom)
      * and submitted by the native compositor. Unsupported, backdrop,
      * capture, and failed-submit frames keep the CPU path active. */
     g3d_hw_skip_raster(gpu_composed);
-    g2d_gpu_skip_cpu_mask(gpu_composed ? 1u : 0u);
+    g2d_gpu_skip_cpu_mask(0u);
     if (gpu_composed) {
         native_state = PS4_NATIVE_SUBMITTED;
     }
