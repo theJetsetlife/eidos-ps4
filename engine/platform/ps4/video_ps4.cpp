@@ -1644,6 +1644,12 @@ extern "C" int eidos_ps4_video_draw_game_composite(
         (presentation_mode == EIDOS_PS4_PRESENT_BOTTOM && frame->screen != 1)) {
         return -1;
     }
+    /* A pure-2D game frame legitimately bypasses record_game_frame(), which
+     * is otherwise the first caller of this initializer.  Composition still
+     * binds the shared 2D pixel shader, so it must not depend on a preceding
+     * 3D scene having populated game_program. */
+    int result = initialize_game_program(&video->game_program);
+    if (result < 0) return result;
     const int index = video->current_index;
     const uint32_t x = presentation_mode == EIDOS_PS4_PRESENT_BOTH
                            ? 192u + static_cast<uint32_t>(frame->screen) * 768u : 240u;
@@ -1653,9 +1659,15 @@ extern "C" int eidos_ps4_video_draw_game_composite(
     GameTargets &targets = video->game_targets[index];
     if (has_game_3d && (targets.width != width || targets.height != height)) return -1;
     Game2dTextures &layers = video->game_2d[index];
-    int result = prepare_game_2d_textures(&layers, frame);
+    result = prepare_game_2d_textures(&layers, frame);
     if (result < 0) return result;
     sce::Gnmx::GfxContext *context = &video->gfx_contexts[index];
+    result = draw_ds_compatibility(video, top_rgba, bottom_rgba, cursor_x,
+                                   cursor_y, presentation_mode, nullptr, 0, has_game_3d);
+    if (result < 0) return result;
+    /* For a 2D-only frame draw_ds_compatibility resets this same context.
+     * Allocate composition constants only after that reset so the command
+     * stream owns them until the subsequent submit/flip. */
     int32_t *uniforms = static_cast<int32_t *>(context->allocateFromCommandBuffer(
         U_COUNT * sizeof(*uniforms), sce::Gnm::kEmbeddedDataAlignment16));
     if (uniforms == nullptr) return -1;
@@ -1670,9 +1682,6 @@ extern "C" int eidos_ps4_video_draw_game_composite(
     if (frame->screen == 1 && cursor_x >= 0 && cursor_x < 256 && cursor_y >= 0 && cursor_y < 192) {
         uniforms[U_CURSOR] = (cursor_x + 1) | ((cursor_y + 1) << 16);
     }
-    result = draw_ds_compatibility(video, top_rgba, bottom_rgba, cursor_x,
-                                   cursor_y, presentation_mode, nullptr, 0, has_game_3d);
-    if (result < 0) return result;
     /* End CB writes through the sRGB view before rebinding the same scanout
      * bytes with the UNORM view. The 3D target was transitioned at the end
      * of the polygon recording pass. */

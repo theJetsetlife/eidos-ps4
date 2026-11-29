@@ -2386,3 +2386,29 @@ The optimized host executable and the official Orbis ELF linked against
 clean Aletheia `995615a30f`. Host object symbols confirm the sprite singleton
 stores and matrix-cache references use the intended native storage. Hardware
 behavior and the secondary-screen rendering issue remain unverified.
+
+## 2026-11-28 — Native frame lifecycle correction
+
+Inspection of the current experimental PS4 path confirmed all three pending
+lifecycle hazards from the handoff.  A pure 2D GPU frame bypassed
+`eidos_ps4_video_record_game_frame`, its only previous game-program
+initializer, then bound `game_program.g2d_ps`.  The compositor also allocated
+its embedded uniform block before a compatibility helper could reset that same
+GNMX context.  Finally, a failed native path restored deferred CPU pixels only
+after recording a compatibility frame; that frame was already marked ready,
+so the replacement draw was rejected.
+
+`eidos_ps4_video_draw_game_composite` now initializes the shared game program
+for both 2D-only and 3D frames, and allocates its constants after any context
+reset.  `boot_render_ps4` reconstructs deferred CPU 3D/2D output before the
+single final compatibility draw.  The fallback therefore has one unambiguous
+unsubmitted frame lifecycle rather than attempting a second draw into a ready
+frame.  The intentional battle-backdrop preflight rejection remains unchanged.
+
+`tests/ps4/test_ps4_rules.py` now guards these source-level ordering
+invariants (25 tests, one existing skip).  The official optimized Orbis build
+was reconfigured with clean pinned Aletheia `995615a` and linked
+`eidos_boot.elf`; its SHA-256 is
+`c2d29b42a670d8a7533436a5a92624a6a4b7e108611315d2fdee58443e6f6a51`.
+This establishes source/build integration only: command ownership and pixels
+still require future authorized hardware validation.

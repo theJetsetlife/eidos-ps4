@@ -1579,6 +1579,25 @@ static void boot_render_ps4(void *user, u8 *top, u8 *bottom)
             }
         }
     }
+    /* A failed native recording or composition can leave this frame's CPU
+     * raster or main-engine composition deferred.  Reconstruct it before
+     * recording any compatibility presentation: that helper makes the GNM
+     * frame ready, so a later replacement draw would be rejected. */
+    if (!gpu_composed &&
+        (g3d_hw_snapshot_raster_skipped() || g2d_gpu_cpu_skipped(0))) {
+        g2d_gpu_skip_cpu_mask(0u);
+        result = g3d_hw_snapshot_raster_skipped()
+            ? g3d_hw_render_snapshot_cpu() : 0;
+        if (result == 0) {
+            result = g2d_hw_render_dsmem_adaptive(
+                1u, g3d_hw_frame(), top, bottom, unsupported, NULL);
+        }
+        if (result < 0) {
+            g3d_hw_skip_raster(0);
+            boot_ps4_video_failure("native 3D fallback", result);
+            return;
+        }
+    }
     if (gpu_composed) {
         result = 0;
     } else if (have_snapshot_vertices) {
@@ -1601,26 +1620,6 @@ static void boot_render_ps4(void *user, u8 *top, u8 *bottom)
                 g_ps4_input.presentation_mode);
         }
     } else {
-        result = eidos_ps4_video_draw_ds_compatibility(
-            g_ps4_video, top, bottom, cursor_x, cursor_y,
-            g_ps4_input.presentation_mode);
-    }
-    if (!gpu_composed &&
-        (g3d_hw_snapshot_raster_skipped() || g2d_gpu_cpu_skipped(0))) {
-        g2d_gpu_skip_cpu_mask(0u);
-        result = g3d_hw_snapshot_raster_skipped()
-            ? g3d_hw_render_snapshot_cpu() : 0;
-        if (result == 0) {
-            result = g2d_hw_render_dsmem_adaptive(
-                1u, g3d_hw_frame(), top, bottom, unsupported, NULL);
-        }
-        if (result < 0) {
-            g3d_hw_skip_raster(0);
-            boot_ps4_video_failure("native 3D fallback", result);
-            return;
-        }
-        /* Replace the compatibility frame just recorded with this frame's
-         * software reference. The draw helper resets the command context. */
         result = eidos_ps4_video_draw_ds_compatibility(
             g_ps4_video, top, bottom, cursor_x, cursor_y,
             g_ps4_input.presentation_mode);

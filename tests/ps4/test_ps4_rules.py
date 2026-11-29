@@ -230,6 +230,32 @@ class NativeComposition(unittest.TestCase):
         self.assertIn("else if (frame->l3_on && snapshot == NULL)", render)
         self.assertIn("if (frame->l3_on) {", render)
 
+    def test_two_d_composite_initializes_program_and_keeps_constants_live(self):
+        gpu = read("engine/platform/ps4/video_ps4.cpp")
+        composite = gpu.split(
+            'extern "C" int eidos_ps4_video_draw_game_composite(', 1)[1]
+        composite = composite.split(
+            'extern "C" int eidos_ps4_video_on_resume(', 1)[0]
+        # A 2D-only frame does not call record_game_frame(), so it must load
+        # the common program before binding g2d_ps itself.
+        self.assertIn("initialize_game_program(&video->game_program)", composite)
+        self.assertLess(composite.index("initialize_game_program(&video->game_program)"),
+                        composite.index("video->game_program.g2d_ps"))
+        # The compatibility helper resets the active context for 2D-only
+        # frames. Embedded constants allocated before that reset are invalid.
+        self.assertLess(composite.index("draw_ds_compatibility(video"),
+                        composite.index("allocateFromCommandBuffer(\n        U_COUNT"))
+
+    def test_deferred_cpu_fallback_precedes_compatibility_recording(self):
+        boot = read("demo/eidos_boot.c")
+        render = boot.split("static void boot_render_ps4(", 1)[1]
+        render = render.split("/* A crash, panic or watchdog report", 1)[0]
+        restore = render.index("A failed native recording or composition")
+        first_compat = render.index("if (gpu_composed) {")
+        self.assertLess(restore, first_compat)
+        self.assertIn("g3d_hw_render_snapshot_cpu()", render[restore:first_compat])
+        self.assertIn("g2d_hw_render_dsmem_adaptive(", render[restore:first_compat])
+
 
 class UsbClaims(unittest.TestCase):
     def test_messages_do_not_promise_usb_logging(self):
