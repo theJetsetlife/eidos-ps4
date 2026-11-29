@@ -159,7 +159,9 @@ typedef struct G3dSnapTex {
  * use; `scene` is an immutable placed scene (engine/world/bmap.h) that the
  * producer keeps alive for at least two battles, identified by `scene_gen`
  * (the renderer uploads it when the number changes).  `valid` is 0 on every
- * frame that has no backdrop.
+ * frame that has no backdrop.  With `valid` set and `scene == NULL`, the
+ * frame has only the sky-color clear and can use the native snapshot path
+ * without map passes.
  */
 typedef struct G3dBackdrop {
     u32 valid;

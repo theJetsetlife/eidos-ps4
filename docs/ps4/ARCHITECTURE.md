@@ -8,9 +8,11 @@ they are not a claim that production rendering is complete. At `release`
 record supported game 3D snapshots and compose them through the upstream GPU
 2D layer shader. Eligible frames can defer CPU 3D rasterization and main-screen
 2D composition, retaining CPU reconstruction/reference output for fallback;
+valid scene-less battle backdrops also defer and render their sky-color clear
+on the native path, with matching CPU reconstruction;
 the secondary screen still uses CPU composition. The per-frame CPU-skip state
 is cleared after output. Unsupported features, capture, missing resources,
-recording/composition errors, and valid battle backdrops remain on fallback.
+recording/composition errors, and mapped battle backdrops remain on fallback.
 
 This is not evidence of physical GPU activation or correctness. The latest
 user-provided hardware profile, from a different Eidos revision and dirty
@@ -23,11 +25,12 @@ presentation separately. CPU raster/composition time reduction alone does not
 prove a displayed-FPS improvement.
 
 Battle map/backdrop rendering is not connected to this path: PS4 preflight
-rejects snapshots with `backdrop.valid`. Do not remove that guard while sky,
-map passes, textures, fog, sprite depth/cover, front pass, translucency, leaves,
-ordering, and lifetimes are absent. The user-reported battle initialization
-failure is a separate unresolved behavior until traced to an actual violated
-invariant; do not assume it is itself a 3D rendering defect.
+still rejects snapshots with non-null `backdrop.scene`. The sky-only case is
+supported. Do not remove the mapped-scene guard while map passes, textures,
+fog, sprite depth/cover, front pass, translucency, leaves, ordering, and
+lifetimes are absent. The user-reported battle initialization failure is a
+separate unresolved behavior until traced to an actual violated invariant; do
+not assume it is itself a 3D rendering defect.
 
 The shared battle camera/projection matrix now lives in
 `engine/world/bmap.h::bmap_battle_view_matrix`; the OpenGL and SDL GPU desktop

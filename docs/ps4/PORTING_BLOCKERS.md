@@ -16,8 +16,9 @@ in `ENGINEERING_LOG.md`. Order follows dependencies and observed impact.
 2. **Native 3D/2D production renderer.** Current HEAD has an opt-in
    experimental game snapshot path and GPU layer composition, with eligible
    CPU rasterization/main-screen composition deferral and fallback. It is not
-   hardware-validated. Battle backdrop snapshots remain rejected by PS4
-   preflight. Complete semantic rendering for world and battle geometry,
+   hardware-validated. Mapped battle backdrop snapshots remain rejected by
+   PS4 preflight; scene-less sky-color backdrops use the native path with a
+   CPU fallback. Complete semantic rendering for world and battle geometry,
    textures, state, depth/transparency, sky/fog, front layers, leaves, both
    screens, and unified composition. Validate native output against CPU
    reference and original assets before removing fallback.

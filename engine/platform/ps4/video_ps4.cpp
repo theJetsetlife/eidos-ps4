@@ -1186,7 +1186,8 @@ extern "C" int eidos_ps4_video_record_game_frame(
     EidosPs4Video *video, const G3dSnapshot *snapshot, uint32_t width,
     uint32_t height, EidosPs4TextureUploadStats *stats)
 {
-    if (snapshot == nullptr || snapshot->unsupported != 0 || snapshot->backdrop.valid ||
+    if (snapshot == nullptr || snapshot->unsupported != 0 ||
+        (snapshot->backdrop.valid && snapshot->backdrop.scene != nullptr) ||
         (snapshot->n_polys != 0 && snapshot->polys == nullptr)) {
         return -1;
     }
@@ -1267,6 +1268,13 @@ extern "C" int eidos_ps4_video_record_game_frame(
     clear[5] = static_cast<float>(snapshot->clear_depth & 0x7fffu) /
                (snapshot->wbuffer ? 32768.0f : 32767.0f);
     clear[6] = clear[7] = 0;
+    if (snapshot->backdrop.valid && snapshot->backdrop.scene == nullptr) {
+        const float sky_alpha = snapshot->backdrop.front_only ? 0.0f : 1.0f;
+        for (int i = 0; i < 3; ++i) {
+            clear[i] = static_cast<float>(snapshot->backdrop.sky[i]) / 255.0f * sky_alpha;
+        }
+        clear[3] = sky_alpha;
+    }
     sce::Gnm::Buffer constants;
     constants.initAsConstantBuffer(clear, 32);
     context->setPsShader(program.clear_ps, &program.clear_offsets);

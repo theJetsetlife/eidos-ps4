@@ -2477,3 +2477,20 @@ programs. Rebuilding `eidos_platform_ps4` compiles their generated headers
 into the existing platform library. These accessors make the compiled
 programs available to future native passes; the current renderer has not yet
 created or bound those passes.
+
+## 2026-11-28 — Native snapshot support for sky-only battle backdrops
+
+The shared `G3dBackdrop` contract defines `valid` with `scene == NULL` as a
+sky-color-only clear. Generic CPU deferral and PS4 preflight now permit that
+case while retaining eager CPU rasterization and PS4 preflight rejection for
+non-null map scenes. The PS4 clear pass uses the exact 8-bit sky color and
+honors `front_only` transparency. CPU snapshot reconstruction restores the
+same color and alpha after rebuilding the DS clear planes, so failed GPU
+submission does not lose the sky.
+
+The focused `test_g3dhw` run passed all 136 checks, including exact sky RGB
+and alpha after CPU fallback, transparent `front_only` fallback, and eager
+fallback for a mapped scene. The
+official Orbis `eidos_platform_ps4` target compiled and linked the updated
+recorder. Mapped backdrop drawing remains unimplemented and unvalidated on
+hardware; no package was built.

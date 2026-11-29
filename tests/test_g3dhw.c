@@ -1322,7 +1322,23 @@ static void test_snapshot_reset(void)
 
 static void mark_snapshot_backdrop(G3dBackdrop *backdrop)
 {
+    static int scene_token;
     backdrop->valid = 1u;
+    backdrop->scene = &scene_token;
+}
+
+static void mark_sky_only_backdrop(G3dBackdrop *backdrop)
+{
+    backdrop->valid = 1u;
+    backdrop->sky[0] = 123u;
+    backdrop->sky[1] = 45u;
+    backdrop->sky[2] = 210u;
+}
+
+static void mark_sky_only_front_backdrop(G3dBackdrop *backdrop)
+{
+    mark_sky_only_backdrop(backdrop);
+    backdrop->front_only = 1u;
 }
 
 /* A native submission can fail after SWAP_BUFFERS. The CPU reference must
@@ -1356,6 +1372,45 @@ static void test_deferred_snapshot_raster(void)
     BW_CHECK_EQ("textured deferred frame matches independent CPU reference",
                 frame_diff(g3d_hw_frame(), g_ref.rgba), 0);
 
+    /* A valid backdrop with no placed scene is an opaque sky-color clear.
+     * It is safe for the native snapshot path, and CPU reconstruction must
+     * preserve that clear exactly if native submission later falls back. */
+    boot();
+    load_vram();
+    hw_setup_frame(0x0008u);
+    g3d_hw_snapshot_enable(1);
+    g3d_hw_skip_raster(1);
+    g3d_hw_set_backdrop_hook(mark_sky_only_backdrop);
+    w32(G3D_HW_SWAP_BUFFERS, 0u);
+    g3d_hw_flush();
+    BW_CHECK_EQ("scene-less sky backdrop permits deferred GPU raster",
+                g3d_hw_snapshot_raster_skipped(), 1);
+    BW_CHECK_EQ("scene-less sky backdrop CPU fallback succeeds",
+                g3d_hw_render_snapshot_cpu(), 0);
+    BW_CHECK_EQ("scene-less sky backdrop red survives CPU fallback",
+                g3d_hw_frame()[0], 123u);
+    BW_CHECK_EQ("scene-less sky backdrop green survives CPU fallback",
+                g3d_hw_frame()[1], 45u);
+    BW_CHECK_EQ("scene-less sky backdrop blue survives CPU fallback",
+                g3d_hw_frame()[2], 210u);
+    BW_CHECK_EQ("scene-less sky backdrop remains opaque after fallback",
+                g3d_hw_frame()[3], 255u);
+
+    boot();
+    load_vram();
+    hw_setup_frame(0x0008u);
+    g3d_hw_snapshot_enable(1);
+    g3d_hw_skip_raster(1);
+    g3d_hw_set_backdrop_hook(mark_sky_only_front_backdrop);
+    w32(G3D_HW_SWAP_BUFFERS, 0u);
+    g3d_hw_flush();
+    BW_CHECK_EQ("front-only sky backdrop permits deferred GPU raster",
+                g3d_hw_snapshot_raster_skipped(), 1);
+    BW_CHECK_EQ("front-only sky backdrop CPU fallback succeeds",
+                g3d_hw_render_snapshot_cpu(), 0);
+    BW_CHECK_EQ("front-only sky backdrop remains transparent after fallback",
+                g3d_hw_frame()[3], 0u);
+
     /* Renderer fallbacks must never be omitted for an active backdrop or a
      * frame using a feature outside the native snapshot contract. */
     boot();
@@ -1366,7 +1421,7 @@ static void test_deferred_snapshot_raster(void)
     fullscreen_quad(0x001F00C0u, 31u << 5);
     w32(G3D_HW_SWAP_BUFFERS, 0u);
     g3d_hw_flush();
-    BW_CHECK_EQ("active backdrop keeps eager raster", g3d_hw_snapshot_raster_skipped(), 0);
+    BW_CHECK_EQ("mapped backdrop keeps eager raster", g3d_hw_snapshot_raster_skipped(), 0);
 
     g3d_hw_set_backdrop_hook(NULL);
     boot();

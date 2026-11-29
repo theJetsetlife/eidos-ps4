@@ -1013,6 +1013,22 @@ int g3d_hw_render_snapshot_cpu(void)
     target->aa = (snapshot->disp3dcnt >> 4) & 1u;
     clear_planes(target, snapshot->disp3dcnt, snapshot->clear_color,
                  snapshot->clear_depth);
+    if (snapshot->backdrop.valid && snapshot->backdrop.scene == NULL) {
+        /* A scene-less backdrop is only the sky-color clear. Match the
+         * desktop clear exactly in deferred-frame fallback; spot-editor
+         * front-only frames keep the clear transparent. */
+        const u8 alpha = snapshot->backdrop.front_only ? 0u : 255u;
+        const u8 r = alpha ? snapshot->backdrop.sky[0] : 0u;
+        const u8 g = alpha ? snapshot->backdrop.sky[1] : 0u;
+        const u8 b = alpha ? snapshot->backdrop.sky[2] : 0u;
+        const u32 pixels = target->width * target->height;
+        for (i = 0; i < pixels; ++i) {
+            target->rgba[i * 4u + 0u] = r;
+            target->rgba[i * 4u + 1u] = g;
+            target->rgba[i * 4u + 2u] = b;
+            target->rgba[i * 4u + 3u] = alpha;
+        }
+    }
     lookup.snapshot = snapshot;
     lookup.textures = textures;
     start = eidos_prof_begin();
@@ -1449,9 +1465,12 @@ static void render_frame(void)
         eidos_prof_end(EIDOS_PROF_SNAP, ts);
     }
     if (g_skip_raster && g_snap_on && g_snap_valid
-        && g_snap.unsupported == 0u && !g_snap.backdrop.valid
+        && g_snap.unsupported == 0u
+        && (!g_snap.backdrop.valid || g_snap.backdrop.scene == NULL)
         && (g_snap.disp3dcnt & 0x4000u) == 0u) {
-        /* A GPU renderer draws this frame from the snapshot. */
+        /* A GPU renderer draws this frame from the snapshot. A valid
+         * scene-less backdrop is only its sky-color clear; mapped backdrops
+         * still require the CPU reference until their full passes are native. */
         cache_clear();
         g_hw.unsup_frame = unsup;
         g_hw.have_frame = 1;
