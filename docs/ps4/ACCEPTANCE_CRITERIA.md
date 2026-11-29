@@ -72,6 +72,22 @@ of implemented or verified functionality.
 
 ## Implementation order and evidence
 
+Current execution constraint (2026-11-28): no GoldHEN FPKG is to be built
+until the complete source and regression audit has ended. This is an active
+user instruction and applies even though packaging requirements below remain
+the eventual delivery gate. Do not replay gameplay solely to check each fix.
+Use source-derived harnesses, compiler/layout evidence, focused subsystem
+tests, original-resource tests, and already supplied captures/logs. Physical
+testing is reserved for claims that require hardware evidence.
+
+The user has reported battle initialization failure and severe 3D lag in the
+intro and boy/girl selection. Neither is established as fixed. Investigate
+battle initialization from the earliest transition/state divergence and keep
+that analysis separate from the native battle-backdrop renderer, which is
+currently rejected by experimental PS4 preflight. Check exact Aletheia/Eidos
+provenance before comparing hardware runs. Consult the agent handoff for the
+current opt-in renderer/fallback boundary and evidence-driven workflow.
+
 Prioritize native executable compilation, game initialization, graphics, input,
 audio, and saves before extensive asset enhancement. The software-frame upload
 and color-bar diagnostics remain valid intermediate milestones. They are not

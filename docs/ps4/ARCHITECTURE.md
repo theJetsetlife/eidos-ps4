@@ -1,5 +1,44 @@
 # PS4 port architecture
 
+## Current renderer status (2026-11-28)
+
+The paragraphs below describe the compatibility architecture and design intent;
+they are not a claim that production rendering is complete. At `release`
+`fb1ebe342e60dfbd560e4857e61bc5277e666649`, an opt-in experimental path can
+record supported game 3D snapshots and compose them through the upstream GPU
+2D layer shader. Eligible frames can defer CPU 3D rasterization and main-screen
+2D composition, retaining CPU reconstruction/reference output for fallback;
+the secondary screen still uses CPU composition. The per-frame CPU-skip state
+is cleared after output. Unsupported features, capture, missing resources,
+recording/composition errors, and valid battle backdrops remain on fallback.
+
+This is not evidence of physical GPU activation or correctness. The latest
+user-provided hardware profile, from a different Eidos revision and dirty
+Aletheia dependency, reported zero native recording counters and zero VRAM.
+No current pinned-build hardware result is available. Keep software output and
+fallback until native pixels and resource behavior are validated. Measure
+requested and selected paths, categorized fallbacks, resource allocation and
+residency, accepted submissions, GPU execution, synchronization, and actual
+presentation separately. CPU raster/composition time reduction alone does not
+prove a displayed-FPS improvement.
+
+Battle map/backdrop rendering is not connected to this path: PS4 preflight
+rejects snapshots with `backdrop.valid`. Do not remove that guard while sky,
+map passes, textures, fog, sprite depth/cover, front pass, translucency, leaves,
+ordering, and lifetimes are absent. The user-reported battle initialization
+failure is a separate unresolved behavior until traced to an actual violated
+invariant; do not assume it is itself a 3D rendering defect.
+
+The correct next method is shared-subsystem and evidence driven: verify exact
+Eidos/Aletheia revisions and build provenance; trace an observed failure to its
+shared contract; check upstream behavior; establish the defect with source,
+compiler, real-resource, or focused runtime evidence; fix one coherent defect
+class; validate affected consumers and fallback; then record the evidence.
+LP64 object representation, ownership and allocation correctness must be
+considered together with native 2D/3D state and GPU resources. Do not make a
+package or replay gameplay to check a source correction before the whole audit
+is complete. See [agent handoff](CLAUDE_HANDOFF.md) for constraints and state.
+
 The PS4 target keeps Eidos's existing three functional layers:
 
 1. Aletheia game C compiled directly to native Orbis x86-64.

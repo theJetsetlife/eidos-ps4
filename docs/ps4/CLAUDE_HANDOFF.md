@@ -1,120 +1,251 @@
-# Native PS4 integration handoff
+# Eidos PS4 agent handoff
 
-Updated 2026-11-28. The authoritative integration worktree is
-`/home/majorxghost/eidos-ps4/.claude/worktrees/game-pkg-and-dev`, on the
-existing `release` branch at `189edef9bd7f6c308180dfc80313528e26711596`
-(`origin/release`). The worktree is clean, and `origin` currently has only the
-`release` branch. Continue checkpoint commits and pushes on that branch; do not
-create branches or pull requests. The primary workspace at
-`/home/majorxghost/eidos-ps4` is a separate dirty tree and must remain
-untouched. Aletheia remains at
-`995615a30f1b1d47109d435a7cb355983ec32e18`.
+Checkpoint: 2026-11-28 (America/Los_Angeles)
+Project state: experimental native port; product goal remains active and
+substantially incomplete.
 
-The latest code checkpoint closes reviewed uninitialized control-flow paths
-in the native item menu. Its optimized Orbis ELF and two reproducible GoldHEN
-FPKGs are documented in `ENGINEERING_LOG.md`. The latest `test_dsaddr.py` run
-passes 82 tests (13 skipped). The last linked production build has five PSSL shaders whose source/binary
-hashes match `/tmp/eidos-merged-orbis-o2/ps4-shaders/manifest.json`. Two new
-snapshot prototype shaders now compile with PSSL and pass an isolated
-seven-program manifest hash check; their build graph and GNMX draw are pending.
-The game output still presents CPU-composited DS-resolution content through
-GNMX. An isolated minimal diagnostic now links a flat-color triangle pipeline
-using the snapshot vertex format, but no game snapshot is connected to it and
-no hardware capture exists. Native game snapshot rendering, hardware behavior,
-gameplay coverage, and performance acceptance remain open.
+This is the current continuity record for the next developer/agent. Read it
+before changing code. It replaces the stale ownership, revision, build, and
+renderer descriptions that were previously at the top of this file. The full
+product requirements are in `docs/ps4/ACCEPTANCE_CRITERIA.md` and the PS4
+architecture and blockers are in `ARCHITECTURE.md` and `PORTING_BLOCKERS.md`.
 
-Machine-readable subsystem status is `progress/ps4.json`; verified ABI
-defects and scanner candidates are separate in `tools/lp64/inventory.jsonl`.
-The following ownership and crash notes are a historical 2026-11-27 handoff
-snapshot, not the current branch/build state. Revalidate them against current
-logs before acting on them.
+## Goal and operating rules
 
-## Ownership and revisions
+Deliver a directly executed native LP64 x86-64 PS4 implementation of Eidos
+for Pokémon Black and White: original game semantics, applicable upstream
+remastered presentation, native DualShock 4 input, functional graphics/audio/
+saves, native GPU rendering, 1920×1080 output targeting a measured 60 FPS,
+official SDK integration, and reproducible installable GoldHEN FPKG delivery.
+This is not complete. Compilation, package validity, startup, a successful
+intro, or a passing host suite is not a playable-product claim.
 
-Codex owns integration, optimized build validation, package preparation, and
-investigation of the reported encounter-transition crash. Work is on
-integration/upstream-20261127, latest implementation b42be6c. Preserve the dirty
-main Eidos/Aletheia checkouts and the clean locked game-pkg-and-dev worktree.
-No changes from this checkpoint were pushed. Relay listing and the requested
-self-registration both returned not_a_relay_session (403); no peer message was
-delivered and Claude's live session identity is unconfirmed.
+Development is now context-driven and subsystem-oriented:
 
-Eidos upstream HEAD 6d8a7a95c4c199828ae059dba51f882fa8388703 was verified remotely
-and is an ancestor of the integration branch (merge 15ad0e8). Aletheia is pinned
-to 995615a30f1b1d47109d435a7cb355983ec32e18, based on the required ea39ea3a
-upstream revision. Local dependency commits still need a published location
-for reproducible clean clones. Do not merge again or restart completed work.
+1. Recover exact checkout, branch, dependency pin, build configuration, dirty
+   state, generated-source origin, and current evidence before acting.
+2. Begin from observed hardware or compiler/test evidence and trace the full
+   shared path to the violated invariant. Use verified upstream Eidos behavior
+   and source as a reference when unsure; do not guess.
+3. Separate dependency/build provenance defects from engine defects. A dirty
+   or off-pin Aletheia build cannot prove an Eidos engine regression.
+4. Use scanners to find candidates, then establish each defect from source,
+   compiler layouts, runtime data, or a focused reproduction. Fix coherent
+   shared defect classes, not symptoms and not speculative global inventories.
+5. Preserve matched ARM sources, serialized DS formats, game semantics, and
+   correct prior work. Native mutable objects, pointers, handles, extents,
+   alignment, lifetimes, and GPU resources must use native representations.
+   LP64 correctness and the 2D/3D rewrite are one integration concern.
+6. Validate the changed invariant at the smallest useful level, then cover
+   representative real consumers and fallback paths. Use actual original game
+   resources where the defect concerns assets. Do not replay gameplay simply
+   to see whether a fix worked; use source-derived checks, host harnesses,
+   real-resource tests, compiler evidence, and captures/logs already supplied.
+   Request a user hardware run only when physical behavior is the remaining
+   evidence gate.
+7. Record implementation separately from compile, link, package, hardware,
+   gameplay, and performance validation. Counters for command recording are
+   not GPU execution; engine frame counts are not displayed FPS.
+8. Commit coherent completed checkpoints on the existing `release` branch and
+   push that branch when authorized. Do not create branches or pull requests.
 
-## Architecture and build
+Do not produce another package until the complete source/regression audit has
+ended. Do not replay the game or manufacture a hardware test merely to check a
+fix. The user's current intent is systematic engine work, centered on 2D/3D
+and LP64, and battle initialization. No console upload/install or port-9090
+connection is authorized. Do not connect to console port 9090 under any
+circumstances. Never destroy, overwrite, or experiment destructively on the
+user's ROM, extraction, or saves. Keep proprietary assets and SDK material out
+of Git and distributable artifacts.
 
-Direct native LP64 game execution is retained. Decode original serialized DS
-words and callback tables explicitly; native objects and output-pointer slots
-use native types. Reuse dsaddr.py, existing LP64 scanners, compiler layouts,
-and the native SDK backend. The current GNM presenter uploads DS-resolution
-CPU-rendered screens to 1080p output; it is not upstream widescreen parity.
+The user most recently asked to save at a major checkpoint, update project docs
+for full-context continuity and the new method, prepare a handoff, then stop.
+Do not resume implementation after this documentation checkpoint unless the
+user requests it.
 
-Use the legitimate SDK 12.508.041 environment. The available Linux workflow
-runs its Windows tools through existing Proton wrappers. Configure with
-cmake --preset ps4-game-release, then build with
-cmake --build --preset ps4-game-fpkg. The release preset explicitly selects
--O2 -DNDEBUG. Existing optimized host/Orbis build directories instead use
--O2 in their C/C++ cache flags; record the actual cache with each artifact.
-A packaging target's name does not change compiler optimization settings.
+## Authoritative state at checkpoint
 
-Four declared PSSL shaders compile offline, carry dependency/source/binary
-hashes in ps4-shaders/manifest.json, and are embedded in the executable.
-Production geometry, battle, world, and UI shader/backend coverage remains open.
-Keep ROMs, extracted assets, SDK tooling and credentials out of Git/public
-artifacts. Retain the established application identity EIDP90002.
+- Repository: `https://github.com/theJetsetlife/eidos-ps4`
+- Current worktree: `/home/majorxghost/eidos-ps4/.claude/worktrees/game-pkg-and-dev`
+- Branch: `release`
+- HEAD: `fb1ebe342e60dfbd560e4857e61bc5277e666649`
+- `origin/release` points to the same revision. This checkpoint began clean.
+- Primary checkout `/home/majorxghost/eidos-ps4` is a separate dirty worktree
+  on `port/ps4-orbis-sdk1250`; do not clean, reset, or overwrite it.
+- Other worktrees include `/home/majorxghost/eidos-release-build` at detached
+  `af885df`, `/tmp/eidos-itemmenu-review` at detached `189edef`, and
+  `/tmp/eidos-upstream-integration` at detached `b8f9fed`. They are not the
+  authoritative release worktree; inspect before use and preserve their state.
+- Aletheia dependency: `/tmp/aletheia-upstream-integration`, intended clean pin
+  `995615a30f1b1d47109d435a7cb355983ec32e18`. Verify clean status and exact
+  revision before every integration/build claim. A PS4 configure guard rejects
+  dirty/off-pin dependencies unless the explicit development override is used.
+- Upstream reference: `https://github.com/Project-Holon/eidos`; confirm and
+  record exact revision for comparisons. Do not infer upstream behavior from
+  memory.
+- SDK: Sony Orbis 12.508.041. A previous usable local setup was
+  `/tmp/eidos-orbis-sdk-zvjgnvre` with tools under `/tmp/eidos-build-tools/bin`;
+  paths may have changed. The last known official optimized build directory
+  was `/tmp/eidos-release-orbis-297d320`. Verify current CMake cache before
+  reusing. Build artifacts are not proof of the current source unless
+  provenance matches.
+- No FPKG was made in this checkpoint. Package creation is intentionally
+  deferred until the full audit ends.
 
-## Validated corrections
+## What is implemented and what it proves
 
-b42be6c fixes BTLV_MCSS_PlayCry's four-byte stack slot receiving an eight-byte
-pointer. The LP64 generator now uses separate typed PerapVoice* and void*
-slots. GDB identified the stack-canary fault; the regression rejects the old
-generator and all 15 LP64 path rules pass. The optimized trainer 18 scenario
-completes 8000 frames; this checks survival/residency, not full battle outcome.
-Optimized new-game and intro-audio scenarios pass. Two sandbox-dependent host
-tests pass with localhost/cache access. Three tests skip and two are disabled.
+The game executes as native LP64 x86-64. It is not a DS emulator. Original DS
+serialized records remain DS-width; native runtime data and pointers require
+explicit adaptation. The generators `tools/dsaddr.py` and `tools/ovlink.py`
+provide those adaptations while preserving matched sources. Earlier fixes
+addressed compiler-proven variadic ABI boundaries, native allocation extents,
+uninitialized locals, renderer state ownership, singleton pointer storage,
+and other verified LP64 defects. Consult the chronological
+`ENGINEERING_LOG.md`; do not reapply those changes blindly.
 
-The same commit makes touchpad aiming visible with one coordinate conversion
-shared by input and the presenter. Host tests cover center, edges, invalid
-resolution, out-of-range samples, release and disconnect. Keyboard arrow
-cursors are intentionally hidden by game logic in touch mode. Missing settings
-selection palettes and starter sprites still need investigation.
+PS4 has native GNM/GNMX scanout, PSSL shader build/loading infrastructure,
+GNMX game-frame targets and experimental game geometry/2D submission. The
+diagnostic flat triangle is not production rendering. At this checkpoint:
 
-## Hardware and current crash
+- Experimental native 3D snapshots can be recorded and composed with the
+  upstream 2D layer shader for eligible frames. This route is opt-in via
+  `--ps4-native-3d` or `/data/eidos/native-3d.enable` containing byte `1`.
+- Supported-frame CPU 3D rasterization can be deferred and reconstructed from
+  snapshot data as fallback. Unsupported snapshot features, enhanced battle
+  backdrops, capture, and failure cases retain/use CPU output.
+- The main-screen CPU 2D composition can be deferred for eligible native
+  frames; the other screen retains CPU composition. Skip state is scoped to
+  one output frame. Failed native composition restores CPU work.
+- These are experimental integrations, not proof of GPU pixels, complete
+  renderer fidelity, reliable activation on hardware, or lower displayed frame
+  time. No physical validation of these specific changes is recorded here.
+- Battle backdrop snapshots are deliberately rejected by native preflight
+  (`snapshot->backdrop.valid`), because drawing without sky/map/fog/front
+  layers would be incorrect. There is no complete native battle-map renderer.
+- Production shader coverage, secondary-screen path, resource correctness,
+  and true native-detail 1080p rendering remain incomplete.
 
-The user installed and ran the previous game package on Slim firmware 13.52
-with GoldHEN: ROM import, opening gameplay and music work. USB is not visible
-to the application sandbox. Internal storage import works via the established
-fallback; the latest log reports SaveData 0x809f000f. Do not claim per-user
-SaveData persistence or USB support. Saves across updates/restarts, base/Pro,
-full battles and performance remain unverified.
+Previous source/host validation includes focused `test_g3dhw`, `test_hwcompose`,
+`test_gpu2d` against Vulkan, and original-resource starter tests. Treat each
+result according to its recorded revision and fixture. Synthetic fixtures do
+not prove original resource paths. Never count skipped/disabled tests as
+passing. Read exact commands and results in `ENGINEERING_LOG.md`.
 
-The user reports a crash during the encounter's screen flicker. The downloaded
-run log stops at frame 5302 in sub_02060E6C: expanded heap query has no arena
-implementation, with overlays 10 11 18 20 21 24 30 73 resident. An old build
-exclusion cuts NNSi_FndGetListTotalSize despite the canonical typed source now
-existing. The canonical total/largest arena queries are now restored in the boot closure;
-source-derived native runtime tests pass, including alignment checks that fail
-the previous generator. The largest query now uses MBlock and sizeof(*blk).
-The original allocation request is logged before any failure-report walk.
-Hardware still must establish whether the caller was a normal query or an
-allocation-failure reporter. An isolated save replay reaches 14000 frames
-without entering the encounter; normal debug injection hits a separate LP64
-fixed-offset fault in debug_party_count (inventory C14). Its 25 related
-GameSystem field/data reads now use canonical accessors; host syntax passes,
-rebuilt runtime replay pending. The console save is
-untouched. The new heap batch is rebuilding.
-Do not deploy the new optimized package as a confirmed fix for this crash.
+## Current physical evidence and unresolved product behavior
 
-## Next acceptance gates
+The latest supplied hardware validation identifies Eidos revision
+`af885dfbf584f0da100c1798e1e5b3ef9973bacf`; provenance showed Aletheia
+`f15bb66` with a dirty worktree, unlike the previously validated clean pin
+`995615a`. Its observations must not be attributed to the pinned integration
+without equivalent evidence. User-reported behavior includes progression
+through the gift box, starter choice/confirmation, and pre-battle dialogue;
+starter silhouettes/black rectangles; incomplete secondary screen; very slow
+3D in intro and boy/girl selection; and battle not initializing in a prior
+reported scenario. Neither battle initialization nor intro/selection 3D lag is
+fixed or proven fixed at this checkpoint.
 
-Finish the corrected SDK build, verify its package/ELF/shader hashes and record
-provenance. Upload only after validation, read back and compare SHA256. The user
-installs and supplies console results. Never connect to the BinLoader service;
-use only the established file-transfer and kernel-log routes. Compare equivalent
-console scene timings; investigate selection graphics; reproduce and fix normal
-encounter transitions; validate battle completion, field return and save/reload.
-The first-playable alpha acceptance gate has not been met.
+Hardware profile from that run: software raster peak 239.72 ms, slow-interval
+average 17.94 ms, main 2D average up to 10.60 ms, roughly 30 engine frames/s
+in a slow interval; `ps4rec3d`, `ps4rec2d`, and reported VRAM are zero. These
+are the user's recorded values; engine throughput is not a confirmed display
+FPS, and counters may not be additive. The evidence strongly motivates
+renderer activation/provenance and native work measurement before any CPU
+render removal. SaveData mount failure persists (`0x809f000f` in supplied
+reports); file sync reported `errno 9` in earlier logs. Save durability is
+unverified.
+
+Earlier PS4 hardware reached the opening/bedroom with music. This does not
+establish current code behavior. Starter resource investigations found that
+the game intentionally uses selected full-color and unselected dark palette
+pairs; original Black/White archives and decoded assets were tested. A shared
+affine direct-color bitmap OBJ omission caused a real starter-selection
+rendering defect and was corrected in the compositor. Additional opaque
+rectangles/secondary-screen concerns remain; do not assume one defect explains
+all symptoms. Resource tracing must cover archive lookup through allocation,
+palette, registration, animation, visibility, draw submission, composition,
+and destruction.
+
+## Immediate technical lead at stop
+
+No code changes were made in the resumed investigation before this handoff.
+The inspected `plat_gl3d.c` and `plat_sdlgpu3d.c` contain duplicated battle
+backdrop camera/projection matrix logic (`backdrop_matrix` / `bd_matrix`). A
+shared helper in `engine/world/bmap.h` was considered as a safe first step to
+prevent backend drift and provide a canonical transform for a later PS4 map
+renderer. It is not implemented and would not, by itself, fix battles or
+rendering. Before editing, compare the functions exactly and inspect callers,
+conventions, and tests. Then validate a focused equivalence regression without
+requiring a game replay. Continue with source-backed implementation rather
+than stopping at an architecture proposal.
+
+Current native preflight in `engine/platform/ps4/video_ps4.cpp` rejects a
+snapshot with `backdrop.valid`; native snapshot conversion in
+`engine/platform/ps4/snapshot_vertices_ps4.c` does not implement the full
+`BmapScene` contract. Desktop reference paths are around `bd_draw` in
+`engine/platform/plat_sdlgpu3d.c` and `backdrop_matrix`/draw code in
+`engine/platform/plat_gl3d.c`. Shared battle types are in
+`engine/world/bmap.h`; the desktop backdrop shader is
+`engine/platform/shaders/backdrop.hlsl`. A complete PS4 implementation must
+preserve scene/map geometry, textures, sky/clouds, fog, sprite depth/cover,
+translucency, front passes, leaves, ordering, and resource lifetime; do not
+remove the rejection guard until those semantics are implemented or a
+correctly validated alternative exists.
+
+## Next work sequence
+
+1. Start from this exact branch and inspect `git status`, all worktrees, remote
+   refs, Aletheia cleanliness/revision, upstream revision, SDK/cache identity,
+   and generator provenance. Do not modify dirty sibling trees.
+2. Audit the battle initialization path from the earliest state divergence:
+   field encounter transition, battle overlay/link closure, startup ordering,
+   allocations and native ABI. Use source and existing logs/harnesses, not a
+   new package or a gameplay replay. Determine whether the failure is a battle
+   init defect, renderer/backdrop fallback, dependency mismatch, or more than
+   one issue. Compare equivalent upstream source/state where useful.
+3. Continue 3D/2D work by establishing renderer-selection invariants and
+   instrumentation: requested vs selected backend, fallback reason, GPU
+   allocations and residency, command submission acceptance, GPU duration,
+   and presentation. Use existing PS4 diagnostics and source tests; make values
+   truthful and bounded. Keep CPU reference/fallback until correct native
+   output is proven on hardware.
+4. Complete shared native rendering in semantic slices: battle map/backdrop,
+   supported world geometry, actual original-resource sprite/palette paths,
+   both virtual screens and final composition. Differentially validate against
+   existing CPU output and real user-provided game resources. Do not hardcode
+   a missing image or bypass unsupported features.
+5. Continue reviewed LP64 batches in conjunction with graphics: compiler
+   layout, pointer widths, allocation extents, array strides, global storage,
+   initialization, ownership/lifetime, and cross-unit prototypes. Candidates
+   are not defects until verified. Preserve DS serialization and matched ARM
+   inputs.
+6. Add/maintain focused regression checks that run actual production code and
+   use original resources for graphics questions. Validate representative
+   related consumers and fallback/capture paths. Do not require replaying the
+   game for each correction.
+7. Keep docs/log/provenance current in the same checkpoint. Only after the
+   full source/regression audit ends may a package be built. Physical testing
+   then must report exact revisions, artifact hash, backend activation,
+   measured GPU/CPU/presentation timings, and the specific scenario tested.
+
+## Evidence references and privacy
+
+- Current state: `ENGINEERING_LOG.md`, `ARCHITECTURE.md`,
+  `PORTING_BLOCKERS.md`, `DEPENDENCY_MATRIX.md`, and
+  `ACCEPTANCE_CRITERIA.md`.
+- LP64/generator evidence: `docs/lp64.md`, `docs/pointer-width.md`,
+  `tools/dsaddr.py`, `tools/ovlink.py`, and `tools/lp64/`.
+- GPU 2D/3D and shader design: `docs/gpu-2d.md`, `docs/engine-2d.md`,
+  `docs/engine-3d.md`, `cmake/ps4-shaders.cmake`, and
+  `engine/platform/ps4/`.
+- User-provided log, video, screenshots, ROM and extracted resources are
+  external/private evidence. Locate current artifacts before claiming direct
+  inspection. Never copy copyrighted ROM-derived content into public docs or
+  Git. User ROM: `/home/majorxghost/Downloads/Pokemon - Black Version (USA, Europe) (NDSi Enhanced).nds`;
+  use only locally for requested source/resource tests and never commit it.
+- FTP and kernel-log services are for explicitly requested transfer/log
+  inspection. Do not upload a package under the no-package-until-audit rule.
+  Never connect to port 9090.
+
+The overall goal remains open. Current work is experimental and does not meet
+first-playable acceptance, renderer acceptance, battle coverage, persistence,
+or physical performance acceptance.

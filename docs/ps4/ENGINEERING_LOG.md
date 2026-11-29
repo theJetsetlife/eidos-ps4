@@ -1,5 +1,53 @@
 # PS4 engineering log
 
+## 2026-11-28 — Context-driven rendering and battle handoff checkpoint
+
+Saved the authoritative state for continuation by another developer. Eidos
+`release` is clean at `fb1ebe342e60dfbd560e4857e61bc5277e666649`, matching
+`origin/release`. The separate primary checkout is dirty and remains
+untouched. Aletheia is intended to be pinned to clean
+`995615a30f1b1d47109d435a7cb355983ec32e18`; verify its actual state and the
+SDK/build cache before any future build. No code changes, package, console
+upload, install, or gameplay replay occurred for this documentation checkpoint.
+
+The handoff in `CLAUDE_HANDOFF.md` was rewritten as the current agent handoff
+and consolidates the active goal, user constraints, checkout/dependency
+provenance, physical evidence, renderer state, validation distinctions,
+immediate source leads, and the evidence-driven development method. Older
+entries in this log remain historical and must be interpreted using their
+recorded revisions; they are not all evidence for current HEAD.
+
+At current HEAD, commit `5851981` adds CPU reconstruction from supported 3D
+snapshots for fallback and permits deferring eager CPU rasterization on
+eligible experimental PS4 frames. Commit `970afbf` allows eligible native
+frames to skip main-screen CPU composition while preserving the sub-screen
+CPU output. Commit `fb1ebe3` scopes that skip to one output frame. Native
+submission failure/capture/unsupported features use reference output. This
+path remains opt-in and is not hardware-validated. It does not establish GPU
+activation, output correctness, GPU time, lower physical frame time, or
+production rendering. In particular, `backdrop.valid` battle scenes are
+rejected by native snapshot preflight and continue to require the CPU path.
+
+Latest supplied hardware evidence belongs to Eidos `af885df` with dirty
+Aletheia `f15bb66`, so it cannot be treated as a validation of clean pinned
+dependency `995615a`. The report describes battle not initializing in an
+earlier observed scenario and severe 3D lag in intro/character selection;
+neither is fixed or established by this checkpoint. The same supplied profile
+reports a 239.72 ms software-raster peak, 17.94 ms slow-interval average,
+10.60 ms main 2D average, roughly 30 engine frames/s during the slow interval,
+zero native recording counters, zero reported VRAM, and SaveData mount
+failure. These values motivate dependency provenance, truthful renderer
+selection/fallback/resource/submission/GPU-time instrumentation, and native
+map/2D work; they are not presented as current-build measurements or displayed
+FPS. No package may be built until the full source/regression audit is complete.
+
+The resumed investigation inspected shared battle backdrop matrix code in
+`plat_gl3d.c` and `plat_sdlgpu3d.c`, and the PS4 `BmapScene`/snapshot path. A
+shared camera-matrix helper was identified as a possible bounded convergence
+step; it has not been implemented. Do not mistake that possible refactor for a
+battle fix. Handoff points to the exact files and describes a dependency-led
+next sequence. No game replay is required to resume source-level analysis.
+
 ## 2026-11-24 — Sound command pointer-width and runtime progress
 
 - Reproduced the frame-1006 hang in BGM teardown. PXI callbacks were delivered,
