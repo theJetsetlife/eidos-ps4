@@ -62,11 +62,6 @@ void func_021BB4B4(char *p)
     }
     (p + i)[0x120] = 1;
     i++;
-    if (hook) {
-        /* MULTIPLAYER (kind 6, the game's Mic Test) comes third */
-        (p + i)[0x120] = 6;
-        i++;
-    }
     (p + i)[0x120] = 2;
     i++;
     if (func_0200C308(*(void **)(p + 8), 1)) {
@@ -77,14 +72,12 @@ void func_021BB4B4(char *p)
         (p + i)[0x120] = 4;
         i++;
     }
-    /* NINTENDO WFC SETTINGS (kind 5) is never listed: the service closed in
-     * 2014, and its screen mounts a memory archive (ov016 DWCi_ARClInit,
-     * FS_ChangeDir into "utility:/") that the port's file system does not
-     * carry */
-    if (!hook) {
-        (p + i)[0x120] = 6;
-        i++;
-    }
+    /* Keep the game's always-present network and microphone entries in the
+     * row table. Their unavailable-service paths are handled at activation. */
+    (p + i)[0x120] = 5;
+    i++;
+    (p + i)[0x120] = 6;
+    i++;
     if (func_0200C308(*(void **)(p + 8), 3) || hook) {
         (p + i)[0x120] = 7;
         i++;

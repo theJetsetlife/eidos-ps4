@@ -588,7 +588,7 @@ static const char *kind_label(int kind, int hook, int settings_row)
     case 3: return "BATTLE COMPETITION";
     case 4: return "GAME SYNC SETTINGS";
     case 5: return "NINTENDO WFC SETTINGS";
-    case 6: return hook ? "MULTIPLAYER" : "MIC TEST";
+    case 6: return "MIC TEST";
     case 7: return hook && settings_row ? "SETTINGS" : "RELOCATOR";
     default: return "";
     }

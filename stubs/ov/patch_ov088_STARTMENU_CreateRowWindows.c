@@ -417,10 +417,7 @@ void STARTMENU_CreateRowWindows(struct Menu *p)
     MENU_SLOT_ON(p, 10) = 1;
     STRBUF_Delete(a);
 
-    if (bw_mod_title_settings_on())
-        a = multiplayer_label();
-    else
-        a = MSGDATA_AllocString(MENU_F5C(p), 7);
+    a = MSGDATA_AllocString(MENU_F5C(p), 7);
     {
         void *bg = MENU_F68(p);
         PRINTSYS_PrintQueColor(bg, BMP_WIN_GetBmp(MENU_SLOT_OBJ(p, 11)), 0, 4, a, MENU_F58(p), 0x440);

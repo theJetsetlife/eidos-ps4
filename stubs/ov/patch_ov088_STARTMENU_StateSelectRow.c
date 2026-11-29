@@ -243,15 +243,15 @@ static int state_select_row_native(StartMenuWork *work)
             return STARTMENU_BeginSelectAnim((char *)work, 8);
         case 2:
             work->selectedRow = row;
-            return STARTMENU_BeginSelectAnim((char *)work, 11);
+            return STARTMENU_BeginFadeIn((char *)work, 1);
         case 3:
             MISC_SetSlotState(work->unlockData, 1, 2);
             work->selectedRow = row;
-            return STARTMENU_BeginSelectAnim((char *)work, 11);
+            return STARTMENU_BeginFadeIn((char *)work, 1);
         case 4:
             MISC_SetSlotState(work->unlockData, 2, 2);
             work->selectedRow = row;
-            return STARTMENU_BeginSelectAnim((char *)work, 11);
+            return STARTMENU_BeginFadeIn((char *)work, 1);
         case 7:
             if (bw_mod_title_settings_on() && !MISC_GetSlotState(work->unlockData, 3)) {
                 work->selectedRow = BW_TITLE_SEL_SETTINGS;
@@ -259,17 +259,12 @@ static int state_select_row_native(StartMenuWork *work)
             }
             MISC_SetSlotState(work->unlockData, 3, 2);
             work->selectedRow = row;
-            return STARTMENU_BeginSelectAnim((char *)work, 11);
+            return STARTMENU_BeginFadeIn((char *)work, 1);
         case 5:
             return STARTMENU_BeginSelectAnim((char *)work, 9);
         case 6:
-            if (bw_mod_title_settings_on()) {
-                bw_mod_title_open_multiplayer();
-                work->selectedRow = BW_TITLE_SEL_SETTINGS;
-                return STARTMENU_BeginFadeIn((char *)work, 1);
-            }
             work->selectedRow = row;
-            return STARTMENU_BeginSelectAnim((char *)work, 11);
+            return STARTMENU_BeginFadeIn((char *)work, 1);
         }
     }
     if (bw_mod_title_settings_on() && row == 0 &&
@@ -341,15 +336,15 @@ int STARTMENU_StateSelectRow(char *p)
             return STARTMENU_BeginSelectAnim(p, 8);
         case 2:
             *(u8 *)(p + 0x129) = *(u8 *)(p + *(u8 *)(p + 0x128) + 0x120);
-            return STARTMENU_BeginSelectAnim(p, 11);
+            return STARTMENU_BeginFadeIn(p, 1);
         case 3:
             MISC_SetSlotState(*(int *)(p + 8), 1, 2);
             *(u8 *)(p + 0x129) = *(u8 *)(p + *(u8 *)(p + 0x128) + 0x120);
-            return STARTMENU_BeginSelectAnim(p, 11);
+            return STARTMENU_BeginFadeIn(p, 1);
         case 4:
             MISC_SetSlotState(*(int *)(p + 8), 2, 2);
             *(u8 *)(p + 0x129) = *(u8 *)(p + *(u8 *)(p + 0x128) + 0x120);
-            return STARTMENU_BeginSelectAnim(p, 11);
+            return STARTMENU_BeginFadeIn(p, 1);
         case 7:
             if (bw_mod_title_settings_on() && !MISC_GetSlotState(*(void **)(p + 8), 3)) {
                 /* The leave path of kind 1 (STARTMENU_StateConfirmPrompt): state 11's table
@@ -360,19 +355,12 @@ int STARTMENU_StateSelectRow(char *p)
             }
             MISC_SetSlotState(*(int *)(p + 8), 3, 2);
             *(u8 *)(p + 0x129) = *(u8 *)(p + *(u8 *)(p + 0x128) + 0x120);
-            return STARTMENU_BeginSelectAnim(p, 11);
+            return STARTMENU_BeginFadeIn(p, 1);
         case 5:
             return STARTMENU_BeginSelectAnim(p, 9);
         case 6:
-            if (bw_mod_title_settings_on()) {
-                /* MULTIPLAYER, in the Mic Test's place: the settings
-                 * process opens on the Multiplayer screen alone */
-                bw_mod_title_open_multiplayer();
-                *(u8 *)(p + 0x129) = BW_TITLE_SEL_SETTINGS;
-                return STARTMENU_BeginFadeIn(p, 1);
-            }
             *(u8 *)(p + 0x129) = *(u8 *)(p + *(u8 *)(p + 0x128) + 0x120);
-            return STARTMENU_BeginSelectAnim(p, 11);
+            return STARTMENU_BeginFadeIn(p, 1);
         }
     }
     /* Left and right on the Continue card: the next save slot */

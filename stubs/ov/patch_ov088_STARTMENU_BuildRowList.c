@@ -79,11 +79,6 @@ void STARTMENU_BuildRowList(char *p)
     }
     SET_ROW_ID(p, i, 1);
     i++;
-    if (hook) {
-        /* MULTIPLAYER (kind 6, the game's Mic Test) comes third */
-        SET_ROW_ID(p, i, 6);
-        i++;
-    }
     SET_ROW_ID(p, i, 2);
     i++;
     if (MISC_GetSlotState(GET_UNLOCK_DATA(p), 1)) {
@@ -94,14 +89,11 @@ void STARTMENU_BuildRowList(char *p)
         SET_ROW_ID(p, i, 4);
         i++;
     }
-    /* NINTENDO WFC SETTINGS (kind 5) is never listed: the service closed in
-     * 2014, and its screen mounts a memory archive (ov016 DWCi_ARClInit,
-     * FS_ChangeDir into "utility:/") that the port's file system does not
-     * carry */
-    if (!hook) {
-        SET_ROW_ID(p, i, 6);
-        i++;
-    }
+    /* Preserve the original always-present WFC and microphone entries. */
+    SET_ROW_ID(p, i, 5);
+    i++;
+    SET_ROW_ID(p, i, 6);
+    i++;
     if (MISC_GetSlotState(GET_UNLOCK_DATA(p), 3) || hook) {
         SET_ROW_ID(p, i, 7);
         i++;

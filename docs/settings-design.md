@@ -52,7 +52,9 @@ ends; cipher in `tools/assets/text.py`):
 | 6 | 7 | MIC TEST | always |
 | 7 | 6 | RELOCATOR | `func_0200C308(save, 3)` |
 
-The list is built by `func_021BB4B4`. Per kind: a row height in tile rows
+The Settings hook preserves the game's WFC (kind 5) and Mic Test (kind 6)
+rows instead of replacing them with Multiplayer. The list is built by
+`func_021BB4B4`. Per kind: a row height in tile rows
 (`d_021BD5EC[kind].f2`: 3 for kinds 1..7, 14 for CONTINUE), a window in an
 8 window bg manager (`func_021BB380`), a row buffer at `+0xF8 + 4*kind`
 (screen map from arc 0x23 member 7, height*0x34 bytes, `func_021BB544`,
@@ -66,11 +68,14 @@ moves the cursor and scrolls. The size 8 is fixed in the list, the
 cursor bound, the buffers (8 at `+0xF8`), the window manager (8) and the
 `+0x118` handle that follows them.
 
-**Select.** State 5 (`func_021BA338`): A switches on the kind, stores it in
-`+0x129`, then returns the flash state; the exit `func_021BA014` switches on
-`+0x129`: 0 CONTINUE (menu again or the game), 1 NEW GAME (`d_021BD818`),
-2 ov121 (Mystery Gift), 3 ov199, 4 arm9 `d_0209DEF0`, 5 ov016 (WFC),
-6 ov168, 7 ov107 (MIC TEST), default (B) the title screen `d_021BD574`.
+**Select.** State 5 (`func_021BA338`): A stores the selected kind. Kinds 2,
+3, 4, 6 and 7 take the normal fade-to-exit path; the earlier state-11 path
+entered an unlabelled proc-table slot and could jump to invalid code. The exit
+`func_021BA014` dispatches `+0x129`: 0 CONTINUE (menu again or the game), 1
+NEW GAME (`d_021BD818`), 2 ov121 (Mystery Gift), 3 ov199, 4 arm9
+`d_0209DEF0`, 5 ov016 (WFC), 6 ov168 (Mic Test), 7 ov107 (Relocator), default
+(B) the title screen `d_021BD574`. Kind 5 keeps the info-message route for the
+discontinued Nintendo WFC service.
 
 **Graphics.** Arc id N is NitroFS `a/(N/100)/((N/10)%10)/(N%10)` of the id
 table at 0x020A6C58 (aletheia's `docs/ASSETS.md`). The menu uses arc 0x23 (`a/0/3/5`:
@@ -223,12 +228,10 @@ edited in settings.ini).
 
 ### The title_settings hook
 
-`title_settings` (docs/hooks.md) adds SETTINGS after MIC TEST. Kind 7 has a
-window, buffer and text slot, but the game uses it only when
-`func_0200C308(save, 3)` holds (RELOCATOR). The hook takes kind 7 when that
-test is off; when it is on, the game's row stays and SETTINGS is not shown,
-because the 8 byte list and 8 kind tables cannot take a ninth row. A on the
-row sets selection 9 and a flag; the exit restarts the menu proc, whose list
+`title_settings` (docs/hooks.md) makes kind 7 SETTINGS when
+`func_0200C308(save, 3)` is false; when true, the original Relocator stays and
+SETTINGS is not shown because the 8 byte list and 8 kind tables cannot take a
+ninth row. A on the SETTINGS row sets selection 9 and a flag; the exit restarts the menu proc, whose list
 (`func_021BB4B4`) then holds only SETTINGS: the game's frame and font, a
 placeholder. B (selection 8) clears the flag and restarts the menu.
 Defaults to on; `EIDOS_HOOKS_OFF=title_settings` or

@@ -386,10 +386,7 @@ void func_021BAD08(struct Menu *p)
     p->slot[10].on = 1;
     func_02045808(a);
 
-    if (bw_mod_title_settings_on())
-        a = multiplayer_label();
-    else
-        a = func_02045EC0(p->f5c, 7);
+    a = func_02045EC0(p->f5c, 7);
     {
         void *bg = p->f68;
         func_0201C724(bg, func_02045770(p->slot[11].obj), 0, 4, a, p->f58, 0x440);

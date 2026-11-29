@@ -178,15 +178,15 @@ int func_021BA338(char *p)
             return func_021BC0AC(p, 8);
         case 2:
             *(u8 *)(p + 0x129) = *(u8 *)(p + *(u8 *)(p + 0x128) + 0x120);
-            return func_021BC0AC(p, 11);
+            return func_021BC080(p, 1);
         case 3:
             func_0200C2F0(*(int *)(p + 8), 1, 2);
             *(u8 *)(p + 0x129) = *(u8 *)(p + *(u8 *)(p + 0x128) + 0x120);
-            return func_021BC0AC(p, 11);
+            return func_021BC080(p, 1);
         case 4:
             func_0200C2F0(*(int *)(p + 8), 2, 2);
             *(u8 *)(p + 0x129) = *(u8 *)(p + *(u8 *)(p + 0x128) + 0x120);
-            return func_021BC0AC(p, 11);
+            return func_021BC080(p, 1);
         case 7:
             if (bw_mod_title_settings_on() && !func_0200C308(*(void **)(p + 8), 3)) {
                 /* The leave path of kind 1 (func_021BA6B0): state 11's table
@@ -197,19 +197,12 @@ int func_021BA338(char *p)
             }
             func_0200C2F0(*(int *)(p + 8), 3, 2);
             *(u8 *)(p + 0x129) = *(u8 *)(p + *(u8 *)(p + 0x128) + 0x120);
-            return func_021BC0AC(p, 11);
+            return func_021BC080(p, 1);
         case 5:
             return func_021BC0AC(p, 9);
         case 6:
-            if (bw_mod_title_settings_on()) {
-                /* MULTIPLAYER, in the Mic Test's place: the settings
-                 * process opens on the Multiplayer screen alone */
-                bw_mod_title_open_multiplayer();
-                *(u8 *)(p + 0x129) = BW_TITLE_SEL_SETTINGS;
-                return func_021BC080(p, 1);
-            }
             *(u8 *)(p + 0x129) = *(u8 *)(p + *(u8 *)(p + 0x128) + 0x120);
-            return func_021BC0AC(p, 11);
+            return func_021BC080(p, 1);
         }
     }
     /* Left and right on the Continue card: the next save slot */
