@@ -22,9 +22,11 @@ in `ENGINEERING_LOG.md`. Order follows dependencies and observed impact.
    CPU rasterization/main-screen composition deferral and fallback. It is not
    hardware-validated. An experimental mapped battle backdrop subset records
    sky and opaque scene draws, textures/mips, UV animation, camera/billboard/bob
-   transforms, fog, sprite depth, sprite fog, and stencil-constrained front
-   occlusion. Front-only, leaf, and translucent paths remain on CPU fallback.
-   No mapped backdrop GPU pixels or visual parity are validated.
+   transforms, fog, sprite depth, sprite fog, stencil-constrained front
+   occlusion, and shared-planner leaf depth ordering. Front-only and
+   translucent paths remain on CPU fallback. Leaf ordering has compile/link
+   and source-comparison evidence only; no mapped backdrop GPU pixels or
+   visual parity are validated.
    Scene-less sky-color backdrops use the native path with a CPU fallback.
    A source-level fallback sequencing defect has been corrected so an
    intermediate compatibility pass cannot mark an incomplete composite ready;

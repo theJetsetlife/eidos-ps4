@@ -3,8 +3,8 @@
 ## Current renderer status (2026-11-29)
 
 The paragraphs below describe the compatibility architecture and design intent;
-they are not a claim that production rendering is complete. At `release`
-`555855d507dcda902a5176d90a81fc93f109e24f`, an opt-in experimental path can
+they are not a claim that production rendering is complete. At release
+`e5497b592d7583f563d63f0a64f8b50e9fde0bc9`, an opt-in experimental path can
 record supported game 3D snapshots and compose them through the upstream GPU
 2D layer shader. Eligible frames can defer CPU 3D rasterization and main-screen
 2D composition, retaining CPU reconstruction/reference output for fallback;
@@ -14,7 +14,9 @@ the secondary screen still uses CPU composition. The per-frame CPU-skip state
 is cleared after output. Unsupported features, capture, missing resources,
 recording/composition errors, and unsupported mapped battle passes remain on
 fallback. A bounded subset records sky and opaque mapped backdrop draws with
-textures/mips, UV animation, camera/billboard/bob transforms, and fog.
+textures/mips, UV animation, camera/billboard/bob transforms, fog, sprite
+depth/fog, stencil-constrained front occlusion, and shared-planner leaf depth
+ordering. Leaf depth is compile-only and unverified on hardware.
 
 This is not evidence of physical GPU activation or correctness. The latest
 user-provided hardware profile, from a different Eidos revision and dirty
@@ -26,12 +28,12 @@ residency, accepted submissions, GPU execution, synchronization, and actual
 presentation separately. CPU raster/composition time reduction alone does not
 prove a displayed-FPS improvement.
 
-Mapped scene rendering is experimental and incomplete: front-only maps,
-translucent draws, and leaves still fall back. Sprite-key matching, sprite
-depth remapping, and optional sprite fog are now represented in native game
-draw uniforms. A stencil-constrained map front-cover pass with depth clearing
-is also implemented, but has compile evidence only. Leaf ordering, full map
-ordering, and GPU pixel parity remain incomplete. The
+Mapped scene rendering is experimental and incomplete: front-only maps and
+translucent draws still fall back. Sprite-key matching, sprite depth remapping,
+and optional sprite fog are represented in native game draw uniforms. A
+stencil-constrained map front-cover pass with depth clearing and shared-planner
+leaf depth ordering are implemented, with compile evidence only. Full map
+ordering and GPU pixel parity remain unverified. The
 user-reported battle initialization failure is a separate
 unresolved behavior until traced to an actual violated invariant; do not
 assume it is itself a 3D rendering defect.

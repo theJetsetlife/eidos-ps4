@@ -18,6 +18,7 @@
 #include "shader_blobs_ps4.h"
 #include "hw3d.h"
 #include "../../world/bmap.h"
+#include "../../world/bmap_leaf.h"
 #include "../../world/bmap_place.h"
 #include "g2d_gpu_uniforms.h"
 #include "g2d_gpu_upload.h"
@@ -1396,7 +1397,8 @@ bool backdrop_scene_supported(const G3dBackdrop &backdrop)
         (scene->nd != 0 && scene->d == nullptr) ||
         (scene->nt != 0 && scene->t == nullptr) ||
         (scene->nuva != 0 && scene->uva == nullptr) ||
-        scene->n_leaf != 0 || scene->bob_n > BMAP_BOB_MAX) return false;
+        (scene->n_leaf != 0 && scene->leaf == nullptr) ||
+        scene->bob_n > BMAP_BOB_MAX) return false;
     if (scene->sky_count != 0 &&
         (scene->sky_count % 3u != 0 || scene->sky_first > scene->nv ||
          scene->sky_count > scene->nv - scene->sky_first ||
@@ -1405,16 +1407,40 @@ bool backdrop_scene_supported(const G3dBackdrop &backdrop)
     }
     for (uint32_t i = 0; i < scene->nd; ++i) {
         const BmapDraw &draw = scene->d[i];
+        uint32_t previous_leaf_end = draw.first;
         if (draw.alpha > 31u || draw.translucent != 0 || draw.count % 3u != 0 ||
             draw.first > scene->nv || draw.count > scene->nv - draw.first ||
             draw.cull > 2u || draw.billboard > 3u || draw.tex < -1 ||
             (draw.tex >= 0 && static_cast<uint32_t>(draw.tex) >= scene->nt) ||
-            draw.uvanim > scene->nuva || draw.leafy != 0 || draw.nleaf != 0)
-            return false;
+            draw.uvanim > scene->nuva ||
+            ((draw.leafy != 0) != (draw.nleaf != 0)) ||
+            draw.leaf0 > scene->n_leaf ||
+            draw.nleaf > scene->n_leaf - draw.leaf0) return false;
         if (draw.uvanim != 0) {
             const BmapUvAnim &animation = scene->uva[draw.uvanim - 1u];
             if (animation.frames == 0 || animation.m == nullptr) return false;
         }
+        for (uint32_t leaf_index = draw.leaf0;
+             leaf_index < draw.leaf0 + draw.nleaf; ++leaf_index) {
+            const BmapLeaf &leaf = scene->leaf[leaf_index];
+            if (leaf.draw != i || leaf.count == 0 || leaf.count % 3u != 0 ||
+                leaf.first < previous_leaf_end ||
+                leaf.first < draw.first || leaf.first > draw.first + draw.count ||
+                leaf.count > draw.first + draw.count - leaf.first ||
+                leaf.first > scene->nv || leaf.count > scene->nv - leaf.first)
+                return false;
+            previous_leaf_end = leaf.first + leaf.count;
+        }
+    }
+    for (uint32_t i = 0; i < scene->n_leaf; ++i) {
+        const BmapLeaf &leaf = scene->leaf[i];
+        if (leaf.draw >= scene->nd || leaf.count == 0 || leaf.count % 3u != 0 ||
+            leaf.first > scene->nv || leaf.count > scene->nv - leaf.first)
+            return false;
+        const BmapDraw &draw = scene->d[leaf.draw];
+        if (leaf.first < draw.first || leaf.first > draw.first + draw.count ||
+            leaf.count > draw.first + draw.count - leaf.first || !draw.leafy ||
+            i < draw.leaf0 || i >= draw.leaf0 + draw.nleaf) return false;
     }
     for (uint32_t i = 0; i < scene->nt; ++i) {
         const BmapTexture &texture = scene->t[i];
@@ -1767,6 +1793,171 @@ int backdrop_front_depth_clear(sce::Gnmx::GfxContext *context,
     return 0;
 }
 
+/* Re-lay the mapped scene's hand-authored grass leaves around the first game
+ * sprite and the first later game polygon, matching gl_leaf_draws(). */
+int record_backdrop_leaf_depth(EidosPs4Video *video,
+                               const G3dSnapshot *snapshot,
+                               uint32_t width, uint32_t height,
+                               const BmapLeafItem *items, uint32_t item_count,
+                               bool after_sprites)
+{
+    const G3dBackdrop &backdrop = snapshot->backdrop;
+    const BmapScene *scene = static_cast<const BmapScene *>(backdrop.scene);
+    if (scene == nullptr || scene->n_leaf == 0 || items == nullptr ||
+        item_count == 0) return 0;
+    const int index = video->current_index;
+    BackdropSceneCache &cache = video->backdrop_scenes[index];
+    int result = prepare_backdrop_scene(&cache, scene, backdrop.scene_gen);
+    if (result < 0) return result;
+    sce::Gnmx::GfxContext *context = &video->gfx_contexts[index];
+    float matrix[4][4];
+    backdrop_matrix(backdrop, matrix);
+    if (!after_sprites) {
+        result = backdrop_front_depth_clear(context, video, index, width,
+                                            height, backdrop, matrix);
+        if (result < 0) return result;
+    }
+
+    sce::Gnm::DepthStencilControl depth;
+    depth.init();
+    depth.setDepthEnable(true);
+    depth.setStencilEnable(false);
+    depth.setDepthControl(sce::Gnm::kDepthControlZWriteEnable,
+                          sce::Gnm::kCompareFuncLess);
+    context->setDepthStencilControl(depth);
+    context->setRenderTargetMask(0);
+    sce::Gnm::BlendControl blend;
+    blend.init();
+    blend.setBlendEnable(false);
+    context->setBlendControl(0, blend);
+    context->setVsShader(video->game_program.backdrop_vs,
+        video->game_program.backdrop_modifier, video->game_program.backdrop_fetch,
+        &video->game_program.backdrop_vs_offsets);
+    context->setPsShader(video->game_program.backdrop_ps,
+        &video->game_program.backdrop_ps_offsets);
+    context->setPrimitiveType(sce::Gnm::kPrimitiveTypeTriList);
+    sce::Gnm::PrimitiveSetup primitive;
+    primitive.init();
+    primitive.setFrontFace(sce::Gnm::kPrimitiveSetupFrontFaceCcw);
+    sce::Gnm::Buffer streams[3];
+    streams[0].initAsVertexBuffer(&cache.vertices->x,
+        sce::Gnm::kDataFormatR32G32B32Float, sizeof(BmapVertex), scene->nv);
+    streams[1].initAsVertexBuffer(&cache.vertices->u,
+        sce::Gnm::kDataFormatR32G32Float, sizeof(BmapVertex), scene->nv);
+    streams[2].initAsVertexBuffer(&cache.vertices->r,
+        sce::Gnm::kDataFormatR8G8B8A8Unorm, sizeof(BmapVertex), scene->nv);
+    context->setVertexBuffers(sce::Gnm::kShaderStageVs, 0, 3, streams);
+    sce::Gnm::Buffer vs_constants, ps_constants;
+    size_t emitted = 0;
+    auto emit = [&](const BmapDraw &draw, uint32_t first, uint32_t count,
+                    float at, bool moved) -> int {
+        if (count == 0) return 0;
+        BackdropVertexUniforms vs = {};
+        BackdropPixelUniforms ps = {};
+        backdrop_fill_uniforms(backdrop, *scene, snapshot->serial, false,
+                               false, &draw, &vs, &ps);
+        if (moved) {
+            for (unsigned c = 0; c < 4; ++c)
+                vs.r[2].v[c] = (2.0f * at - 1.0f) * vs.r[3].v[c];
+        }
+        void *v = context->allocateFromCommandBuffer(sizeof(vs),
+            sce::Gnm::kEmbeddedDataAlignment16);
+        void *p = context->allocateFromCommandBuffer(sizeof(ps),
+            sce::Gnm::kEmbeddedDataAlignment16);
+        if (v == nullptr || p == nullptr) return -1;
+        __builtin_memcpy(v, &vs, sizeof(vs));
+        __builtin_memcpy(p, &ps, sizeof(ps));
+        vs_constants.initAsConstantBuffer(v, sizeof(vs));
+        ps_constants.initAsConstantBuffer(p, sizeof(ps));
+        context->setConstantBuffers(sce::Gnm::kShaderStageVs, 0, 1,
+                                    &vs_constants);
+        context->setConstantBuffers(sce::Gnm::kShaderStagePs, 0, 1,
+                                    &ps_constants);
+        const sce::Gnm::Texture *texture = draw.tex >= 0
+            ? &cache.textures[draw.tex].descriptor : &video->ds_textures[index];
+        const sce::Gnm::Sampler *sampler = draw.tex >= 0
+            ? &cache.textures[draw.tex].sampler : &video->ds_sampler;
+        context->setTextures(sce::Gnm::kShaderStagePs, 0, 1, texture);
+        context->setSamplers(sce::Gnm::kShaderStagePs, 0, 1, sampler);
+        streams[0].initAsVertexBuffer(
+            reinterpret_cast<uint8_t *>(cache.vertices) + first * sizeof(BmapVertex) + offsetof(BmapVertex, x),
+            sce::Gnm::kDataFormatR32G32B32Float, sizeof(BmapVertex), count);
+        streams[1].initAsVertexBuffer(
+            reinterpret_cast<uint8_t *>(cache.vertices) + first * sizeof(BmapVertex) + offsetof(BmapVertex, u),
+            sce::Gnm::kDataFormatR32G32Float, sizeof(BmapVertex), count);
+        streams[2].initAsVertexBuffer(
+            reinterpret_cast<uint8_t *>(cache.vertices) + first * sizeof(BmapVertex) + offsetof(BmapVertex, r),
+            sce::Gnm::kDataFormatR8G8B8A8Unorm, sizeof(BmapVertex), count);
+        context->setVertexBuffers(sce::Gnm::kShaderStageVs, 0, 3, streams);
+        primitive.setCullFace(draw.cull == 0
+            ? sce::Gnm::kPrimitiveSetupCullFaceNone
+            : draw.cull == 1 ? sce::Gnm::kPrimitiveSetupCullFaceBack
+                             : sce::Gnm::kPrimitiveSetupCullFaceFront);
+        context->setPrimitiveSetup(primitive);
+        context->drawIndexAuto(count);
+        ++emitted;
+        return 0;
+    };
+
+    for (uint32_t di = 0; di < scene->nd; ++di) {
+        const BmapDraw &draw = scene->d[di];
+        if (draw.count == 0 || draw.alpha == 0 ||
+            (draw.mount && bmap_mount_hidden())) continue;
+        if (!draw.leafy) {
+            if (!after_sprites) {
+                result = emit(draw, draw.first, draw.count, 0.0f, false);
+                if (result < 0) return result;
+            }
+            continue;
+        }
+        const uint32_t end = draw.first + draw.count;
+        uint32_t cursor = draw.first;
+        const uint32_t leaf_end = draw.leaf0 + draw.nleaf;
+        uint32_t item = bmap_leaf_seek(items, item_count, draw.leaf0);
+        for (; item < item_count && items[item].leaf < leaf_end; ++item) {
+            const BmapLeafItem &plan = items[item];
+            const BmapLeaf &leaf = scene->leaf[plan.leaf];
+            if (after_sprites) {
+                if (plan.under) {
+                    result = emit(draw, leaf.first, leaf.count, 0.0f, false);
+                    if (result < 0) return result;
+                }
+                continue;
+            }
+            if (leaf.first < cursor || leaf.first + leaf.count > end) return -1;
+            if (leaf.first > cursor) {
+                result = emit(draw, cursor, leaf.first - cursor, 0.0f, false);
+                if (result < 0) return result;
+            }
+            if (!plan.under) {
+                result = emit(draw, leaf.first, leaf.count, plan.at, true);
+                if (result < 0) return result;
+            } else {
+                cursor = leaf.first + leaf.count;
+            }
+        }
+        if (!after_sprites && cursor < end) {
+            result = emit(draw, cursor, end - cursor, 0.0f, false);
+            if (result < 0) return result;
+        }
+    }
+    (void)emitted;
+    context->setVsShader(video->game_program.vs, video->game_program.modifier,
+                         video->game_program.fetch,
+                         &video->game_program.vs_offsets);
+    context->setPsShader(video->game_program.ps,
+                         &video->game_program.ps_offsets);
+    blend.setBlendEnable(true);
+    blend.setColorEquation(sce::Gnm::kBlendMultiplierOne,
+        sce::Gnm::kBlendFuncAdd,
+        sce::Gnm::kBlendMultiplierOneMinusSrcAlpha);
+    blend.setSeparateAlphaEnable(false);
+    context->setBlendControl(0, blend);
+    primitive.setCullFace(sce::Gnm::kPrimitiveSetupCullFaceNone);
+    context->setPrimitiveSetup(primitive);
+    return 0;
+}
+
 int record_backdrop(EidosPs4Video *video, const G3dSnapshot *snapshot,
                     uint32_t width, uint32_t height, bool front,
                     size_t constant_storage)
@@ -2113,6 +2304,9 @@ extern "C" int eidos_ps4_video_record_game_frame(
     }
     size_t backdrop_constant_storage = 0;
     size_t backdrop_front_constant_storage = 0;
+    size_t backdrop_leaf_storage = 0;
+    const BmapLeafItem *leaf_items = nullptr;
+    uint32_t leaf_item_count = 0;
     if (snapshot->backdrop.valid && snapshot->backdrop.scene != nullptr) {
         const BmapScene *scene = static_cast<const BmapScene *>(snapshot->backdrop.scene);
         const size_t backdrop_draws = static_cast<size_t>(scene->nd) +
@@ -2127,6 +2321,34 @@ extern "C" int eidos_ps4_video_record_game_frame(
         if (backdrop_front_draws > std::numeric_limits<size_t>::max() / bytes_per_draw) return -1;
         backdrop_front_constant_storage = backdrop_front_draws * bytes_per_draw;
         if (!add_size(&storage, backdrop_front_constant_storage)) return -1;
+        if (bmap_leaf_rule() && snapshot->backdrop.front_only == 0 &&
+            snapshot->backdrop.n_poke != 0 && scene->n_leaf != 0) {
+            float matrix[4][4];
+            BmapLeafView view = {};
+            backdrop_matrix(snapshot->backdrop, matrix);
+            __builtin_memcpy(view.eye, snapshot->backdrop.eye, sizeof(view.eye));
+            __builtin_memcpy(view.target, snapshot->backdrop.target, sizeof(view.target));
+            view.znear = snapshot->backdrop.znear;
+            view.np = std::min<uint32_t>(snapshot->backdrop.n_poke,
+                std::min<uint32_t>(G3D_BACKDROP_SPRITES, BMAP_LEAF_SPRITES));
+            for (uint32_t i = 0; i < view.np; ++i) {
+                __builtin_memcpy(view.poke[i], snapshot->backdrop.poke[i],
+                                 sizeof(view.poke[i]));
+                view.covered[i] = snapshot->backdrop.key[i][0] != 0xffffffffu;
+            }
+            leaf_items = bmap_leaf_plan(scene, snapshot->backdrop.scene_gen,
+                                         &view, matrix, &leaf_item_count);
+            if (leaf_items != nullptr && leaf_item_count != 0) {
+                const size_t max_calls = 2u * static_cast<size_t>(scene->nd) +
+                                         3u * static_cast<size_t>(leaf_item_count);
+                const size_t bytes_per_call = sizeof(BackdropVertexUniforms) +
+                    sizeof(BackdropPixelUniforms) + 256u;
+                if (max_calls > std::numeric_limits<size_t>::max() / bytes_per_call)
+                    return -1;
+                backdrop_leaf_storage = max_calls * bytes_per_call;
+                if (!add_size(&storage, backdrop_leaf_storage)) return -1;
+            }
+        }
     }
     storage += vertices * sizeof(EidosPs4GameVertex);
     if (storage > kDrawCommandBufferSize || vertices > UINT32_MAX) return -1;
@@ -2232,12 +2454,24 @@ extern "C" int eidos_ps4_video_record_game_frame(
     blend.setSeparateAlphaEnable(false);
     context->setBlendControl(0, blend);
     uint32_t first = 0;
+    unsigned leaf_state = 0;
     for (uint32_t i = 0; i < snapshot->n_polys; ++i) {
         EidosPs4GameDraw draw;
         result = eidos_ps4_game_draw(snapshot, i, &draw);
         const uint32_t n = (snapshot->polys[i].count - 2u) * 3u;
         if (result == 1) { first += n; continue; }
         if (result < 0) return result;
+        if (leaf_item_count != 0) {
+            const int sprite = backdrop_sprite_for_poly(snapshot->backdrop,
+                                                        snapshot->polys[i]);
+            if ((sprite >= 0 && leaf_state == 0) ||
+                (sprite < 0 && leaf_state == 1)) {
+                result = record_backdrop_leaf_depth(video, snapshot, width,
+                    height, leaf_items, leaf_item_count, leaf_state == 1);
+                if (result < 0) return result;
+                ++leaf_state;
+            }
+        }
         result = backdrop_game_draw_uniforms(*snapshot, snapshot->polys[i],
             snapshot->backdrop, backdrop_depths, backdrop_sprite_fog,
             backdrop_depth_refs,

@@ -130,9 +130,12 @@ diagnostic flat triangle is not production rendering. At this checkpoint:
   matched by upstream texture/palette keys now receive the mapped sprite depth
   and optional weather fog. An opaque map front pass now clears depth in sprite
   bounds and redraws map pixels in front of matching game pixels using the
-  shared stencil target. Native preflight still rejects front-only maps,
-  leaves, and translucent draws. The new occlusion pass, GPU pixels, visual
-  parity, and performance have not been runtime-validated. Scene-less
+  shared stencil target. The shared `bmap_leaf_plan` now drives depth-only
+  passes that move under/over leaves around matching sprite polygons and
+  restore under leaves before later non-sprite polygons. Native preflight
+  still rejects front-only maps and translucent draws. Leaf ordering,
+  occlusion, GPU pixels, visual parity, and performance have compile/source-
+  comparison evidence only and have not been runtime-validated. Scene-less
   sky-color backdrops remain supported. There is no complete native battle-map
   renderer.
 - The composition lifecycle now initializes the shared game shaders on
@@ -230,12 +233,11 @@ correctly validated alternative exists.
 
 ## Next work sequence
 
-1. Continue from `555855d` in the active checkout. Preserve sibling worktrees
+1. Continue from the current release-derived active checkout. Preserve sibling worktrees
    and untracked user artifacts. Recheck `origin/release`, Aletheia, and build
    provenance before each build/push.
-2. Add focused regression evidence for the intermediate-frame readiness and
-   backdrop depth/front passes. Implement leaf ordering, then continue the
-   battle initialization path:
+2. Add focused regression evidence for intermediate-frame readiness and
+   backdrop depth/front/leaf passes, then continue the battle initialization path:
    field encounter transition, battle overlay/link closure, startup ordering,
    allocations and native ABI. Use source and existing logs/harnesses, not a
    new package or a gameplay replay. Determine whether the failure is a battle

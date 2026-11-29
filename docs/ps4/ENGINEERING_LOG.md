@@ -2729,3 +2729,24 @@ against SDK 12.508.041 and clean pinned Aletheia
 shader. This is compile/link evidence only. The projected clear rectangle,
 stencil values, visual occlusion, GPU lifetime, and pixels are not validated on
 hardware; no tests, package, or console operation were performed.
+
+## 2026-11-29 — Record battle-map leaf depth ordering
+
+Connected the shared `bmap_leaf_plan` to eligible PS4 battle frames. The view
+uses the same battle camera matrix, eye/target/near plane, Pokémon positions,
+and covered-sprite keys as the desktop renderer. Preflight now validates leaf
+indices and vertex ranges against their owning draw. At the first matching
+sprite polygon, a depth-only pass clears sprite-box depth and redraws the map:
+under leaves are omitted from their original depth, while over leaves are
+drawn at the planner's constant depth and retained at their original depth.
+At the first later non-sprite polygon, under leaves are restored at their
+original depth. Translucent and front-only maps remain on CPU fallback.
+
+The official Orbis incremental `eidos_boot.elf` target compiled and linked
+with SDK 12.508.041, clean pinned Aletheia
+`995615a30f1b1d47109d435a7cb355983ec32e18`, and the offline shader manifest;
+`git diff --check` passed. Source semantics were compared with
+`bmap_leaf_plan` and desktop `gl_leaf_draws`. No tests, package, or console
+operation were performed. Leaf pixels, pass ordering on hardware, performance,
+and visual parity remain unverified; the native backdrop is not ready for
+hardware acceptance.
