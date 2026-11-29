@@ -1,6 +1,6 @@
 # Eidos PS4 — agent handoff
 
-Checkpoint: 2026-11-29, hook-audit follow-up `b6925ca` is on
+Checkpoint: 2026-11-29, source-trace follow-up `057d9a0` is on
 `origin/release`.
 The product goal remains open and this is not a playable alpha. Verify the
 release head before future release operations.
@@ -10,10 +10,11 @@ release head before future release operations.
 - Repository: `https://github.com/theJetsetlife/eidos-ps4`.
 - The source checkout and Aletheia pin are recorded below. The latest
   authorized milestone was pushed directly to the existing `release` branch:
-  the static overlay hook/import audit (`3c2a63c`) and refreshed handoff
-  evidence (`b6925ca`). Earlier milestones include New Game slot selection
-  (`83ad4cc`), the native UI/script ABI checkpoint (`6d18dfa`), and its Hall
-  of Fame overlay compile fix (`6a055a1`). No branch or PR was created.
+  the static overlay hook/import audit (`3c2a63c`), refreshed handoff evidence
+  (`b6925ca`), and traced the optional camera stub failure path (`057d9a0`).
+  Earlier milestones include New Game slot selection (`83ad4cc`), the native
+  UI/script ABI checkpoint (`6d18dfa`), and its Hall of Fame overlay compile
+  fix (`6a055a1`). No branch or PR was created.
 - Active checkout: `/home/majorxghost/eidos-ps4`, local branch
   `port/ps4-orbis-sdk1250`; the tracked tree is clean. The working tree
   contains the committed save, installer, icon integration, and
@@ -151,6 +152,15 @@ release head before future release operations.
   camera creation would leave invalid calls or mismatched cleanup. This
   optional path was not run and has no implementation change. Natural battle
   lifecycle remains the highest-priority gameplay investigation.
+- Natural wild encounter source tracing now follows the field's grid-event
+  creator through encounter selection, battle task creation, field close,
+  battle/result proc calls, and field reopen. The generic event/proc work uses
+  native `sizeof` allocations and typed pointers, and the source wait-state
+  conditions agree with the proc-system return values. This found no static
+  mismatch to patch; the host battle trace remains synthetic and no actual
+  field creator or natural encounter has been observed. See the latest entry
+  in `ENGINEERING_LOG.md`; next trace should capture first divergence across
+  event sequence and proc status with both game versions.
 - Current save fix: game identity is resolved from the known ROM
   SHA recorded in the extraction manifest and checked against `header.bin`;
   slot 1 selects `pokeblack.sav` or `pokewhite.sav`. A White run may copy the

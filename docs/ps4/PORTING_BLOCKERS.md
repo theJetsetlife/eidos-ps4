@@ -13,9 +13,16 @@ list reflects unresolved product blockers; historical build facts are in
    emitter; transformed particle units compiled with the Sony compiler. Later
    bounded host battle-only runs for Black and White reached overlay 93,
    sequence 2 without that fault. These synthetic runs do not exercise the
-   natural field-event handoff. Natural encounter entry, full player-controlled
-   battle progression, and return to the field remain unverified. Use source
-   and existing evidence before scheduling any integrated runtime run.
+   natural field-event handoff. Source tracing now covers the wild path from
+   field startup's `FIELD_EVENT_CHECK_RunGrid` creator, through completed-step
+   encounter selection and `EVENT_BATTLE_CreateScriptedBattle`, into the shared
+   battle event/process states and field reopen. The event and proc work objects
+   use native `sizeof` allocations and typed pointers; inspection found no
+   generic handoff layout mismatch. Runtime reachability and progression remain
+   unverified. Natural encounter entry, player-controlled battle, capture/party
+   updates, and field return still need evidence. The next focused trace should
+   capture the first divergence across field-event, event-sequence and
+   proc-status transitions.
 2. **Native 3D/2D production renderer.** Release `c0ab099` selects
    the experimental native game snapshot path and GPU layer composition by
    default, with `--ps4-compat-renderer` retained as a diagnostic override.

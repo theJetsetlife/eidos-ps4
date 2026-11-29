@@ -3221,3 +3221,37 @@ video-chat feature, and neither its reachability nor runtime behavior was
 verified. No code, generated source, build, test, package or hardware state
 changed. This finding does not explain the natural battle lifecycle blocker;
 resume the field-event investigation there.
+
+
+## 2026-11-29 — Trace the natural wild encounter source chain
+
+At the clean Aletheia pin, followed the ordinary field-wild route beyond the
+previous synthetic-battle boundary. `FIELDMAP_SeqStart` installs
+`FIELD_EVENT_CHECK_RunGrid` as the `GameSystem` event creator. Each grid check
+handles a completed field step, then `FIELD_EVENT_CHECK_CheckWildEncount`
+forwards into `FIELD_ENCOUNT_CheckWildEncount`. That routine evaluates the
+version/map encounter data and encounter roll, builds the selected one- or
+two-mon `BattleSetupParam`, resets step-work state, and returns
+`EVENT_BATTLE_CreateScriptedBattle`.
+
+The battle task allocates its `BattleTask` through `GAME_EVENT_Create` using
+`sizeof(BattleTask)`. Its states run encounter audio/effect, field-close event,
+then call the ov093 battle process with `work->btlSetup`; after completion they
+run the ov092 result process, restore seasonal display and player-support
+state, complete battle bookkeeping, open the field, and free the setup. The
+nested `GameEvent` work and process records likewise allocate by native
+`sizeof`; proc-data and parameter members are typed pointers. `PROCSYS_Main`
+returns 1 while a proc is running, 2 on a completed proc with a parent, and 0
+when the process stack is empty; the field close/open and `GAME_EVENT_CallProc`
+wait conditions agree with those results in source.
+
+This inspection found no source-level generic allocation/layout or event/proc
+wait mismatch to fix. The field path's actual runtime reachability, encounter
+setup contents, control through battle, capture/party updates, and return are
+still not demonstrated: the prior battle trace was synthetic and bypassed
+these creators. No ROM input or natural-event runtime trace was available in
+this worktree, so no runtime test, build, package, or console operation was
+performed. The next useful evidence is a single authorized trace recording the
+field creator callback, returned event identity/sequence, selected setup
+fields, process pushes/status, and return to `FIELD_EVENT_CHECK_RunGrid` for
+both title variants.
