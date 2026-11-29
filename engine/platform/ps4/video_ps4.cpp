@@ -1412,19 +1412,129 @@ void backdrop_set_float4(BackdropFloat4 *out, float x, float y, float z, float w
     out->v[0] = x; out->v[1] = y; out->v[2] = z; out->v[3] = w;
 }
 
-void backdrop_fill_uniforms(const G3dBackdrop &backdrop, const BmapScene &scene,
-                            uint32_t frame, bool sky, const BmapDraw *draw,
-                            BackdropVertexUniforms *vs,
-                            BackdropPixelUniforms *ps)
+void backdrop_matrix(const G3dBackdrop &backdrop, float matrix[4][4])
 {
     s32 scale_x = 4096, scale_y = 4096;
-    float matrix[4][4], forward[3], sky_u[3] = {}, sky_v[3] = {};
     g3d_hw_view_scale(&scale_x, &scale_y);
     bmap_battle_view_matrix(backdrop.eye, backdrop.target, backdrop.up,
         backdrop.fovy_sin, backdrop.fovy_cos, backdrop.aspect,
         backdrop.znear, backdrop.zfar,
         static_cast<float>(scale_x) / 4096.0f,
         static_cast<float>(scale_y) / 4096.0f, matrix);
+}
+
+void backdrop_sprite_depths(const G3dBackdrop &backdrop, float matrix[4][4],
+                            float depths[G3D_BACKDROP_SPRITES])
+{
+    float forward[3];
+    for (unsigned axis = 0; axis < 3; ++axis)
+        forward[axis] = backdrop.target[axis] - backdrop.eye[axis];
+    const float length = sqrtf(forward[0] * forward[0] +
+                               forward[1] * forward[1] +
+                               forward[2] * forward[2]);
+    for (uint32_t i = 0; i < G3D_BACKDROP_SPRITES; ++i) {
+        depths[i] = 0.0f;
+        if (i >= backdrop.n_poke || length < 1e-6f ||
+            backdrop.key[i][0] == 0xffffffffu) continue;
+        if (backdrop.poke[i][3] < 0.0f) {
+            depths[i] = 1e-6f;
+            continue;
+        }
+        const float distance =
+            ((backdrop.poke[i][0] - backdrop.eye[0]) * forward[0] +
+             (backdrop.poke[i][1] - backdrop.eye[1]) * forward[1] +
+             (backdrop.poke[i][2] - backdrop.eye[2]) * forward[2]) / length - 0.3f;
+        if (distance < backdrop.znear * 1.01f) {
+            depths[i] = 1e-6f;
+            continue;
+        }
+        const float position[3] = {
+            backdrop.eye[0] + forward[0] / length * distance,
+            backdrop.eye[1] + forward[1] / length * distance,
+            backdrop.eye[2] + forward[2] / length * distance
+        };
+        float clip[4];
+        for (unsigned row = 0; row < 4; ++row) {
+            clip[row] = matrix[row][0] * position[0] +
+                        matrix[row][1] * position[1] +
+                        matrix[row][2] * position[2] + matrix[row][3];
+        }
+        const float depth = clip[3] > 1e-6f
+            ? 0.5f * (clip[2] / clip[3]) + 0.5f : 1e-6f;
+        depths[i] = std::max(1e-6f, std::min(depth, 1.0f));
+    }
+}
+
+int backdrop_sprite_for_poly(const G3dBackdrop &backdrop, const G3dPoly &poly)
+{
+    for (uint32_t i = 0; i < backdrop.n_poke && i < G3D_BACKDROP_SPRITES; ++i) {
+        const uint32_t texture = backdrop.key[i][0];
+        const uint32_t palette = backdrop.key[i][1];
+        if (texture != 0xffffffffu &&
+            (poly.teximage & 0xffffu) == ((texture >> 3) & 0xffffu) &&
+            (poly.pltt_base == (palette >> 4) ||
+             poly.pltt_base == (palette >> 3))) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+void backdrop_sprite_fogs(const G3dBackdrop &backdrop, const BmapScene &scene,
+                          float fog[G3D_BACKDROP_SPRITES])
+{
+    if (!scene.fog_sprites) return;
+    float forward[3];
+    for (unsigned axis = 0; axis < 3; ++axis)
+        forward[axis] = backdrop.target[axis] - backdrop.eye[axis];
+    const float length = sqrtf(forward[0] * forward[0] +
+                               forward[1] * forward[1] +
+                               forward[2] * forward[2]);
+    if (length > 1e-6f)
+        for (float &component : forward) component /= length;
+    for (uint32_t i = 0; i < backdrop.n_poke && i < G3D_BACKDROP_SPRITES; ++i)
+        fog[i] = bmap_fog_at(&scene, backdrop.eye, forward, backdrop.poke[i]);
+}
+
+int backdrop_game_draw_uniforms(const G3dSnapshot &snapshot,
+                                const G3dPoly &poly,
+                                const G3dBackdrop &backdrop,
+                                const float depths[G3D_BACKDROP_SPRITES],
+                                const float sprite_fogs[G3D_BACKDROP_SPRITES],
+                                float depth_refs[G3D_BACKDROP_SPRITES],
+                                bool depth_ref_set[G3D_BACKDROP_SPRITES],
+                                EidosPs4GameUniforms *uniforms)
+{
+    if (backdrop.scene == nullptr || backdrop.n_poke == 0) return 0;
+    const int sprite = backdrop_sprite_for_poly(backdrop, poly);
+    if (sprite < 0) return 0;
+    if (snapshot.idx == nullptr || snapshot.verts == nullptr ||
+        poly.first >= snapshot.n_idx ||
+        snapshot.idx[poly.first] >= snapshot.n_verts) return -1;
+    const G3dVertex &first = snapshot.verts[snapshot.idx[poly.first]];
+    uniforms->e[0] = depths[sprite];
+    if (!depth_ref_set[sprite]) {
+        const float z = static_cast<float>(first.z);
+        const float w = static_cast<float>(first.w);
+        depth_refs[sprite] = w != 0.0f ? 0.5f * (z / w) + 0.5f : 0.0f;
+        depth_ref_set[sprite] = true;
+    }
+    uniforms->e[1] = depth_refs[sprite];
+    const BmapScene *scene = static_cast<const BmapScene *>(backdrop.scene);
+    if (scene->fog_sprites) {
+        uniforms->sfog[0] = static_cast<float>(scene->fog[0]) / 255.0f;
+        uniforms->sfog[1] = static_cast<float>(scene->fog[1]) / 255.0f;
+        uniforms->sfog[2] = static_cast<float>(scene->fog[2]) / 255.0f;
+        uniforms->sfog[3] = sprite_fogs[sprite];
+    }
+    return 0;
+}
+
+void backdrop_fill_uniforms(const G3dBackdrop &backdrop, const BmapScene &scene,
+                            uint32_t frame, bool sky, const BmapDraw *draw,
+                            BackdropVertexUniforms *vs,
+                            BackdropPixelUniforms *ps)
+{
+    float matrix[4][4], forward[3], sky_u[3] = {}, sky_v[3] = {};
+    backdrop_matrix(backdrop, matrix);
     for (unsigned row = 0; row < 4; ++row) {
         for (unsigned column = 0; column < 4; ++column)
             vs->r[row].v[column] = matrix[row][column];
@@ -1848,6 +1958,18 @@ extern "C" int eidos_ps4_video_record_game_frame(
     GameTargets &targets = video->game_targets[index];
     GameProgram &program = video->game_program;
     sce::Gnmx::GfxContext *context = &video->gfx_contexts[index];
+    float backdrop_depths[G3D_BACKDROP_SPRITES] = {};
+    float backdrop_sprite_fog[G3D_BACKDROP_SPRITES] = {};
+    float backdrop_depth_refs[G3D_BACKDROP_SPRITES] = {};
+    bool backdrop_depth_ref_set[G3D_BACKDROP_SPRITES] = {};
+    if (snapshot->backdrop.valid && snapshot->backdrop.scene != nullptr &&
+        snapshot->backdrop.n_poke != 0) {
+        float matrix[4][4];
+        backdrop_matrix(snapshot->backdrop, matrix);
+        backdrop_sprite_depths(snapshot->backdrop, matrix, backdrop_depths);
+        const BmapScene *scene = static_cast<const BmapScene *>(snapshot->backdrop.scene);
+        backdrop_sprite_fogs(snapshot->backdrop, *scene, backdrop_sprite_fog);
+    }
     context->reset();
     start_gpu_timing(video, index);
     video->game_frame_recorded = false;
@@ -1937,6 +2059,11 @@ extern "C" int eidos_ps4_video_record_game_frame(
         result = eidos_ps4_game_draw(snapshot, i, &draw);
         const uint32_t n = (snapshot->polys[i].count - 2u) * 3u;
         if (result == 1) { first += n; continue; }
+        if (result < 0) return result;
+        result = backdrop_game_draw_uniforms(*snapshot, snapshot->polys[i],
+            snapshot->backdrop, backdrop_depths, backdrop_sprite_fog,
+            backdrop_depth_refs,
+            backdrop_depth_ref_set, &draw.uniforms);
         if (result < 0) return result;
         sce::Gnm::Buffer streams[3];
         streams[0].initAsVertexBuffer(&data[first].clip, sce::Gnm::kDataFormatR32G32B32A32Float, sizeof(*data), n);

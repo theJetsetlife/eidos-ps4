@@ -28,8 +28,10 @@ prove a displayed-FPS improvement.
 
 Mapped scene rendering is experimental and incomplete: front-only maps,
 translucent draws, and leaves still fall back. Sprite-key matching, sprite
-depth/cover, front passes, full map ordering, and GPU pixel parity remain
-unvalidated. The user-reported battle initialization failure is a separate
+depth remapping, and optional sprite fog are now represented in native game
+draw uniforms, but are not runtime-validated. Map front-cover passes, leaf
+ordering, full map ordering, and GPU pixel parity remain incomplete. The
+user-reported battle initialization failure is a separate
 unresolved behavior until traced to an actual violated invariant; do not
 assume it is itself a 3D rendering defect.
 
@@ -47,7 +49,7 @@ class; validate affected consumers and fallback; then record the evidence.
 LP64 object representation, ownership and allocation correctness must be
 considered together with native 2D/3D state and GPU resources. Do not make a
 package or replay gameplay to check a source correction before the whole audit
-is complete. See [agent handoff](CLAUDE_HANDOFF.md) for constraints and state.
+is complete. See [agent handoff](AGENT_HANDOFF.md) for constraints and state.
 
 The PS4 target keeps Eidos's existing three functional layers:
 

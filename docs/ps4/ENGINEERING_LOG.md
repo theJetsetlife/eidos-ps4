@@ -72,7 +72,7 @@ untouched. Aletheia is intended to be pinned to clean
 SDK/build cache before any future build. No code changes, package, console
 upload, install, or gameplay replay occurred for this documentation checkpoint.
 
-The handoff in `CLAUDE_HANDOFF.md` was rewritten as the current agent handoff
+The handoff in `AGENT_HANDOFF.md` was rewritten as the current agent handoff
 and consolidates the active goal, user constraints, checkout/dependency
 provenance, physical evidence, renderer state, validation distinctions,
 immediate source leads, and the evidence-driven development method. Older
@@ -2693,3 +2693,20 @@ SDK 12.508.041, the clean pinned Aletheia revision
 `git diff --check` passed. No tests, package, or console operation were
 performed. GPU execution, fallback pixels, and physical behavior remain
 unverified.
+
+## 2026-11-29 — Apply battle map sprite depth and weather fog
+
+Compared PS4 polygon submission with the desktop backdrop integration. Added
+the shared battle projection's sprite-depth calculation and upstream texture/
+palette key match. Matched game polygons now override depth to the sprite's
+map position while retaining per-cell depth, and apply `fog_sprites` through
+`bmap_fog_at` using the scene's fog color. The separate map front-cover pass,
+leaf-by-leaf grass ordering, and translucent backdrop draws remain incomplete
+and continue to constrain validation and eligibility.
+
+The official Orbis `eidos_boot.elf` incremental build compiled and linked with
+SDK 12.508.041 and clean pinned Aletheia
+`995615a30f1b1d47109d435a7cb355983ec32e18`. The Eidos checkout contains
+preserved untracked user artifacts, so build provenance reports its tree as
+dirty. `git diff --check` passed. No tests, package, or console operation were
+performed; depth output and fog pixels have not been runtime-validated.

@@ -126,11 +126,13 @@ diagnostic flat triangle is not production rendering. At this checkpoint:
   time. No physical validation of these specific changes is recorded here.
 - A new experimental path records sky plus opaque mapped `BmapScene` draws,
   including tiled texture mip chains, UV animation, camera/billboard/bob
-  transforms, fog, and the shared backdrop camera transform. Native preflight
-  still rejects front-only maps, leaves, and translucent draws. Correct GPU
-  pixels, texture sampling, visual parity, and performance have not been
-  validated. Scene-less sky-color backdrops remain supported. There is no
-  complete native battle-map renderer.
+  transforms, fog, and the shared backdrop camera transform. Game polygons
+  matched by upstream texture/palette keys now receive the mapped sprite depth
+  and optional weather fog. Native preflight still rejects front-only maps,
+  leaves, and translucent draws. Front-pass map occlusion over sprites and
+  correct GPU pixels, visual parity, and performance have not been validated.
+  Scene-less sky-color backdrops remain supported. There is no complete native
+  battle-map renderer.
 - The composition lifecycle now initializes the shared game shaders on
   2D-only frames and allocates composition uniforms after context reset. A
   fallback-readiness defect was just corrected: the compatibility helper no
@@ -209,9 +211,10 @@ experimental opaque subset must retain CPU fallback.
 
 Current native preflight in `engine/platform/ps4/video_ps4.cpp` accepts a
 bounded subset of mapped scenes and rejects unsupported features. The native
-backdrop currently renders only before the game's polygons; it does not yet
-implement the desktop renderer's sprite-key matching, sprite depth, front
-occlusion pass, or leaf ordering. Native
+backdrop draws opaque scene geometry before the game's polygons and maps
+matching sprite polygons to the backdrop placement depth. It does not yet
+implement the desktop renderer's map front-occlusion pass over sprites or its
+leaf ordering. Native
 snapshot conversion in `engine/platform/ps4/snapshot_vertices_ps4.c` does not
 implement the full `BmapScene` contract. Desktop reference paths are around `bd_draw` in
 `engine/platform/plat_sdlgpu3d.c` and `backdrop_matrix`/draw code in
@@ -229,7 +232,8 @@ correctly validated alternative exists.
    and untracked user artifacts. Recheck `origin/release`, Aletheia, and build
    provenance before each build/push.
 2. Add focused regression evidence for the intermediate-frame readiness fix
-   and continue the battle initialization path:
+   and implement the battle backdrop's sprite front-occlusion/leaf passes.
+   Continue the battle initialization path:
    field encounter transition, battle overlay/link closure, startup ordering,
    allocations and native ABI. Use source and existing logs/harnesses, not a
    new package or a gameplay replay. Determine whether the failure is a battle

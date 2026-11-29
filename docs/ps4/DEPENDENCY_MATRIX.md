@@ -27,7 +27,7 @@ At the 2026-11-28 `release` checkpoint, the experimental native rendering
 path is opt-in and has not been validated on hardware. GPU recording counters
 do not establish GPU execution or displayed performance. The user-reported
 hardware run used dirty/off-pin Aletheia and is not evidence for the clean
-dependency pin; see `CLAUDE_HANDOFF.md` and `ENGINEERING_LOG.md`. Keep LP64
+dependency pin; see `AGENT_HANDOFF.md` and `ENGINEERING_LOG.md`. Keep LP64
 native object correctness, resource ownership, and the 2D/3D renderer in the
 same integration analysis.
 
