@@ -601,41 +601,82 @@ void eidos_ui_hold_canvas(void)
  * PROCSYS_StepProc's end step): it is closing, not changing screens inside
  * itself (the Pokedex's splash to its list fades the same way). */
 extern u8 *bw_dsref__GameSystemGlobal __attribute__((weak));
+extern void *g_ProcSys __attribute__((weak));
+extern void *bw_dsref_g_ProcSys __attribute__((weak));
+extern void *GAMESYSTEM_GetGameData(const void *gameSystem) __attribute__((weak));
+extern void *GAMESYSTEM_GetFieldMap(const void *gameSystem) __attribute__((weak));
+extern void *GAME_DATA_GetMyPlayerWork(void *gameData) __attribute__((weak));
+extern void *GAME_DATA_GetPlayerPosition(void *playerWork) __attribute__((weak));
+extern u16 GAME_DATA_GetPlayerZoneId(const void *playerWork) __attribute__((weak));
+
+typedef struct UiProc {
+    const void *data;
+    u32 overlay_id, seq, sub_seq;
+    void *proc_work, *work;
+    struct UiProc *parent, *child;
+} UiProc;
+
+typedef struct UiProcSys {
+    u16 heap_id, padding;
+    u32 unused;
+    UiProc *current;
+} UiProcSys;
+
+static UiProc *ui_current_proc(void)
+{
+    void *sys = &g_ProcSys != NULL ? g_ProcSys
+              : &bw_dsref_g_ProcSys != NULL && bw_dsref_g_ProcSys != NULL
+                ? *(void **)bw_dsref_g_ProcSys : NULL;
+
+    return sys != NULL ? ((UiProcSys *)sys)->current : NULL;
+}
+
+void *eidos_ui_current_proc(void) { return ui_current_proc(); }
+u32 eidos_ui_proc_overlay(const void *proc) { return proc ? ((const UiProc *)proc)->overlay_id : 0xFFFFFFFFu; }
+u32 eidos_ui_proc_seq(const void *proc) { return proc ? ((const UiProc *)proc)->seq : 0xFFFFFFFFu; }
+u32 eidos_ui_proc_subseq(const void *proc) { return proc ? ((const UiProc *)proc)->sub_seq : 0xFFFFFFFFu; }
+void *eidos_ui_proc_work(const void *proc) { return proc ? ((const UiProc *)proc)->work : NULL; }
+
+static void *ui_game_system(void)
+{
+    return &bw_dsref__GameSystemGlobal != NULL && bw_dsref__GameSystemGlobal != NULL
+           ? *(void **)bw_dsref__GameSystemGlobal : NULL;
+}
+
+static void *ui_game_data(void *gameSystem)
+{
+    return gameSystem != NULL && GAMESYSTEM_GetGameData != NULL
+           ? GAMESYSTEM_GetGameData(gameSystem) : NULL;
+}
+
+static void *ui_field_map(void *gameSystem)
+{
+    return gameSystem != NULL && GAMESYSTEM_GetFieldMap != NULL
+           ? GAMESYSTEM_GetFieldMap(gameSystem) : NULL;
+}
 
 static int app_ending(void)
 {
-    const u8 *gs, *ps, *cur;
+    UiProc *cur = ui_current_proc();
 
-    if (&bw_dsref__GameSystemGlobal == NULL || bw_dsref__GameSystemGlobal == NULL) {
-        return 0;
-    }
-    gs = (const u8 *)(uintptr_t)*(const u32 *)bw_dsref__GameSystemGlobal;
-    ps = gs != NULL ? (const u8 *)(uintptr_t)*(const u32 *)(gs + 0x08) : NULL;
-    cur = ps != NULL ? (const u8 *)(uintptr_t)*(const u32 *)(ps + 0x08) : NULL;
-    return cur != NULL && *(const u32 *)(cur + 0x08) == 3u;
+    return cur != NULL && cur->seq == 3u;
 }
 
 /* For the log: the top proc's overlay and step, and its child's. */
 static void app_state(u32 *ov, u32 *seq, u32 *child_ov, u32 *child_seq)
 {
-    const u8 *gs, *ps, *cur, *nx;
+    UiProc *cur;
 
     *ov = *seq = *child_ov = *child_seq = 0xFFFFFFFFu;
-    if (&bw_dsref__GameSystemGlobal == NULL || bw_dsref__GameSystemGlobal == NULL) {
-        return;
-    }
-    gs = (const u8 *)(uintptr_t)*(const u32 *)bw_dsref__GameSystemGlobal;
-    ps = gs != NULL ? (const u8 *)(uintptr_t)*(const u32 *)(gs + 0x08) : NULL;
-    cur = ps != NULL ? (const u8 *)(uintptr_t)*(const u32 *)(ps + 0x08) : NULL;
+    cur = ui_current_proc();
     if (cur == NULL) {
         return;
     }
-    *ov = *(const u32 *)(cur + 0x04);
-    *seq = *(const u32 *)(cur + 0x08);
-    nx = (const u8 *)(uintptr_t)*(const u32 *)(cur + 0x1C);
-    if (nx != NULL) {
-        *child_ov = *(const u32 *)(nx + 0x04);
-        *child_seq = *(const u32 *)(nx + 0x08);
+    *ov = cur->overlay_id;
+    *seq = cur->seq;
+    if (cur->child != NULL) {
+        *child_ov = cur->child->overlay_id;
+        *child_seq = cur->child->seq;
     }
 }
 
@@ -837,7 +878,7 @@ static int debug_party_count(void)
         return -1;
     }
     gs = *(u8 **)bw_dsref__GameSystemGlobal;
-    if (gs == NULL || *(void **)(gs + 0x20) == NULL || (gd = *(u8 **)(gs + 0x1C)) == NULL ||
+    if (gs == NULL || ui_field_map(gs) == NULL || (gd = ui_game_data(gs)) == NULL ||
         (party = GAME_DATA_GetMyParty(gd)) == NULL) {
         return -1;
     }
@@ -926,10 +967,10 @@ static void debug_held(void)
         return;
     }
     gs = *(u8 **)bw_dsref__GameSystemGlobal;
-    if (gs == NULL || *(void **)(gs + 0x20) == NULL) {
+    if (gs == NULL || ui_field_map(gs) == NULL) {
         return;                         /* the field is not running yet    */
     }
-    gd = *(u8 **)(gs + 0x1C);
+    gd = ui_game_data(gs);
     party = gd != NULL ? GAME_DATA_GetMyParty(gd) : NULL;
     if (party == NULL) {
         return;
@@ -966,10 +1007,10 @@ static void debug_party(void)
         return;
     }
     gs = *(u8 **)bw_dsref__GameSystemGlobal;
-    if (gs == NULL || *(void **)(gs + 0x20) == NULL) {
+    if (gs == NULL || ui_field_map(gs) == NULL) {
         return;                         /* the field is not running yet    */
     }
-    gd = *(u8 **)(gs + 0x1C);
+    gd = ui_game_data(gs);
     party = gd != NULL ? GAME_DATA_GetMyParty(gd) : NULL;
     if (party == NULL) {
         return;
@@ -1412,7 +1453,7 @@ static int try_field_free(void)
         return 1;
     }
     gs = *(u8 **)bw_dsref__GameSystemGlobal;
-    return gs != NULL && *(void **)(gs + 0x20) != NULL && GAMESYSTEM_GetEvent(gs) == NULL;
+    return gs != NULL && ui_field_map(gs) != NULL && GAMESYSTEM_GetEvent(gs) == NULL;
 }
 
 /* Every frame: the way to the screen asked for, and the cover over it. */
@@ -1603,11 +1644,16 @@ static void debug_warp(void)
     if (done && at != NULL && ++after == 240) {
         /* where the player stands once the new map runs: the height the
          * battle tests use (GameData's player work, fx32 x y z at +4) */
-        u8 *gd = *(u8 **)(*(u8 **)bw_dsref__GameSystemGlobal + 0x1C);
-        const s32 *p = (const s32 *)(gd + 4 + 4 * 0x44 + 4);
+        void *gd = ui_game_data(ui_game_system());
+        void *pw = gd != NULL && GAME_DATA_GetMyPlayerWork != NULL
+                   ? GAME_DATA_GetMyPlayerWork(gd) : NULL;
+        const s32 *p = pw != NULL && GAME_DATA_GetPlayerPosition != NULL
+                       ? (const s32 *)GAME_DATA_GetPlayerPosition(pw) : NULL;
 
-        fprintf(stderr, "eidos: debug warp arrived at (%.1f, %.1f, %.1f)\n", p[0] / 4096.0, p[1] / 4096.0, p[2] / 4096.0);
-        if (GAME_DATA_GetWeatherId != NULL && GAME_DATA_GetSeason != NULL && COMM_PLAYER_SUPPORT_GetSeasonFromClock != NULL) {
+        if (p != NULL) {
+            fprintf(stderr, "eidos: debug warp arrived at (%.1f, %.1f, %.1f)\n", p[0] / 4096.0, p[1] / 4096.0, p[2] / 4096.0);
+        }
+        if (gd != NULL && GAME_DATA_GetWeatherId != NULL && GAME_DATA_GetSeason != NULL && COMM_PLAYER_SUPPORT_GetSeasonFromClock != NULL) {
             /* (the weather the game stored for the place: the calendar's when the two seasons agree) */
             fprintf(stderr, "eidos: debug warp weather %u, season %u (the save's) %u (the clock's)\n", (unsigned)GAME_DATA_GetWeatherId(gd),
                     (unsigned)GAME_DATA_GetSeason(gd), (unsigned)COMM_PLAYER_SUPPORT_GetSeasonFromClock());
@@ -1618,7 +1664,7 @@ static void debug_warp(void)
         return;
     }
     gs = *(u8 **)bw_dsref__GameSystemGlobal;
-    if (gs == NULL || *(void **)(gs + 0x20) == NULL || GAMESYSTEM_GetEvent(gs) != NULL) {
+    if (gs == NULL || ui_field_map(gs) == NULL || GAMESYSTEM_GetEvent(gs) != NULL) {
         wait = 0;
         return;
     }
@@ -1634,9 +1680,9 @@ static void debug_warp(void)
         /* The plain warp has no season check (the game's own map changes have one,
          * EVENT_MAPCHANGE_CheckSeasonChange): EIDOS_DEBUG_WARP_SEASON=1 takes the season from the clock here, as
          * that check ends, so a test with EIDOS_RTC sees the place in that date's season and calendar weather. */
-        COMM_PLAYER_SUPPORT_SetSeason(*(void **)(gs + 0x1C), (s32)COMM_PLAYER_SUPPORT_GetSeasonFromClock());
+        COMM_PLAYER_SUPPORT_SetSeason(ui_game_data(gs), (s32)COMM_PLAYER_SUPPORT_GetSeasonFromClock());
     }
-    ev = EVENT_MAPCHANGE_CreateWarpEventPlain(gs, *(void **)(gs + 0x20), (u16)z, pos, (short)d);
+    ev = EVENT_MAPCHANGE_CreateWarpEventPlain(gs, ui_field_map(gs), (u16)z, pos, (short)d);
     if (ev != NULL) {
         GAMESYSTEM_SetEvent(gs, ev);
         fprintf(stderr, "eidos: debug warp to zone %u (%.0f, %.0f, %.0f)\n", z, (double)x, (double)y, (double)zz);
@@ -1656,6 +1702,7 @@ static void debug_warp(void)
  *             cut-in, Cut and the others)
  */
 extern void *ov021_FIELDMAP_GetFld3dCi(void *fieldMap) __attribute__((weak));
+extern void *FIELDMAP_GetSubscreen(void *fieldMap) __attribute__((weak));
 extern void *ov021_FLD3D_CI_StartSequence(void *gameSystem, void *ci, int sequenceId) __attribute__((weak));
 extern void *ov021_FLD3D_CI_StartPartyMemberSequence(void *gameSystem, void *ci, int partyPos) __attribute__((weak));
 extern void bw_ui_cutin_item(u32 item) __attribute__((weak));
@@ -1678,7 +1725,7 @@ static void debug_cutin(void)
         return;
     }
     gs = *(u8 **)bw_dsref__GameSystemGlobal;
-    if (gs == NULL || *(void **)(gs + 0x20) == NULL || GAMESYSTEM_GetEvent(gs) != NULL) {
+    if (gs == NULL || ui_field_map(gs) == NULL || GAMESYSTEM_GetEvent(gs) != NULL) {
         wait = 0;
         return;
     }
@@ -1689,7 +1736,7 @@ static void debug_cutin(void)
         return;                         /* the warp first, then a settled field */
     }
     done = 1;
-    ci = ov021_FIELDMAP_GetFld3dCi(*(void **)(gs + 0x20));
+    ci = ov021_FIELDMAP_GetFld3dCi(ui_field_map(gs));
     if (ci == NULL) {
         return;
     }
@@ -1726,8 +1773,8 @@ static void debug_cutin(void)
 static void debug_where(void)
 {
     static int done, wait;
-    u8 *gs, *gd;
-    const u8 *pw;
+    u8 *gs;
+    void *gd, *pw;
     const s32 *p;
 
     if (done || getenv("EIDOS_DEBUG_WHERE") == NULL || &bw_dsref__GameSystemGlobal == NULL
@@ -1735,7 +1782,7 @@ static void debug_where(void)
         return;
     }
     gs = *(u8 **)bw_dsref__GameSystemGlobal;
-    if (gs == NULL || *(void **)(gs + 0x20) == NULL || GAMESYSTEM_GetEvent(gs) != NULL) {
+    if (gs == NULL || ui_field_map(gs) == NULL || GAMESYSTEM_GetEvent(gs) != NULL) {
         wait = 0;
         return;
     }
@@ -1743,11 +1790,14 @@ static void debug_where(void)
         return;
     }
     done = 1;
-    gd = *(u8 **)(gs + 0x1C);
-    pw = gd + 4 + 4 * 0x44;
-    p = (const s32 *)(pw + 4);
-    fprintf(stderr, "eidos: debug where: EIDOS_DEBUG_WARP=\"%u %.0f %.0f %.0f 1\"\n",
-            (unsigned)(pw[0] | (pw[1] << 8)), p[0] / 4096.0, p[1] / 4096.0, p[2] / 4096.0);
+    gd = ui_game_data(gs);
+    pw = gd != NULL && GAME_DATA_GetMyPlayerWork != NULL ? GAME_DATA_GetMyPlayerWork(gd) : NULL;
+    p = pw != NULL && GAME_DATA_GetPlayerPosition != NULL
+        ? (const s32 *)GAME_DATA_GetPlayerPosition(pw) : NULL;
+    if (p != NULL && GAME_DATA_GetPlayerZoneId != NULL) {
+        fprintf(stderr, "eidos: debug where: EIDOS_DEBUG_WARP=\"%u %.0f %.0f %.0f 1\"\n",
+                (unsigned)GAME_DATA_GetPlayerZoneId(pw), p[0] / 4096.0, p[1] / 4096.0, p[2] / 4096.0);
+    }
 }
 
 /* Tests: EIDOS_EVENT_LOG=1 logs the running game event's chain (each
@@ -1805,7 +1855,7 @@ static void debug_script(void)
         return;
     }
     gs = *(u8 **)bw_dsref__GameSystemGlobal;
-    if (gs == NULL || *(void **)(gs + 0x20) == NULL || GAMESYSTEM_GetEvent(gs) != NULL) {
+    if (gs == NULL || ui_field_map(gs) == NULL || GAMESYSTEM_GetEvent(gs) != NULL) {
         wait = 0;
         return;
     }
@@ -1866,6 +1916,17 @@ extern void *FIELD_STATUS_CreateSubProcCallbackEvent(void *gsys, void *fieldMap,
 extern void *ov010_SYMBOL_MAP_CreatePokeEventTask(void *gsys, void *fieldMap, void *poke) __attribute__((weak));
 extern void *bw_dsref_ov010_gMoveRelearnProcData __attribute__((weak));
 extern void *bw_dsref_ov010_gDemo3dProcData __attribute__((weak));
+
+typedef struct UiClubTradeParam {
+    u32 reserved0[2];
+    u32 result, partyIndex, evolveCondition;
+    void *gameData;
+    void *reserved3;
+    void *party;
+    void *evolutionRequest;
+    u32 reserved4[2];
+    u16 ruleId, reserved5;
+} UiClubTradeParam;
 extern void *bw_dsref_ov021_d_021EF78C __attribute__((weak));        /* ov170's ProcData */
 extern void *FIELD_STATUS_CreateSubProcNoFadeCallbackEvent(void *gsys, void *fieldMap, u32 overlayId, void *procData,
                                                            void *procWork, void (*callback)(void *), void *callbackWork)
@@ -1911,7 +1972,7 @@ static void debug_open(void)
         return;
     }
     gs = *(u8 **)bw_dsref__GameSystemGlobal;
-    fm = gs != NULL ? *(u8 **)(gs + 0x20) : NULL;
+    fm = gs != NULL ? ui_field_map(gs) : NULL;
     if (fm == NULL || GAMESYSTEM_GetEvent(gs) != NULL) {
         wait = 0;
         return;
@@ -1920,7 +1981,7 @@ static void debug_open(void)
         return;
     }
     done = 1;
-    gd = *(u8 **)(gs + 0x1C);
+    gd = ui_game_data(gs);
     if (sscanf(what, "demo %u", &a) == 1 && FIELD_STATUS_CreateSubProcCallbackEvent != NULL
         && &bw_dsref_ov010_gDemo3dProcData != NULL) {
         /* the field closed first (its overlays share the demo's memory: a
@@ -1985,7 +2046,7 @@ static void debug_open(void)
 
         ev = ov021_EVENT_NAMEIN_Create(gs, fm, NULL, 7, &result);
     } else if (strcmp(what, "dowsing") == 0 && ov021_FIELD_SUBSCREEN_RequestMode != NULL) {
-        void *sub = *(void **)(fm + 0x24);
+        void *sub = FIELDMAP_GetSubscreen != NULL ? FIELDMAP_GetSubscreen(fm) : NULL;
 
         if (sub != NULL) {
             (void)ov021_FIELD_SUBSCREEN_RequestMode(sub, 6);
@@ -1997,12 +2058,17 @@ static void debug_open(void)
     } else if (strcmp(what, "ltrade") == 0 && FIELD_STATUS_CreateSubProcCallbackEvent != NULL
                && GFL_HEAP_Alloc != NULL
                && POKEPARTY_Create != NULL) {
-        /* ClubTradeParam (ov006/event_wificlub_types.h): gameData 0x14,
-         * party 0x1C; the trade reads up to 0x40 of it */
-        u8 *param = (u8 *)GFL_HEAP_Alloc(4, 0x40, 1, "debug_open", 0);
+        /* Native pointer fields widen ClubTradeParam (ov006). Allocate its
+         * compiler layout and write the named members rather than its DS
+         * offsets, which truncate the party pointer on LP64. */
+        UiClubTradeParam *param = (UiClubTradeParam *)GFL_HEAP_Alloc(
+            4, sizeof(*param), 1, "debug_open", 0);
 
-        *(void **)(param + 0x14) = gd;
-        *(void **)(param + 0x1C) = POKEPARTY_Create(4);
+        if (param == NULL) {
+            return;
+        }
+        param->gameData = gd;
+        param->party = POKEPARTY_Create(4);
         /* gPokemonTradeProcData (ov119 0x021E7608, the Union Room's ProcData:
          * ov012 binds its own name for it only while ov012 is loaded) */
         ev = FIELD_STATUS_CreateSubProcCallbackEvent(gs, fm, 119, (void *)(uintptr_t)0x021E7608u, param,
@@ -2135,13 +2201,16 @@ static void live_objects_log(void)
         return;
     }
     gs = *(u8 **)bw_dsref__GameSystemGlobal;
-    fm = gs != NULL ? *(u8 **)(gs + 0x20) : NULL;
+    fm = gs != NULL ? ui_field_map(gs) : NULL;
     if (fm == NULL || (sys = ov021_FIELDMAP_GetMmdlSys(fm)) == NULL) {
         return;                         /* not in the field */
     }
-    gd = *(u8 **)(gs + 0x1C);
-    pw = gd + 4 + 4 * 0x44;
-    zone = (unsigned)(pw[0] | (pw[1] << 8));
+    gd = ui_game_data(gs);
+    pw = gd != NULL && GAME_DATA_GetMyPlayerWork != NULL ? GAME_DATA_GetMyPlayerWork(gd) : NULL;
+    if (pw == NULL || GAME_DATA_GetPlayerZoneId == NULL) {
+        return;
+    }
+    zone = GAME_DATA_GetPlayerZoneId(pw);
     if (zone != last_zone) {
         last_zone = zone;
         seen = 0;
@@ -2177,7 +2246,7 @@ static void debug_seek(u32 frame)
         return;
     }
     gs = *(u8 **)bw_dsref__GameSystemGlobal;
-    fm = gs != NULL ? *(u8 **)(gs + 0x20) : NULL;
+    fm = gs != NULL ? ui_field_map(gs) : NULL;
     if (fm == NULL || (sys = ov021_FIELDMAP_GetMmdlSys(fm)) == NULL || (me = ov010_FLDMMDL_SysSearchPlayer(sys)) == NULL) {
         return;
     }
@@ -2351,7 +2420,7 @@ static void debug_move(u32 frame)
         return;
     }
     gs = *(u8 **)bw_dsref__GameSystemGlobal;
-    fm = gs != NULL ? *(u8 **)(gs + 0x20) : NULL;
+    fm = gs != NULL ? ui_field_map(gs) : NULL;
     if (fm == NULL || (sys = ov021_FIELDMAP_GetMmdlSys(fm)) == NULL || (me = ov010_FLDMMDL_SysSearchPlayer(sys)) == NULL) {
         return;
     }
@@ -2489,7 +2558,7 @@ static void debug_battle(void)
      * battle end does (EVENT_BATTLE_ProcScriptedBattle). */
     if (done && fade_back && ov021_EVENT_FIELDMAP_CONTROL_StartFadeIn != NULL) {
         gs = *(u8 **)bw_dsref__GameSystemGlobal;
-        fm = gs != NULL ? *(void **)(gs + 0x20) : NULL;
+        fm = gs != NULL ? ui_field_map(gs) : NULL;
         if (fm != NULL && GAMESYSTEM_GetEvent(gs) == NULL) {
             fade_back = 0;
             ev = ov021_EVENT_FIELDMAP_CONTROL_StartFadeIn(gs, fm, 0, 0, 1, 0, 0);
@@ -2521,17 +2590,17 @@ static void debug_battle(void)
         return;
     }
     gs = *(u8 **)bw_dsref__GameSystemGlobal;
-    fm = gs != NULL ? *(void **)(gs + 0x20) : NULL;
+    fm = gs != NULL ? ui_field_map(gs) : NULL;
     {
         /* EIDOS_DEBUG_BATTLE_SCENE=N: the game's own Battle Scene option
          * (the save's; with it off a battle shows no move animations) */
         static int scene_done;
         const char *sc = getenv("EIDOS_DEBUG_BATTLE_SCENE");
 
-        if (!scene_done && sc != NULL && gs != NULL && *(u8 **)(gs + 0x1C) != NULL
+        if (!scene_done && sc != NULL && gs != NULL && ui_game_data(gs) != NULL
             && GAME_DATA_GetSaveControl != NULL && SYSTEM_DATA_GetConfig != NULL
             && CONFIG_SetBattleScene != NULL && CONFIG_GetBattleScene != NULL) {
-            void *cfg = SYSTEM_DATA_GetConfig(GAME_DATA_GetSaveControl(*(u8 **)(gs + 0x1C)));
+            void *cfg = SYSTEM_DATA_GetConfig(GAME_DATA_GetSaveControl(ui_game_data(gs)));
 
             scene_done = 1;
             fprintf(stderr, "eidos: debug battle scene: was %u, set %d\n", CONFIG_GetBattleScene(cfg), atoi(sc));
@@ -2635,6 +2704,7 @@ extern void BTL_SETUP_SetupWild(void *bs, void *gd, void *wildParty, const struc
 extern void PROCSYS_PushGlobal(u32 overlayId, const void *procData, void *param) __attribute__((weak));
 extern void *bw_dsref_ov010_d_021EFDAC __attribute__((weak));   /* the battle's ProcData (ov093) */
 extern void *bw_dsref_ov010_ov093_id __attribute__((weak));     /* its overlay */
+extern int FS_LoadOverlay(u32 target, u32 id) __attribute__((weak));
 
 static int g_battle_only_done;
 
@@ -2695,6 +2765,14 @@ static void battle_only(void)
         return;
     }
     g_battle_only_done = 1;
+    /* The ProcData reference is a DS-address binding owned by ov010. The
+     * battle-only path bypasses the title and field, so no earlier code has
+     * loaded ov010 and populated this binding yet. Load it before checking
+     * the battle entry points or reading the binding. The field path normally
+     * gets the same data through the encounter task's resident ov010. */
+    if (FS_LoadOverlay != NULL && !bw_overlay_is_loaded(10u)) {
+        (void)FS_LoadOverlay(0, 10u);
+    }
     if (GFL_HEAP_CreateChildHeap == NULL || GAME_DATA_Create == NULL || GAME_DATA_GetMyParty == NULL
         || POKE_TOOL_Create == NULL || POKEPARTY_Add == NULL || BTL_SETUP_Create == NULL
         || BTL_SETUP_InitFieldSituation == NULL || PROCSYS_PushGlobal == NULL

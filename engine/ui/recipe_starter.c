@@ -39,13 +39,6 @@
 #define PS_WEAK
 #endif
 
-/* The recipes read the game's structs at the DS layout: 32-bit pointers. */
-#if UINTPTR_MAX == 0xFFFFFFFFu
-#define PS_GAME 1
-#else
-#define PS_GAME 0
-#endif
-
 #define CUT_DEF         (UI_CUT_TL | UI_CUT_BR)
 #define PSEL_OVERLAY    223
 
@@ -94,25 +87,19 @@ static int starter_match(void)
     return bw_overlay_is_loaded != NULL && bw_overlay_is_loaded(PSEL_OVERLAY);
 }
 
-/* The work of the starter choice: the proc on top of the game system's
- * stack (GameSystem procSys 0x08; ProcSys current 0x08; Proc overlayId
- * 0x04, seq 0x08, subSeq 0x0C, work 0x14), past its init.  *outer is
+/* The work of the starter choice: the native proc on top of the game
+ * stack, past its init.  *outer is
  * PSEL_Main's state: 9 while PSEL_GRAPHIC_Main runs the choice. */
 static void *psel_work(int *outer)
 {
-    void *gs, *ps, *cur;
+    void *cur;
 
-    if (!PS_GAME || &bw_dsref__GameSystemGlobal == NULL || bw_dsref__GameSystemGlobal == NULL) {
+    cur = eidos_ui_current_proc();
+    if (cur == NULL || eidos_ui_proc_overlay(cur) != PSEL_OVERLAY || eidos_ui_proc_seq(cur) < 2u) {
         return NULL;
     }
-    gs = *(void **)bw_dsref__GameSystemGlobal;
-    ps = gs != NULL ? rdp(gs, 0x08) : NULL;
-    cur = ps != NULL ? rdp(ps, 0x08) : NULL;
-    if (cur == NULL || rd32(cur, 0x04) != PSEL_OVERLAY || rd32(cur, 0x08) < 2u) {
-        return NULL;
-    }
-    *outer = (int)rd32(cur, 0x0C);
-    return rdp(cur, 0x14);
+    *outer = (int)eidos_ui_proc_subseq(cur);
+    return eidos_ui_proc_work(cur);
 }
 
 static int species_of(int ball)

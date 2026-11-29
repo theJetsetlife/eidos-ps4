@@ -10,7 +10,7 @@
  * messages.  Blue is the Mart's colour.
  *
  * The game keeps all the logic.  Everything shown is read from the game's
- * ShopTask (32-bit layout, offsets in the comments); every control becomes
+ * ShopTask (offsets in the comments); every control becomes
  * the key the game tests: the list and the yes/no list move with UP and
  * DOWN, the quantity with UP, DOWN, LEFT and RIGHT, A decides and B backs
  * out.  A click on a row therefore walks the game's cursor to that row, one
@@ -18,6 +18,7 @@
  */
 
 #include <stdint.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,6 +43,9 @@
 extern void *bw_dsref__GameSystemGlobal SH_WEAK;
 
 extern void *GAMESYSTEM_GetGameData(const void *gs) SH_WEAK;
+extern void *GAMESYSTEM_GetEvent(void *gs) SH_WEAK;
+extern void *SCRIPT_SYS_GetEventScriptWork(void *event) SH_WEAK;
+extern void *SCRIPT_WORK_GetUserWorkPtr(void *scriptWork) SH_WEAK;
 extern void *GAME_DATA_GetMiscSave(void *gd) SH_WEAK;
 extern void *GAME_DATA_GetMyItem(void *gd) SH_WEAK;
 extern u32   MISC_GetMoney(void *misc) SH_WEAK;
@@ -54,8 +58,7 @@ extern void  BMP_MENULIST_GetPos(void *menu, u16 *scroll, u16 *row) SH_WEAK;
 extern u8    UI_GetInputMode(void) SH_WEAK;
 extern void  UI_SetInputMode(u32 value) SH_WEAK;
 
-/* Reads at a DS byte offset of a game struct (the layout is the decomp's;
- * pointers are 32 bits in this build). */
+/* Reads scalar fields at the decomp's byte offsets. */
 static u32 rd32(const void *p, u32 off)
 {
     return *(const u32 *)((const u8 *)p + off);
@@ -76,26 +79,27 @@ static void *rdp(const void *p, u32 off)
     return (void *)(uintptr_t)rd32(p, off);
 }
 
-/* ShopTask (ov021/scrcmd_proc_fld_types.h): state 0x00, shopKind 0x02,
- * ShopWork at 0x08.  The ShopWork offsets below are from the task start. */
-#define T_STATE       0x00u     /* u8: 4 while the shop screen runs        */
-#define T_KIND        0x02u     /* u8                                      */
-#define T_MONEY       0x14u     /* MiscSave*                               */
-#define T_BAG         0x18u     /* MyItem*                                 */
-#define T_HEAP        0x0Cu     /* u16                                     */
-#define T_SHOPSTATE   0x08u     /* u8: the shop's own state                */
-#define T_ITEMS       0x28u     /* ShopItem[40]: u16 id, pad, s32 price    */
-#define T_COUNT       0x168u    /* u16                                     */
-#define T_ISTM        0x16Au    /* u8                                      */
-#define T_USESBP      0x16Bu    /* u8: battle points instead of money      */
-#define T_YESNO       0x18Cu    /* BmpMenu*                                */
-#define T_MSGBANK     0x190u    /* the shop's message bank                 */
-#define T_TEXT        0x1A0u    /* Strbuf*: the message the game prints    */
-#define T_LIST        0x1ACu    /* BmpMenuList*                            */
-#define T_ITEMID      0x204u    /* u16: the picked item                    */
-#define T_PRICE       0x208u    /* u32                                     */
-#define T_MAXQTY      0x20Cu    /* u32                                     */
-#define T_QTY         0x210u    /* u16                                     */
+/* Native mirror of ov021/scrcmd_proc_fld_types.h. Pointer-bearing fields
+ * are kept in declaration order so the host compiler supplies LP64 offsets. */
+typedef struct ShopItemNative { u16 itemId, pad; s32 price; } ShopItemNative;
+typedef struct ShopWorkNative {
+    u8 state, nextState, pad02[2]; u16 heapId; u8 pad06[2];
+    void *fontInfo, *moneyData, *bagData, *recordData, *battlePointData, *shopTable;
+    ShopItemNative items[40];
+    u16 itemCount; u8 isTmShop, usesBattlePoints;
+    void *windows[7], *itemSlots, *yesNoMenu, *shopMsgBank, *itemMsgBank, *wordSet;
+    void *priceFormat, *textBuffer, *cancelText, *soldOutText, *listMenu, *listWindow;
+    u8 printerBusy, pad1AD[3];
+    void *printSys, *tcbList, *messagePrinter, *cellSystem;
+    void *cursorActor, *arrowUpActor, *arrowDownActor, *quantityArrowActor, *iconActor;
+    u32 arrowCharRes, cursorPlttRes, cursorCellRes; u8 pad1E0[4];
+    u32 arrowPlttRes, arrowCellRes, iconCharRes, iconPlttRes, iconCellRes;
+    void *iconArchive; u16 itemId; u8 pad1FE[2]; u32 price, maxQuantity; u16 quantity, introShown;
+} ShopWorkNative;
+typedef struct ShopTaskNative { u8 state, subState, shopKind, shopVariant; u32 fieldRegionArg; ShopWorkNative shop; } ShopTaskNative;
+
+#define TASK_FIELD(task, field) (((const ShopTaskNative *)(task))->field)
+#define SHOP_FIELD(task, field) (((const ShopTaskNative *)(task))->shop.field)
 
 /* ShopWork.state values (SHOP_STATE_*). */
 enum {
@@ -162,8 +166,6 @@ static void units_to_utf8(const u16 *u, char *out, int max)
 /* Finding the shop                                                    */
 /* ------------------------------------------------------------------ */
 
-#define SCRIPT_WORK_MAGIC 0x3643Fu
-
 /* A pointer into the game's main memory, wherever the host keeps it
  * (sdk/dsmem.h): the words read on the way are not always pointers. */
 static int ds_ptr(const void *p)
@@ -187,9 +189,8 @@ typedef struct Shop {
  * a script event whose script work keeps the task as its user work. */
 static const u8 *shop_task(void)
 {
-    void *gs, *ev, *ew, *gd, *sw = NULL;
+    void *gs, *ev, *sw, **taskSlot, *gd;
     const u8 *task;
-    int i;
 
     if (!bw_overlay_is_loaded(21) || &bw_dsref__GameSystemGlobal == NULL ||
         bw_dsref__GameSystemGlobal == NULL || GAMESYSTEM_GetGameData == NULL ||
@@ -200,34 +201,23 @@ static const u8 *shop_task(void)
     if (!ds_ptr(gs)) {
         return NULL;
     }
-    ev = rdp(gs, 0x18);
+    ev = GAMESYSTEM_GetEvent != NULL ? GAMESYSTEM_GetEvent(gs) : NULL;
     if (!ds_ptr(ev)) {
         return NULL;
     }
-    ew = rdp(ev, 0x0C);
-    if (!ds_ptr(ew)) {
+    sw = SCRIPT_SYS_GetEventScriptWork != NULL ? SCRIPT_SYS_GetEventScriptWork(ev) : NULL;
+    if (!ds_ptr(sw) || SCRIPT_WORK_GetUserWorkPtr == NULL) {
         return NULL;
     }
-    /* the event work: the script system and the script work, in one order
-     * or the other */
-    for (i = 0; i < 2 && sw == NULL; i++) {
-        void *cand = rdp(ew, 4u * (u32)i);
-
-        if (ds_ptr(cand) && rd32(cand, 0x00) == SCRIPT_WORK_MAGIC) {
-            sw = cand;
-        }
-    }
-    if (sw == NULL) {
-        return NULL;
-    }
-    task = (const u8 *)rdp(sw, 0x3C);
+    taskSlot = SCRIPT_WORK_GetUserWorkPtr(sw);
+    task = taskSlot != NULL ? (const u8 *)*taskSlot : NULL;
     if (!ds_ptr(task)) {
         return NULL;
     }
     gd = GAMESYSTEM_GetGameData(gs);
     /* the task has the shop's save pointers the start command filled in */
-    if (gd == NULL || rdp(task, T_MONEY) != GAME_DATA_GetMiscSave(gd) ||
-        rdp(task, T_BAG) != GAME_DATA_GetMyItem(gd) || rd16(task, T_HEAP) != 0x15u) {
+    if (gd == NULL || SHOP_FIELD(task, moneyData) != GAME_DATA_GetMiscSave(gd) ||
+        SHOP_FIELD(task, bagData) != GAME_DATA_GetMyItem(gd) || SHOP_FIELD(task, heapId) != 0x15u) {
         return NULL;
     }
     return task;
@@ -240,14 +230,14 @@ static int shop_read(Shop *s, const u8 *t)
 
     memset(s, 0, sizeof *s);
     s->t = t;
-    s->state = (int)rd8(t, T_SHOPSTATE);
-    s->count = (int)rd16(t, T_COUNT);
-    s->bp = rd8(t, T_USESBP) != 0;
-    s->tm = rd8(t, T_ISTM) == 1;
+    s->state = SHOP_FIELD(t, state);
+    s->count = SHOP_FIELD(t, itemCount);
+    s->bp = SHOP_FIELD(t, usesBattlePoints) != 0;
+    s->tm = SHOP_FIELD(t, isTmShop) == 1;
     if (s->count < 0 || s->count > 40 || s->state == S_INIT || s->state >= S_EXIT) {
         return 0;
     }
-    list = rdp(t, T_LIST);
+    list = SHOP_FIELD(t, listMenu);
     if (list != NULL && BMP_MENULIST_GetPos != NULL) {
         BMP_MENULIST_GetPos(list, &scroll, &row);
         s->cursor = (int)scroll + (int)row;
@@ -265,7 +255,7 @@ static int match_shop(void)
 {
     const u8 *t = shop_task();
 
-    return t != NULL && rd8(t, T_STATE) <= 6u;
+    return t != NULL && TASK_FIELD(t, state) <= 6u;
 }
 
 /* ------------------------------------------------------------------ */
@@ -297,7 +287,7 @@ static const char *item_name(const Shop *s, u32 id)
         g_name[id][0] = '\0';
         if (FILE_UTIL_ReadString != NULL) {
             shopstr_init(&b);
-            FILE_UTIL_ReadString(&b, id, rd16(s->t, T_HEAP));
+            FILE_UTIL_ReadString(&b, id, SHOP_FIELD(s->t, heapId));
             units_to_utf8(b.chars, g_name[id], (int)sizeof g_name[id]);
         }
         g_name_ok[id] = 1;
@@ -316,7 +306,7 @@ static const char *item_desc(const Shop *s, u32 id)
         g_desc[id][0] = '\0';
         if (FILE_UTIL_ReadStringAlt != NULL) {
             shopstr_init(&b);
-            FILE_UTIL_ReadStringAlt(&b, id, rd16(s->t, T_HEAP));
+            FILE_UTIL_ReadStringAlt(&b, id, SHOP_FIELD(s->t, heapId));
             units_to_utf8(b.chars, g_desc[id], (int)sizeof g_desc[id]);
         }
         g_desc_ok[id] = 1;
@@ -326,7 +316,7 @@ static const char *item_desc(const Shop *s, u32 id)
 
 static const char *quit_label(const Shop *s)
 {
-    void *bank = rdp(s->t, T_MSGBANK);
+    void *bank = SHOP_FIELD(s->t, shopMsgBank);
 
     if (g_quit[0] == '\0') {
         if (bank != NULL && MSGDATA_ReadString != NULL) {
@@ -346,7 +336,7 @@ static const char *quit_label(const Shop *s)
 /* The text of the message the game prints (its text buffer), as UTF-8. */
 static void message_text(const Shop *s, char *out, int max)
 {
-    const u8 *sb = (const u8 *)rdp(s->t, T_TEXT);
+    const u8 *sb = (const u8 *)SHOP_FIELD(s->t, textBuffer);
     u16 buf[512];
     int len, i;
 
@@ -383,7 +373,7 @@ static u32 currency(const Shop *s)
         return (bpd != NULL && BSUBWAY_SCOREDATA_GetBattlePoints != NULL) ?
                BSUBWAY_SCOREDATA_GetBattlePoints(bpd) : 0;
     }
-    return MISC_GetMoney != NULL ? MISC_GetMoney(rdp(s->t, T_MONEY)) : 0;
+    return MISC_GetMoney != NULL ? MISC_GetMoney(SHOP_FIELD(s->t, moneyData)) : 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -440,7 +430,7 @@ static void walk_list(const Shop *s, u32 now)
 
 static void walk_yesno(const Shop *s, u32 now)
 {
-    const void *menu = rdp(s->t, T_YESNO);
+    const void *menu = SHOP_FIELD(s->t, yesNoMenu);
     int cur;
 
     if (g_yn_goal < 0 || s->state != S_YESNO || menu == NULL) {
@@ -654,7 +644,7 @@ static void draw_dialog(EidosUiCtx *c, const Shop *s, int mx, int my, int mw, in
     ui_panel(c, dx, dy, dw, dh, UI_CUT_TL | UI_CUT_BR, 8, MODAL_FILL2, ACCENT, 255);
     wrap_message(c, dx + 12, dy + 10, dw - 24, msg);
     if (yn) {
-        const void *menu = rdp(s->t, T_YESNO);
+        const void *menu = SHOP_FIELD(s->t, yesNoMenu);
         int cur = menu != NULL ? (int)rd8(menu, 0x2D) : 0;
         const char *labels[2];
         int bw = 56, by = dy + dh - row_h - 8, hover = -1;
@@ -683,7 +673,7 @@ static void draw_dialog(EidosUiCtx *c, const Shop *s, int mx, int my, int mw, in
             }
         }
     } else if (qty) {
-        u32 n = rd16(s->t, T_QTY), price = rd32(s->t, T_PRICE);
+        u32 n = SHOP_FIELD(s->t, quantity), price = SHOP_FIELD(s->t, price);
         char num[24], total[32], tot_price[24];
         int by = dy + dh - row_h * 2 - 14, bx = dx + 12, nw = 52, wh;
 
@@ -737,7 +727,7 @@ static void run_shop(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
     view->zoom = 1.0f;
     view->blur = 1;
     view->hide_2d = 1;
-    if (t == NULL || rd8(t, T_STATE) != 4u || !shop_read(&s, t)) {
+    if (t == NULL || TASK_FIELD(t, state) != 4u || !shop_read(&s, t)) {
         view->blur = 0;
         view->hide_2d = 0;
         return;
@@ -754,7 +744,7 @@ static void run_shop(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
     }
     if (g_log == 1 && (now % 30u) == 0) {
         fprintf(stderr, "ui: shop state %d cursor %d count %d qty %u max %u tm %d bp %d\n", s.state,
-                s.cursor, s.count, rd16(t, T_QTY), rd32(t, T_MAXQTY), s.tm, s.bp);
+                s.cursor, s.count, SHOP_FIELD(t, quantity), SHOP_FIELD(t, maxQuantity), s.tm, s.bp);
     }
     browse = s.state == S_LIST || s.state == S_QTY_ENTER || s.state == S_LIST_RESUME;
 
@@ -834,8 +824,8 @@ static void run_shop(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
             hover_row = idx;
         }
         if (idx < s.count) {
-            u32 id = rd16(t, T_ITEMS + 8u * (u32)idx);
-            u32 price = rd32(t, T_ITEMS + 8u * (u32)idx + 4u);
+            u32 id = SHOP_FIELD(t, items)[idx].itemId;
+            u32 price = SHOP_FIELD(t, items)[idx].price;
 
             if (st & EIDOS_UI_HOVER) {
                 hover_item = (int)id;
@@ -890,8 +880,8 @@ static void run_shop(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
             u32 price = 0;
 
             for (k = 0; k < s.count; k++) {
-                if (rd16(t, T_ITEMS + 8u * (u32)k) == (u32)shown) {
-                    price = rd32(t, T_ITEMS + 8u * (u32)k + 4u);
+                if (SHOP_FIELD(t, items)[k].itemId == (u32)shown) {
+                    price = SHOP_FIELD(t, items)[k].price;
                     break;
                 }
             }
@@ -902,8 +892,8 @@ static void run_shop(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
             ui_text(c, det_x + (det_w - ui_text_w(nm, UI_FONT_LARGE)) / 2, ty0, nm, UI_WHITE, SHADOW,
                     UI_FONT_LARGE, 1);
             ty0 += 18;
-            if (!s.tm && MYITEM_SAVEDATA_GetItemQuantity != NULL && rdp(t, T_BAG) != NULL) {
-                hav = (int)MYITEM_SAVEDATA_GetItemQuantity(rdp(t, T_BAG), (u32)shown, rd16(t, T_HEAP));
+            if (!s.tm && MYITEM_SAVEDATA_GetItemQuantity != NULL && SHOP_FIELD(t, bagData) != NULL) {
+                hav = (int)MYITEM_SAVEDATA_GetItemQuantity(SHOP_FIELD(t, bagData), (u32)shown, SHOP_FIELD(t, heapId));
                 snprintf(buf, sizeof buf, ui_trf("In bag \xC3\x97%d"), hav);
                 ui_text(c, det_x + (det_w - ui_text_w(buf, UI_FONT_SMALL)) / 2, ty0, buf, ACCENT,
                         SHADOW, UI_FONT_SMALL, 1);

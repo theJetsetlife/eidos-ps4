@@ -1672,6 +1672,26 @@ def native_ds_wire_arguments(source: str) -> str:
     return "#include <stdint.h>\nextern unsigned int bw_ds_wire_addr(uintptr_t);\n" + source
 
 
+def native_game_allocations(source: str, path: str) -> str:
+    """Replace DS-sized native object allocations in generated game copies.
+
+    Aletheia's original source remains the byte-matching ARM input. Generated
+    native copies allocate from their native declaration, not a historical
+    DS byte count.
+    """
+    normalized = path.replace("\\", "/")
+    if normalized.endswith("/src/game/ov009/gpibuddy.c"):
+        # GPRecvBuddyStatusArg is currently three 32-bit scalar fields, but it
+        # is a native callback record. A fixed 0x0c extent would become an
+        # overflow as soon as any member becomes native-width.
+        source = _need(
+            source,
+            "anArg = (GPRecvBuddyStatusArg *)gsimalloc(0xc);",
+            "anArg = (GPRecvBuddyStatusArg *)gsimalloc(sizeof(*anArg));",
+        )
+    return source
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("inputs", nargs="*")
@@ -1721,6 +1741,7 @@ def main(argv=None) -> int:
     src_path = a.inputs[0]
     name = a.name or os.path.abspath(src_path)
     source = _read(src_path)
+    source = native_game_allocations(source, src_path)
     if "/src/matched/" in os.path.abspath(src_path).replace("\\", "/"):
         source = native_matched_types(source, src_path, a.pointer_width)
     if src_path.replace("\\", "/").endswith("/src/game/arm9/tcb_list.c"):

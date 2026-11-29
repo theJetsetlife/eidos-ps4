@@ -382,6 +382,11 @@ int  eidos_ui_script_quit(void);
  * them).  Returns 0 when the queue (16 calls) is full.  arg must stay valid
  * until the call runs: pass a value, not a pointer to a stack object. */
 int eidos_ui_game_call(void (*fn)(void *arg), void *arg);
+void *eidos_ui_current_proc(void);
+u32 eidos_ui_proc_overlay(const void *proc);
+u32 eidos_ui_proc_seq(const void *proc);
+u32 eidos_ui_proc_subseq(const void *proc);
+void *eidos_ui_proc_work(const void *proc);
 
 typedef struct EidosUiRecipe {
     const char *name;

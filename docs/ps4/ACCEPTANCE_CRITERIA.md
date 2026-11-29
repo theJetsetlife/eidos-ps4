@@ -1,10 +1,27 @@
 # PS4 enhanced-edition acceptance criteria
 
-The project direction of 2026-11-24 supersedes earlier artistic and presentation
-proposals. The deliverable is a faithful enhanced edition of Black and White,
-retaining the original game's identity, gameplay, and cinematic direction.
-Existing functional integration is retained. These are requirements, not claims
-of implemented or verified functionality.
+This port preserves the original game's content, behavior, difficulty,
+progression, and artistic direction. Presentation improvements must preserve
+the original visual and audio identity.
+
+## First playable build
+
+Use the compatibility presenter to verify installation and execution on an
+authorized original PS4, ROM import, a complete New Game introduction,
+controllable overworld play, a Pokémon battle, menu navigation, working audio,
+and a save that reloads after relaunch. Capture reproducible inputs and logs.
+Retain the compatibility presenter as a reference and fallback as the
+production renderer develops.
+
+## Gameplay integrity
+
+Preserve original battle mechanics and damage, trainer parties and AI,
+encounters and catch rates, stats and move interactions, experience and
+evolution, item economics, story gates, NPC behavior, collision, event
+sequencing, random-number behavior, save serialization, and simulation timing.
+Treat reconstructed behavior that diverges from the original game as a
+compatibility defect. Use targeted regression tests and deterministic
+comparisons for changes affecting shared engine behavior.
 
 ## Platform and core functionality
 
@@ -19,7 +36,7 @@ of implemented or verified functionality.
   recovery on hardware. No original or enhanced copyrighted assets enter public
   build artifacts without authorization.
 
-## Rendering and visual fidelity
+## Final rendering and visual fidelity
 
 - Render genuine 1920×1080 game content with one unified 16:9 presentation.
   A scaled 256×192 framebuffer, a 1080p window, or a 1080p scanout alone does
@@ -71,16 +88,13 @@ Current staging behavior: the PS4 boot frame hook composes both DS engines at
 256×192, uploads them into per-back-buffer 512×192 textures, and uses a
 point-sampled PSSL shader to draw a centered 3× side-by-side compatibility
 view into the 1920×1080 GNM target. The game image still contains DS-resolution
-detail; this does not satisfy native-detail 1080p presentation. The source
-passes SDK-header syntax checks and CMake shader-graph generation, but the PSSL
-compiler, Sony target compiler, and hardware have not verified it.
+detail. The official SDK has compiled the PSSL shader and linked the game
+ELF. Display output, performance, and visual fidelity need hardware tests.
 
 The standalone minimal diagnostic has a separate GNMX fullscreen-quad path
 that writes eight color bars through a PSSL pixel shader into a 1920×1080 GNM
-render target. SDK-header syntax checks and generated-shader dependency wiring
-are source/build-graph evidence only: PSSL compilation, Sony linking, display
-output, and hardware behavior remain unverified. It does not render game
-content or satisfy this acceptance gate.
+render target. The official SDK compiled its PSSL shader and linked its
+diagnostic ELF. Display output and hardware behavior remain unverified.
 
 Current import staging: the app mounts a per-user 1 GiB SaveData area, stages
 the existing extractor under it, and looks for `roms/pokemon.nds`; `--rom`
@@ -89,8 +103,8 @@ transactional extraction, progress reporting, and Circle cancellation are
 connected in source. A file browser, capacity validation on hardware, and a
 complete import usability test remain outstanding.
 
-For each requirement record implemented, compiled, linked, packaged,
-hardware-tested, and gameplay-verified status separately. Completion requires
+Track implementation, compilation, linking, packaging, host verification,
+hardware verification, and gameplay verification separately. Final release requires
 evidence across new game, battles, field movement, transitions, menus, saving,
 loading, cinematics, suspension/resumption, and extended gameplay for supported
 versions and languages. Current progress and unresolved failures remain in

@@ -1,5 +1,46 @@
 # PS4 engineering log
 
+## 2026-11-24 — New Game intro reached; particle resource layout is next
+
+- Continued from the existing host `eidos_boot` integration, without resetting
+  or reverting the PS4 worktree. Corrected the LP64 title-menu row path:
+  `STARTMENU_BuildRowList`, `STARTMENU_StateSelectRow`, and `STARTMENU_MenuExit`
+  now agree on native `StartMenuWork` fields; the 32-bit path keeps DS offsets.
+  This removed the invalid Continue route and allowed the scripted input to
+  enter the New Game intro.
+- A host build of `eidos_boot` completed and linked after the menu changes.
+  The later run with `START@4800 A@7000` entered overlays 67/88/204 and reached
+  intro particle initialization.
+- Fixed two further LP64 particle assumptions: the ROM's 16-entry
+  `sSystemEngineIds` table stores ARM-width callback addresses, so the native
+  path now uses the matching 16 native slot allocator functions; the
+  `VramNodeHeap` internal list heads now hold native pointers on LP64 while
+  preserving the DS-width fields on 32-bit builds.
+- Replaced calls through the 32-bit texture/palette allocator globals with
+  typed `NNSi_GfdCallDefaultAlloc*` accessors and update their native sidecars
+  when the linked VRAM manager becomes the default. The latest host target
+  builds and links with these changes.
+- Latest GDB stop: frame 7,031 in
+  `SPL_EMITTER_AllocTexVramList`, called from `PARTICLE_ApplyLoadHandlers` in
+  overlay 204. At the stop, `o->texCount` is 22,373, iteration 2 has
+  `tex->resource == NULL`, and the fault is reading its texture resource
+  flags. The next investigation is the layout/initialization of
+  `RigObject`, `SPLTexture`, and the resource-row list in the intro particle
+  work buffer; inspect raw words around `o`, `o->textures`, and each texture
+  entry, then trace the routine that populates the rig object. Do not mask the
+  bad count or skip null rows until the expected original data layout is
+  established.
+- Build/runtime status is host-only. No Orbis target compile, Sony executable
+  conversion, package generation, hardware test, title-screen presentation,
+  or gameplay verification is claimed. The SDK toolchain remains unavailable
+  on the Linux host as documented above.
+
+## Handoff for Claude
+
+Resume from [CLAUDE_HANDOFF.md](CLAUDE_HANDOFF.md). The key current blocker is
+the LP64 particle `RigObject`/texture resource layout at frame 7,031; the
+previous `0xffff` Continue path has been superseded by a corrected menu path.
+
 ## 2026-11-24 — Sound command pointer-width and runtime progress
 
 - Reproduced the frame-1006 hang in BGM teardown. PXI callbacks were delivered,
@@ -1092,3 +1133,81 @@ Validation: the existing boot CTest passed; the manual run reported 8,000
 frames/VBlank interrupts and resident overlays `10 11 88`. This is host-side
 LP64 evidence only. Sony compilation, target input, and PS4 hardware behavior
 remain unverified.
+
+# 2026-11-24 — Trace title-menu sound archive lookup on LP64
+
+Added LP64-native storage for the live `NNSSndArc` object because its embedded
+`FSFile` and archive pointers do not fit the fixed-size `_SndArc` DS data
+object. Changed the native-width sound-heap payload boundary to 0x40 bytes and
+expanded each allocation accordingly; ILP32 retains the original 0x20-byte
+boundary. The host boot target compiles and links with both changes.
+
+A scripted run with `START@4800` and `A@7000` now reaches the title menu's
+`STARTMENU_StateSelectRow` input handler, then faults in the 0x54c menu sound
+effect lookup. GDB confirms the live archive object is the native sidecar,
+but `NNS_SndArcGetSeqParam` returns null and the INFO buffer contains allocator
+metadata instead of a valid SDAT `INFO` header. Thus the original archive
+pointer-overlap fault is removed, but sound-archive data loading/heap layout is
+still corrupt and the menu cannot be considered functional. This remains
+host-side LP64 diagnostic evidence; no Orbis build, audio output, or hardware
+test was performed.
+
+Follow-up tracing established that `FS_ReadFile` initially fills the INFO
+buffer correctly (`INFO`, expected block size, and section offsets). The
+LP64 frame-heap allocator had one remaining fixed `0x24` step in
+`NNS_FndAllocFromFrmHeapEx`, despite its initializer and cursor access using
+the native `sizeof(NNSiFndHeapHead)`. Changed that step only for LP64, and
+reserved an aligned native `NNSSndHeap` header before its frame heap. The
+build, `test_heap`, and `test_boot_run` pass. The scripted A input still faults
+at the same sequence lookup, so these layout corrections are not yet a
+verified fix; identify which later heap operation overwrites INFO before
+claiming sound-archive loading works.
+
+An INFO-signature hardware watchpoint identified the actual later writer:
+`NNS_GfdRegisterNewVramTransferTask` wrote its task record into the INFO block
+because the VRAM ring/task array used a DS pointer table with LP64 task
+records. Added an LP64 native queue, 48 task slots (the verified game
+initialization capacity), native ring-field access, and a native loader table.
+The 36-entry loader table order was checked against Aletheia's
+`layout/data_objects.json` and `layout/function_addrs.tsv`. Scripted A input
+then progressed through the menu sound lookup and menu exit into
+`GAMESYSTEM_Setup`; LP64 sidecars were added for the `GAME_BEACON_Work`, zone
+manager, and MT RNG pointer globals as those startup stages exposed them.
+
+The current 14,000-frame scripted run reaches overlay 20 and then stops at
+frame 7,033 with Aletheia's archive bounds panic: event loading is called with
+zone ID `0xffff` and requests member 17,993. The menu sound corruption is no
+longer the stopping point, but new-game scene initialization and valid initial
+zone/event data are not established. `test_heap` and the standard
+6,000-frame `test_boot_run` pass after these changes. All results are host
+LP64 diagnostics only; Sony tools and PS4 hardware remain untested.
+
+## 2026-11-26: diagnostic test PKG
+
+- Blocker: no FSELF step. `orbis-bin` does not produce FSELF output.
+- Fix: `tools/ps4/make_fpkg.sh`. It runs a Python 3 port of OpenOrbis
+  `make_fself.py` (made by `port_make_fself.sh`), verifies with
+  `check_fself.py`, fake-signs SDK `libc.prx` into `sce_module/`, and builds
+  `param.sfo`, gp4 and PKG with PkgTool.Core. The CMake target is
+  `eidos_ps4_minimal_pkg`.
+- Verification: `check_fself.py` OK (5 data segments equal to the ELF, digest
+  and paid match). `pkg_validate` reported 28 OK lines. `pkg_extract` output
+  for `eboot.bin` and `libc.prx` is byte-identical to the staged files.
+- The diagnostic tone now defaults on (`--no-audio` disables it), because a
+  home-screen launch passes no arguments.
+- Next: install and launch on a console that accepts fake PKGs and read the
+  kernel log.
+
+## 2026-11-26: official Publishing Tools PKG
+
+- Blocker: every `orbis_pub_cmd.exe` command failed with "The version of
+  sc.exe is invalid or missing".
+- Cause: only `orbis_pub_cmd.exe` and its DLL had been extracted. The tool
+  loads `ext\sc.exe` from the full MSI layout.
+- Fix: extracted the full MSI to `<SDK>/../publishing-tools-4.12` with an
+  `ext/` folder. Added `tools/ps4/make_pkg_official.sh`. The CMake target
+  `eidos_ps4_minimal_pkg` now uses the official route; the fake route is
+  `eidos_ps4_minimal_fpkg`.
+- Verification: `img_verify` passed with 0 errors after adding `pic1.png`
+  and `libSceFios2.prx`. Remaining warnings: nptitle, NEO, PS5 TRC, trophy.
+- Next: install on a development or test kit and capture the target log.

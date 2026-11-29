@@ -168,6 +168,16 @@ class Forms(unittest.TestCase):
 
 
 class NativeTypes(unittest.TestCase):
+    def test_native_callback_allocation_uses_native_extent(self):
+        source = ("void f(void) {\n"
+                  "    anArg = (GPRecvBuddyStatusArg *)gsimalloc(0xc);\n"
+                  "}\n")
+        path = "/upstream/src/game/ov009/gpibuddy.c"
+        native = dsaddr.native_game_allocations(source, path)
+        self.assertIn("gsimalloc(sizeof(*anArg))", native)
+        self.assertNotIn("gsimalloc(0xc)", native)
+        self.assertEqual(dsaddr.native_game_allocations(source, "/other.c"), source)
+
     def test_arc_runtime_prefix_tracks_pointer_width(self):
         source = "struct ArcFile {\n    u8 file[0x48];\n    u32 imageBase;\n};\n"
         path = "/upstream/src/matched/arm9/example.c"

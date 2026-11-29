@@ -58,12 +58,14 @@ original game saves. A separate game-data mount requests the SDK's documented
 maximum of 32,768 blocks (1 GiB); it holds the user's import and extracted
 assets. The PS4 boot now routes ROM data through Eidos's existing known-ROM
 verifier and atomic extractor, with progress and Circle-button cancellation.
-By default it looks for `roms/pokemon.nds` under the data mount; a supported
-development launcher may pass `--rom`. Game save bytes and DS checksums remain
+By default it looks for `roms/pokemon.nds` under the data mount. A
+development launcher may pass `--rom` for a path the application can access.
+Missing data and import failures use the SDK message dialog. Game save bytes
+and DS checksums remain
 owned by the original serialization, including the existing temporary-file,
 sync, and replace sequence. A general file browser, suspend/recovery policy,
-package identity/permissions, Sony-toolchain build, console persistence, and
-power-loss behavior still require implementation or target verification.
+package identity and permissions, console persistence, and power-loss
+behavior still require target verification.
 
 PS4 code is selected by `PS4`/`EIDOS_PLATFORM_PS4` and lives under dedicated
 platform, renderer, shader, build, and packaging paths. Desktop, Switch, and
@@ -74,14 +76,11 @@ surface: it allocates and registers double buffers, waits before returning a
 CPU-writable back buffer, submits paced flips, and releases resources in
 reverse order. The standalone `tests/ps4/minimal` target records a GNMX
 fullscreen-quad draw with an embedded PSSL color-bar shader into the GNM
-targets before flipping. This diagnostic source passes SDK-header syntax
-checks but has not been compiled by Sony's compiler or run on hardware. The
-game's PS4-only boot path now allocates DS screen
-buffers, installs a render hook, composes each frame through Eidos's existing
-software DS compositor, and sends both screens to the scanout buffers. Its
-CPU-side nearest-neighbour copy is explicitly a diagnostic view, not the
-production renderer. SDK-header syntax checks pass on the current Linux host;
-the Sony compiler cannot execute here, and hardware output remains unverified.
+targets before flipping. The official SDK built and linked this diagnostic.
+The game boot path composes both DS engines through Eidos's existing software
+DS compositor, uploads each frame to GNM textures and draws the compatibility
+view through its PSSL pixel shader. The compatibility view still needs the
+unified scene recipes. Hardware scanout and frame pacing remain unverified.
 
 The SDK-dependent input and video sources are grouped in the PS4-only
 `eidos_platform_ps4` static target. The minimal diagnostic links this target

@@ -88,22 +88,44 @@ void __real_G3D_SYSTEM_DrawObject(void *obj, void *status);
 #define STAGE_OBJ1  0x28u
 #define FIELD_OBJ   0x18u
 /* BtlMain +0 is the BattleSetupParam; its fieldSituation starts at +8 */
-#define SIT_SEASON  17u             /* u8                                   */
-#define SIT_ZONE    18u             /* u16                                  */
-#define SIT_HOUR    20u             /* u8                                   */
-#define SIT_MINUTE  21u             /* u8                                   */
-/* BattleSetupParam.trainerData[1], the opponent's BattleTrainerData *
- * (after competitor, rule, the 16-byte fieldSituation, the two BGM ids,
- * netHandle, four bytes of net state, party[4], playerStatus[4] and
- * voiceFlags[4]); its first word is the trainer's number */
-#define SETUP_TRAINER1 0x4Cu
-/* GameData: the player's work (GAME_DATA_GetMyPlayerWork) */
-#define GD_PLAYER   (4u + 4u * 0x44u)
-#define PW_ZONE     0x00u           /* u16                                  */
-#define PW_X        0x04u           /* fx32                                 */
-#define PW_Y        0x08u           /* fx32                                 */
-#define PW_Z        0x0Cu           /* fx32                                 */
-#define PW_FACING   0x18u           /* u16                                  */
+/* PlayerWork fields consumed here.  Obtain the PlayerWork and its position
+ * through the game's accessors: GameData's leading pointer widens on LP64,
+ * so the DS-relative PlayerWork offset is not valid in the native build. */
+typedef struct BvPlayerPosition {
+    uint32_t x, y, z;
+} BvPlayerPosition;
+
+/* The first three native members of ov010's BattleTask. */
+typedef struct BvBattleTask {
+    void *gameSystem;
+    void *gameData;
+    void *btlSetup;
+} BvBattleTask;
+
+typedef struct BvFieldSituation {
+    int32_t bgType, bgAttr;
+    uint8_t weather, season;
+    uint16_t zoneId;
+    uint8_t hour, minute;
+} BvFieldSituation;
+
+typedef struct BvBattleTrainerData {
+    uint32_t trainerId;
+} BvBattleTrainerData;
+
+/* Prefix through BattleSetupParam.trainerData, retaining native pointer
+ * alignment and the exact upstream array order. */
+typedef struct BvBattleSetup {
+    uint32_t competitor, rule;
+    BvFieldSituation fieldSituation;
+    uint16_t bgmBattle, bgmWin;
+    void *netHandle;
+    uint8_t commPos, netId, multiMode, ownsSlots;
+    void *party[4];
+    void *playerStatus[4];
+    uint8_t voiceFlags[4];
+    BvBattleTrainerData *trainerData[4];
+} BvBattleSetup;
 
 /* ov094's slot position tables (BTLV_MCSS_CalcSlotPosition): fx32 x, y, z
  * a slot.  Every sprite placement, move animation target and reset reads
@@ -233,6 +255,14 @@ static uint32_t rd32(uintptr_t base, uint32_t off)
     return v;
 }
 
+static uintptr_t rdptr(uintptr_t base, uint32_t off)
+{
+    uintptr_t v;
+
+    memcpy(&v, (const void *)(base + off), sizeof(v));
+    return v;
+}
+
 static uint32_t rd16(uintptr_t base, uint32_t off)
 {
     uint16_t v;
@@ -261,6 +291,36 @@ static int log_on(void)
 
 extern uint8_t GAME_DATA_GetSeason(const void *gameData) __attribute__((weak));
 extern uint8_t GAME_DATA_GetWeatherId(const void *gameData) __attribute__((weak));
+extern void *GAME_DATA_GetMyPlayerWork(void *gameData) WEAK;
+extern BvPlayerPosition *GAME_DATA_GetPlayerPosition(void *playerWork) WEAK;
+extern uint16_t GAME_DATA_GetPlayerZoneId(const void *playerWork) WEAK;
+extern uint16_t GAME_DATA_GetPlayerDirection(const void *playerWork) WEAK;
+extern void *GAMESYSTEM_GetGameData(const void *gameSystem) WEAK;
+extern void *GAMESYSTEM_GetFieldMap(const void *gameSystem) WEAK;
+
+static uintptr_t game_data_from_system(uintptr_t gs)
+{
+    return gptr_ok(gs) && GAMESYSTEM_GetGameData != NULL
+           ? (uintptr_t)GAMESYSTEM_GetGameData((const void *)gs) : 0;
+}
+
+static uintptr_t field_map_from_system(uintptr_t gs)
+{
+    return gptr_ok(gs) && GAMESYSTEM_GetFieldMap != NULL
+           ? (uintptr_t)GAMESYSTEM_GetFieldMap((const void *)gs) : 0;
+}
+
+static uintptr_t player_work_from_data(uintptr_t gd)
+{
+    return gptr_ok(gd) && GAME_DATA_GetMyPlayerWork != NULL
+           ? (uintptr_t)GAME_DATA_GetMyPlayerWork((void *)gd) : 0;
+}
+
+static unsigned player_zone(uintptr_t pw)
+{
+    return gptr_ok(pw) && GAME_DATA_GetPlayerZoneId != NULL
+           ? GAME_DATA_GetPlayerZoneId((const void *)pw) : UINT32_MAX;
+}
 
 static int real_map(void)
 {
@@ -941,18 +1001,22 @@ static void note_field_maps(uintptr_t gd, uintptr_t fm, unsigned zone)
  * no object the field draws (field_note) is noted too. */
 static void field_maps_frame(void)
 {
-    uintptr_t gs, fm, gd;
+    uintptr_t gs, fm, gd, pw;
 
     if (&bw_dsref__GameSystemGlobal == NULL || bw_dsref__GameSystemGlobal == NULL || battle_on()) {
         return;
     }
     gs = (uintptr_t)*(void **)bw_dsref__GameSystemGlobal;
-    fm = gs != 0 ? (uintptr_t)*(void **)(gs + 0x20) : 0;
-    gd = gs != 0 ? (uintptr_t)*(void **)(gs + 0x1C) : 0;
+    fm = field_map_from_system(gs);
+    gd = game_data_from_system(gs);
     if (fm == 0 || !gptr_ok(gd)) {
         return;                         /* (not in the field) */
     }
-    note_field_maps(gd, fm, rd16(gd, 4u + 4u * 0x44u));
+    pw = player_work_from_data(gd);
+    if (!gptr_ok(pw) || player_zone(pw) == UINT32_MAX) {
+        return;
+    }
+    note_field_maps(gd, fm, player_zone(pw));
 }
 
 /* Where the battle began, from GameData (the player's work) and the setup (the battle's BattleSetupParam; 0: none
@@ -960,7 +1024,7 @@ static void field_maps_frame(void)
  * (ahead_field). */
 static int read_place(uintptr_t setup, BvJob *j)
 {
-    uintptr_t gs = 0, gd = 0, pw = 0;
+    uintptr_t gs = 0, gd = 0, pw = 0, pos = 0;
 
     /* the player's place: the game system's; a battle with none (the spot
      * editor's battle only, engine/ui/ui.c) has its place in
@@ -968,9 +1032,14 @@ static int read_place(uintptr_t setup, BvJob *j)
     if (&bw_dsref__GameSystemGlobal != NULL && bw_dsref__GameSystemGlobal != NULL) {
         gs = (uintptr_t)*(void **)bw_dsref__GameSystemGlobal;
     }
-    gd = gptr_ok(gs) ? rd32(gs, 0x1C) : 0;
+    gd = game_data_from_system(gs);
     if (gptr_ok(gd)) {
-        pw = gd + GD_PLAYER;
+        pw = player_work_from_data(gd);
+        pos = gptr_ok(pw) && GAME_DATA_GetPlayerPosition != NULL
+              ? (uintptr_t)GAME_DATA_GetPlayerPosition((void *)pw) : 0;
+        if (!gptr_ok(pw) || !gptr_ok(pos)) {
+            return -1;
+        }
     } else if (getenv("EIDOS_DEBUG_BMAP_AT") == NULL) {
         return -1;
     }
@@ -991,41 +1060,44 @@ static int read_place(uintptr_t setup, BvJob *j)
             fputc(10, stderr);
         }
     }
-    {
-        /* the setup's competitor (the game's btl_setup.c): 0 wild, 1 a trainer, 2 the Battle Subway's, 3 a link
-         * partner, 4 the catching lesson (BTL_SETUP_SetupDemo, started by EVENT_BATTLE_CreateCatchTutorial: the
-         * professor's Minccino against a wild Patrat).  The lesson is no trainer battle: it was read as one, and
-         * took the row of whatever trainer stood nearest. */
-        const u32 comp = gptr_ok(setup) ? rd32(setup, 0) : 0u;
-
-        j->trainer = comp >= 1u && comp <= 3u;
-        j->doubles = gptr_ok(setup) && rd32(setup, 4) <= 3u ? (int)rd32(setup, 4) : 0;    /* (the setup's rule) */
-        j->lesson = comp == 4u;
-    }
-    if (j->trainer) {
-        /* the opponent: trainerData[1]->trainerId (BattleSetupParam) */
-        uintptr_t td = rd32(setup, SETUP_TRAINER1);
-
-        j->trainer_id = gptr_ok(td) ? (int)rd32(td, 0) : 0;
-    }
-    if (pw != 0) {
-        j->zone = rd16(pw, PW_ZONE);
-        j->px = rdfx(pw, PW_X);
-        j->py = rdfx(pw, PW_Y);
-        j->has_py = 1;
-        j->pz = rdfx(pw, PW_Z);
-        j->facing = rd16(pw, PW_FACING);
-    }
-    j->season = 0;
-    j->hour = 12;
-    j->minute = 0;
     if (gptr_ok(setup)) {
-        j->season = (int)(rd8(setup, SIT_SEASON) & 3u);
-        if (j->zone == 0) {
-            j->zone = rd16(setup, SIT_ZONE);
+        /* These fields are read from ov010's native BattleSetupParam. Its
+         * leading scalar fields are stable, but the later trainerData array
+         * moves when its preceding pointer arrays widen on LP64. */
+        const BvBattleSetup *battle = (const BvBattleSetup *)setup;
+        const uint32_t comp = battle->competitor;
+
+        /* 0 wild, 1 trainer, 2 Battle Subway, 3 link partner, 4 catch lesson.
+         * The lesson is not a trainer battle despite its scripted opponent. */
+        j->trainer = comp >= 1u && comp <= 3u;
+        j->doubles = battle->rule <= 3u ? (int)battle->rule : 0;
+        j->lesson = comp == 4u;
+        j->season = battle->fieldSituation.season & 3u;
+        j->zone = j->zone == 0 ? battle->fieldSituation.zoneId : j->zone;
+        j->hour = battle->fieldSituation.hour;
+        j->minute = battle->fieldSituation.minute;
+        if (j->trainer && gptr_ok((uintptr_t)battle->trainerData[1])) {
+            j->trainer_id = (int)battle->trainerData[1]->trainerId;
         }
-        j->hour = (int)rd8(setup, SIT_HOUR);
-        j->minute = (int)rd8(setup, SIT_MINUTE);
+    }
+    if (gptr_ok(pw) && gptr_ok(pos)) {
+        const BvPlayerPosition *player_pos = (const BvPlayerPosition *)pos;
+
+        j->zone = player_zone(pw);
+        if (j->zone == UINT32_MAX) {
+            return -1;
+        }
+        j->px = (float)(int32_t)player_pos->x / 4096.0f;
+        j->py = (float)(int32_t)player_pos->y / 4096.0f;
+        j->has_py = 1;
+        j->pz = (float)(int32_t)player_pos->z / 4096.0f;
+        j->facing = GAME_DATA_GetPlayerDirection != NULL
+                    ? GAME_DATA_GetPlayerDirection((const void *)pw) : 0;
+    }
+    if (!gptr_ok(setup)) {
+        j->season = 0;
+        j->hour = 12;
+        j->minute = 0;
     }
     j->has_wfbc = read_wfbc(gd, j->zone, &j->wfbc) == 0;
     j->has_fmat = g_fmap_ok;           /* the field's last frame's maps (note_field_maps) */
@@ -1405,6 +1477,7 @@ static void warm_wait(void)
 static void warm_field(uintptr_t gd, unsigned zone)
 {
     static int off = -1;
+    uintptr_t pw, pos;
 
     if (off < 0) {
         off = getenv("EIDOS_BMAP_NO_WARM") != NULL;
@@ -1416,14 +1489,20 @@ static void warm_field(uintptr_t gd, unsigned zone)
         || !bw_thread_beside()) {
         return;
     }
+    pw = player_work_from_data(gd);
+    pos = gptr_ok(pw) && GAME_DATA_GetPlayerPosition != NULL
+          ? (uintptr_t)GAME_DATA_GetPlayerPosition((void *)pw) : 0;
+    if (!gptr_ok(pw) || !gptr_ok(pos)) {
+        return;
+    }
     g_warm_zone = zone;
     g_warm = (BvWarm *)calloc(1, sizeof *g_warm);
     if (g_warm == NULL) {
         return;
     }
     g_warm->zone = zone;
-    g_warm->px = rdfx(gd + GD_PLAYER, PW_X);
-    g_warm->pz = rdfx(gd + GD_PLAYER, PW_Z);
+    g_warm->px = (float)(int32_t)((BvPlayerPosition *)pos)->x / 4096.0f;
+    g_warm->pz = (float)(int32_t)((BvPlayerPosition *)pos)->z / 4096.0f;
     g_warm->season = GAME_DATA_GetSeason != NULL ? (int)(GAME_DATA_GetSeason((const void *)gd) & 3u) : 0;
     bmap_live_set(0xFFFFFFFFu, NULL, 0);        /* (no live objects: the comment above) */
     if (getenv("BMAP_PLACE_LOG") != NULL) {
@@ -1447,8 +1526,8 @@ void bw_battle_view_game_frame(void)
         return;
     }
     gs = (uintptr_t)*(void **)bw_dsref__GameSystemGlobal;
-    fm = gs != 0 ? (uintptr_t)*(void **)(gs + 0x20) : 0;
-    gd = gs != 0 ? (uintptr_t)*(void **)(gs + 0x1C) : 0;
+    fm = field_map_from_system(gs);
+    gd = game_data_from_system(gs);
     if (getenv("BMAP_PLACE_LOG") != NULL) {
         /* research: the battle task's steps and the field, frame by frame */
         static int last = -2, last_fm = -1;
@@ -1465,7 +1544,7 @@ void bw_battle_view_game_frame(void)
     if (fm == 0 || !gptr_ok(gd)) {
         return;                         /* (not in the field) */
     }
-    warm_field(gd, rd16(gd + GD_PLAYER, PW_ZONE));
+    warm_field(gd, player_zone(player_work_from_data(gd)));
     ahead_field(gs, gd, fm);
 }
 
@@ -1607,13 +1686,11 @@ static unsigned g_enc_n, g_enc_zone;
 static uintptr_t g_enc_setup;               /* ... that task's setup; 0: no list is held */
 static int g_enc_used;                      /* ... a battle has begun with the list */
 extern void *GAMESYSTEM_GetEvent(const void *gameSystem) WEAK;
+extern void *GAME_EVENT_GetParent(void *event) WEAK;
+extern int *GAME_EVENT_GetSeq(void *event) WEAK;
+extern void *GAME_EVENT_GetWork(void *event) WEAK;
 extern int ov010_EVENT_BATTLE_ProcBattleTask(void *event, int *state, void *work) WEAK;
 
-#define EV_PARENT 0x00u             /* struct GameEvent (the game's game_event.c) */
-#define EV_FUNC   0x04u
-#define EV_SEQ    0x08u
-#define EV_WORK   0x0Cu
-#define TASK_SETUP 0x08u            /* BattleTask.btlSetup (the game's event_battle.c) */
 #define TASK_CALLS_BATTLE 3         /* the task's step that calls the battle */
 
 /* The game's battle task among the running events: its setup, and the step it is at; 0 when there is none. */
@@ -1622,16 +1699,23 @@ static uintptr_t battle_task(uintptr_t gs, int *seq)
     uintptr_t ev;
     int k;
 
-    if (GAMESYSTEM_GetEvent == NULL || ov010_EVENT_BATTLE_ProcBattleTask == NULL || !gptr_ok(gs)) {
+    if (GAMESYSTEM_GetEvent == NULL || GAME_EVENT_GetParent == NULL
+        || GAME_EVENT_GetSeq == NULL || GAME_EVENT_GetWork == NULL
+        || ov010_EVENT_BATTLE_ProcBattleTask == NULL || !gptr_ok(gs)) {
         return 0;
     }
     ev = (uintptr_t)GAMESYSTEM_GetEvent((const void *)gs);
-    for (k = 0; k < 8 && gptr_ok(ev); k++, ev = rd32(ev, EV_PARENT)) {
-        if (rd32(ev, EV_FUNC) == (uint32_t)(uintptr_t)ov010_EVENT_BATTLE_ProcBattleTask) {
-            const uintptr_t work = rd32(ev, EV_WORK);
+    for (k = 0; k < 8 && gptr_ok(ev); k++, ev = (uintptr_t)GAME_EVENT_GetParent((void *)ev)) {
+        if (rdptr(ev, (uint32_t)sizeof(void *)) == (uintptr_t)ov010_EVENT_BATTLE_ProcBattleTask) {
+            int *event_seq = GAME_EVENT_GetSeq((void *)ev);
+            const uintptr_t work = (uintptr_t)GAME_EVENT_GetWork((void *)ev);
+            const BvBattleTask *task = (const BvBattleTask *)work;
 
-            *seq = (int)rd32(ev, EV_SEQ);
-            return gptr_ok(work) ? rd32(work, TASK_SETUP) : 0;
+            if (event_seq == NULL || !gptr_ok(work)) {
+                return 0;
+            }
+            *seq = *event_seq;
+            return (uintptr_t)task->btlSetup;
         }
     }
     return 0;
@@ -1703,7 +1787,7 @@ static void ahead_field(uintptr_t gs, uintptr_t gd, uintptr_t fm)
     }
     if (seq < TASK_CALLS_BATTLE && (g_enc_setup != setup || g_enc_used)) {
         /* the encounter starts: the field's objects as they are now */
-        g_enc_zone = rd16(gd + GD_PLAYER, PW_ZONE);
+        g_enc_zone = player_zone(player_work_from_data(gd));
         g_enc_n = field_list(g_enc_live, g_enc_zone);
         g_enc_setup = setup;
         g_enc_used = 0;
@@ -1721,7 +1805,7 @@ static void ahead_field(uintptr_t gs, uintptr_t gd, uintptr_t fm)
     /* the field's maps as they are now (they are noted when the field draws: with no object drawn in this place
      * yet, the last note is another place's); this frame's own note still comes */
     g_fmap_frame = 0xFFFFFFFFu;
-    note_field_maps(gd, fm, rd16(gd + GD_PLAYER, PW_ZONE));
+    note_field_maps(gd, fm, player_zone(player_work_from_data(gd)));
     g_fmap_frame = 0xFFFFFFFFu;
     j = (BvJob *)calloc(1, sizeof(*j));
     if (j == NULL || read_place(setup, j) != 0) {
@@ -2337,22 +2421,23 @@ static void field_note(void *obj_, const void *status_)
     const int32_t *st = (const int32_t *)status_;
     FieldObj *e = NULL;
     BmapLive *l;
-    uintptr_t gs, fm;
+    uintptr_t gs, fm, gd, pw;
     unsigned zone, k, a, b;
 
     if (&bw_dsref__GameSystemGlobal == NULL || bw_dsref__GameSystemGlobal == NULL || o == NULL || st == NULL) {
         return;
     }
     gs = (uintptr_t)*(void **)bw_dsref__GameSystemGlobal;
-    fm = gs != 0 ? (uintptr_t)*(void **)(gs + 0x20) : 0;
+    fm = field_map_from_system(gs);
     if (fm == 0 || battle_on() || o->render == NULL || o->render->mdl == NULL) {
         return;                         /* (not in the field) */
     }
-    {
-        const uint8_t *pw = *(uint8_t **)(gs + 0x1C) + 4 + 4 * 0x44;
-
-        zone = (unsigned)(pw[0] | (pw[1] << 8));
+    gd = game_data_from_system(gs);
+    pw = player_work_from_data(gd);
+    if (!gptr_ok(pw)) {
+        return;
     }
+    zone = player_zone(pw);
     if (zone != g_fo_zone) {            /* another place: its objects are other objects */
         g_fo_zone = zone;
         g_nfo = 0;
@@ -2465,7 +2550,7 @@ static void mount_note(const BmapLive *list, unsigned n)
         ov021_FIELD_EVENT_CHECK_FindPartyMemberWithMove == NULL) {
         return;
     }
-    gd = *(void **)((uintptr_t)*(void **)bw_dsref__GameSystemGlobal + 0x1C);
+    gd = (void *)game_data_from_system((uintptr_t)*(void **)bw_dsref__GameSystemGlobal);
     if (gd == NULL || (party = GAME_DATA_GetMyParty(gd)) == NULL) {
         return;
     }

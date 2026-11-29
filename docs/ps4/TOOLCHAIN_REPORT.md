@@ -18,7 +18,7 @@ Do not treat that warning as a pin mismatch.
 ## Verified tools
 
 The SDK contains the official Orbis C/C++ compiler drivers, assembler,
-archiver, ranlib, linker, object inspection tools, executable converter, and
+archiver, ranlib, linker, object inspection tools, and
 PSSL compiler. The compiler identifies the target family as
 `x86_64-scei-ps4`; official projects invoke the Orbis compiler driver directly
 and do not pass a desktop Clang target/sysroot substitution.
@@ -36,8 +36,7 @@ The CMake toolchain therefore:
 Game Debug, and Game Release presets, plus Host Tools. The diagnostic presets
 select `eidos_ps4_minimal`; the two game presets select `eidos_boot` with the
 game source tree and all overlays. Set `SCE_ORBIS_SDK_DIR` before configuring
-a PS4 preset. The game preset configure/build remains unverified because this
-Linux host cannot execute the SDK's Windows compiler.
+a PS4 preset. The diagnostic presets configure without Aletheia or a ROM data tree.
 
 ## Installed sample and API evidence
 
@@ -57,26 +56,24 @@ Linux host cannot execute the SDK's Windows compiler.
   API evidence, not a sample build or runtime result.
 - CPU-written display memory requires the GNM cache-visibility operation
   before scanout.
-- The official executable converter supports FSELF output.
-- Application packaging uses separately installed Publishing Tools and GP4
-  projects; those tools are not currently installed.
+- The installed `orbis-bin` tool rejects FSELF output for this target. Both
+  PS4 build targets emit Orbis ELF files.
+- Official Publishing Tools 4.12 runs on the build host. A Sony-signed
+  package still needs an authorized target and publishing project.
+- `tools/ps4/make_fpkg.sh` builds a fake-signed test PKG from the SDK ELF
+  (`docs/ps4/PACKAGING.md`). The diagnostic PKG passes PkgTool validation.
 
 ## Current build result
 
 | Stage | State |
 |---|---|
-| SDK discovery | Implemented and host-tested |
-| CMake cross-toolchain | Implemented; preset configure attempted and stopped during SDK compiler detection |
-| Preset listing/schema | Verified with bundled CMake 4.4.1; seven configure presets are visible, including both game presets |
-| Minimal video/input source | Implemented; PS4 backend, including AudioOut, input, SaveData, and GNMX video sources, passes host Clang syntax checks against SDK headers with `__ORBIS__`; Sony target compiler has not compiled these sources |
-| PSSL build graph | Generated with host CMake and official SDK paths; profile names match the SDK PSSL schema; fullscreen, color-bar, and DS compatibility `.sb` outputs generate aligned C++ byte arrays linked into `eidos_platform_ps4`; graph dependencies inspected; PSSL compiler not executed |
-| Target object compile | Confirmed blocked: Linux reports `Permission denied` when CMake invokes the Windows PE compiler |
-| Link | Not attempted |
-| FSELF/`eboot.bin` | Not attempted |
-| Package | Blocked by missing official Publishing Tools |
-| Hardware | Not tested |
+| SDK compiler | Produced an x86-64 Orbis object |
+| PSSL | Compiled all four shaders with `sce_vs_vs_orbis` and `sce_ps_orbis` |
+| ROM-independent diagnostic | Linked `eidos_ps4_minimal.elf` against the official SDK with Aletheia and data paths absent |
+| Full game debug ELF | Linked against the official SDK with the external Aletheia worktree and no ROM data directory |
+| Official package | Publishing Tools 4.12 diagnostic PKG, `img_verify` 0 errors; install unverified |
+| Test package | Fake-signed diagnostic PKG built and validated; install unverified |
+| Hardware | Pending a PS4 that accepts fake-signed packages |
 
-Running SDK host executables through an unsupported compatibility environment
-would not establish a supported production toolchain. The next authoritative
-build must run on a supported Windows host or an officially supplied native
-host toolchain.
+Proton ran the official Windows SDK executables on the build host. The
+generated binary targets Orbis x86-64 and uses native SDK services.

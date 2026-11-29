@@ -560,6 +560,12 @@ endif()
 file(GLOB _boot_asm_present CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/sdk/asm/*.c)
 
 file(STRINGS ${EIDOS_BOOT_DIR}/boot_matched.txt EIDOS_BOOT_MATCHED)
+# The plan and generated forced-include headers inspect declarations, calls,
+# and source-local macros in every selected unit.  A source edit can therefore
+# change both closure membership and generated bindings even when CMake inputs
+# themselves are unchanged.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    ${EIDOS_BOOT_MATCHED})
 # src/game: the functions each unit's copy has cut out (tools/gamecut.py,
 # cmake/dsaddr.cmake).
 if(EIDOS_SOURCE_TREE STREQUAL "game")
@@ -701,6 +707,7 @@ add_custom_command(
             ${CMAKE_CURRENT_SOURCE_DIR}/tools/closure.py
             ${EIDOS_BOOT_DIR}/boot_matched.txt
             ${bw_arm9_data_H}
+            ${EIDOS_BOOT_MATCHED}
             ${_boot_shims} ${EIDOS_BOOT_PORT_SOURCES} ${EIDOS_OVERLAY_SHIMS}
     COMMENT "Generating the boot's link headers, constants and stubs"
     VERBATIM)
@@ -778,7 +785,7 @@ else()
         # The overlays' ARM9 callees (EIDOS_OVERLAYS) add: a file's own
         # memcpy/memset prototypes, a cast of a u16 or u64 to a pointer, a
         # partly braced initialiser, a sizeof ratio of two element types.
-        -Wno-builtin-declaration-mismatch -Wno-int-to-pointer-cast
+        -Wno-int-to-pointer-cast
         -Wno-pointer-to-int-cast -Wno-missing-field-initializers
         -Wno-sizeof-array-div
         # The whole game module (EIDOS_BOOT_ALL_GAME) adds: a negative
@@ -788,6 +795,12 @@ else()
         # a pointer stored to an int, as mwcc took it (GCC 14 makes it an
         # error)
         -Wno-int-conversion)
+    # GCC owns -Wbuiltin-declaration-mismatch. The official Orbis Clang does
+    # not recognize it and otherwise warns once for every matched game unit.
+    if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        list(APPEND _boot_matched_opts
+            -Wno-builtin-declaration-mismatch)
+    endif()
     # With 8-byte pointers, GCC flags every cast between a pointer and a
     # 32-bit integer: 532 sites in the boot's matched files, the
     # pointer-width question docs/pointer-width.md measures (signal C).  They
@@ -822,11 +835,11 @@ if(TARGET eidos_platform)
 endif()
 if(PS4)
     target_compile_definitions(eidos_boot PRIVATE EIDOS_BOOT_PS4=1)
-    target_link_libraries(eidos_boot PRIVATE eidos_setup)
+    target_link_libraries(eidos_boot PRIVATE eidos_setup
+        SceCommonDialog_stub_weak SceMsgDialog_stub_weak SceSysmodule_stub_weak
+        SceNet_stub_weak)
     eidos_ps4_link_platform(eidos_boot)
-    if(NOT EIDOS_PS4_MINIMAL)
-        eidos_ps4_make_fself(eidos_boot eboot.bin)
-    endif()
+    set_target_properties(eidos_boot PROPERTIES SUFFIX ".elf")
 endif()
 
 # The boot, run headless for a number of frames, judged by where it stops

@@ -91,25 +91,17 @@ static u32 rd8(const void *base, u32 off)
 
 /*
  * The proc on top of the in-game stack (docs/unified-view-recipes.md, 0.2):
- * _GameSystemGlobal.gameSystem (+0), its procSys (+0x08), its current (+0x08).
- * Proc: overlayId 0x04, seq 0x08, procWork 0x10, work 0x14.
+ * _GameSystemGlobal.gameSystem and the native proc-stack accessors.
  */
 static const void *top_proc(void)
 {
-    const void *gs, *ps;
+    const void *cur;
 
     if (!game_ready()) {
         return NULL;
     }
-    gs = *(void *const *)bw_dsref__GameSystemGlobal;
-    if (gs == NULL) {
-        return NULL;
-    }
-    ps = rdp(gs, 0x08);
-    if (ps == NULL) {
-        return NULL;
-    }
-    return rdp(ps, 0x08);
+    cur = eidos_ui_current_proc();
+    return cur;
 }
 
 /* The evolution scene's work (ov195 Scene) while it is the app on top. */

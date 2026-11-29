@@ -2016,8 +2016,8 @@ void bw_mod_state_frame(void)
     /* The game data: the battle and the mon events bind it, so before the
      * first of those (a game loaded and walked in) every state call failed.
      * The game system holds it once the field runs (GAMESYSTEM_GetGameData). */
-    if (g_game_data == NULL && gs != NULL && *(void **)((u8 *)gs + 0x20) != NULL &&
-        GAMESYSTEM_GetGameData != NULL) {
+    if (g_game_data == NULL && gs != NULL && GAMESYSTEM_GetFieldMap != NULL &&
+        GAMESYSTEM_GetFieldMap(gs) != NULL && GAMESYSTEM_GetGameData != NULL) {
         g_game_data = GAMESYSTEM_GetGameData(gs);
         if (g_game_data != NULL && bw_mod_export_set_game_data != NULL) {
             bw_mod_export_set_game_data(g_game_data);   /* as the events bind it */
@@ -2026,16 +2026,15 @@ void bw_mod_state_frame(void)
     /* The field player: nothing bound it, so player_pos always failed.  It
      * lives as long as the field map does. */
     if (gs != NULL && ov021_FIELDMAP_GetFieldPlayer != NULL) {
-        void *fm = *(void **)((u8 *)gs + 0x20);
+        void *fm = GAMESYSTEM_GetFieldMap != NULL ? GAMESYSTEM_GetFieldMap(gs) : NULL;
 
         g_field_player = fm != NULL ? ov021_FIELDMAP_GetFieldPlayer(fm) : NULL;
     }
     if (!g_whiteout_pending) {
         return;
     }
-    /* the field map sits at +0x20 of the game system (engine/ui/ui.c's
-     * debug warp reads it the same way) */
-    if (gs == NULL || *(void **)((u8 *)gs + 0x20) == NULL || g_battle_main != NULL ||
+    /* Wait for the field map through the native GameSystem accessor. */
+    if (gs == NULL || GAMESYSTEM_GetFieldMap == NULL || GAMESYSTEM_GetFieldMap(gs) == NULL || g_battle_main != NULL ||
         GAMESYSTEM_GetEvent(gs) != NULL) {
         g_whiteout_wait = 0;
         return;
@@ -2063,7 +2062,7 @@ void *bw_mod_state_quiet_field(void)
         return NULL;
     }
     gs = *(struct GameSystem **)bw_dsref__GameSystemGlobal;
-    if (gs == NULL || *(void **)((u8 *)gs + 0x20) == NULL || g_battle_main != NULL ||
+    if (gs == NULL || GAMESYSTEM_GetFieldMap == NULL || GAMESYSTEM_GetFieldMap(gs) == NULL || g_battle_main != NULL ||
         GAMESYSTEM_GetEvent(gs) != NULL) {
         return NULL;
     }

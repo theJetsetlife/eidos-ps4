@@ -80,6 +80,12 @@ static void title_restart(void *arg)
 
 /* The game system's global and the accessors the recipes call. */
 extern void *bw_dsref__GameSystemGlobal WEAK;
+extern void *GAMESYSTEM_GetFieldMap(const void *gameSystem) WEAK;
+extern void *GAMESYSTEM_GetGameData(const void *gameSystem) WEAK;
+extern u16 FIELDMAP_GetZoneId(void *fieldMap) WEAK;
+extern int FIELDMAP_IsReady(void *fieldMap) WEAK;
+extern void *FIELDMAP_GetSubscreen(void *fieldMap) WEAK;
+extern void *FIELD_SUBSCREEN_GetCGear(void *subscreen) WEAK;
 extern void *GAME_DATA_GetMyParty(const void *gd) WEAK;
 extern u32   POKEPARTY_GetCount(const void *party) WEAK;
 extern void *POKEPARTY_GetMember(void *party, u32 pos) WEAK;
@@ -128,18 +134,18 @@ static int field_now(FieldNow *f)
     if (f->gs == NULL) {
         return 0;
     }
-    f->fm = rdp(f->gs + 0x20);
+    f->fm = GAMESYSTEM_GetFieldMap != NULL ? GAMESYSTEM_GetFieldMap(f->gs) : NULL;
     if (f->fm == NULL) {
         return 0;
     }
-    f->main_state = rd32(f->fm + 0xC0);
-    f->sub = rdp(f->fm + 0x24);
+    f->main_state = FIELDMAP_IsReady != NULL && FIELDMAP_IsReady(f->fm) ? 1u : 0u;
+    f->sub = FIELDMAP_GetSubscreen != NULL ? FIELDMAP_GetSubscreen(f->fm) : NULL;
     if (f->sub == NULL) {
         return 0;
     }
     f->mode = rd32(f->sub);
     f->sstate = rd32(f->sub + 8);
-    f->panel = rdp(f->sub + 0x20);
+    f->panel = FIELD_SUBSCREEN_GetCGear != NULL ? FIELD_SUBSCREEN_GetCGear(f->sub) : NULL;
     return 1;
 }
 
@@ -592,7 +598,7 @@ static int read_party(const FieldNow *f, PartyLine *out, int max)
         POKEPARTY_GetMember == NULL || POKE_TOOL_GetPartyValue == NULL) {
         return 0;
     }
-    gd = rdp(f->gs + 0x1C);
+    gd = GAMESYSTEM_GetGameData != NULL ? GAMESYSTEM_GetGameData(f->gs) : NULL;
     if (gd == NULL) {
         return 0;
     }
@@ -1291,6 +1297,8 @@ static int field_match(void)
  * step (2).
  */
 extern void *GAMESYSTEM_GetEvent(void *gameSystem) __attribute__((weak));
+extern void *GAME_EVENT_GetWork(void *event) __attribute__((weak));
+extern int *GAME_EVENT_GetSeq(void *event) __attribute__((weak));
 extern int ov021_SCRCMD_MSGWIN_MenuEventMain(void *ev, int *seq, void *work) __attribute__((weak));
 extern int ov021_SCRCMD_MSGWIN_YesNoEventMain(void *ev, int *seq, void *work) __attribute__((weak));
 
@@ -1319,11 +1327,12 @@ static int choices_now(const FieldNow *f, u8 **list, u8 **win)
         return 0;
     }
     ev = (u8 *)GAMESYSTEM_GetEvent(f->gs);
-    if (ev == NULL || rd32(ev + 8) != 2u) {
+    if (ev == NULL || GAME_EVENT_GetSeq == NULL || GAME_EVENT_GetWork == NULL ||
+        *GAME_EVENT_GetSeq(ev) != 2) {
         return 0;
     }
-    func = (uintptr_t)rd32(ev + 4);
-    work = rdp(ev + 0x0C);
+    func = (uintptr_t)*(void **)(ev + sizeof(void *));
+    work = (u8 *)GAME_EVENT_GetWork(ev);
     if (work == NULL) {
         return 0;
     }
@@ -1943,7 +1952,9 @@ static int shortcut_event(const FieldNow *f)
         return 0;
     }
     ev = (u8 *)GAMESYSTEM_GetEvent(f->gs);
-    return ev != NULL && (uintptr_t)rd32(ev + 4) == (uintptr_t)ov010_EVENT_SHORTCUT_MENU_MainEvent && rd32(ev + 8) <= 4u;
+    return ev != NULL && GAME_EVENT_GetSeq != NULL &&
+           (uintptr_t)*(void **)(ev + sizeof(void *)) == (uintptr_t)ov010_EVENT_SHORTCUT_MENU_MainEvent &&
+           *GAME_EVENT_GetSeq(ev) <= 4;
 }
 
 static u8 *shortcut_now(const FieldNow *f)
@@ -1954,11 +1965,12 @@ static u8 *shortcut_now(const FieldNow *f)
         return NULL;
     }
     ev = (u8 *)GAMESYSTEM_GetEvent(f->gs);
-    if (ev == NULL || (uintptr_t)rd32(ev + 4) != (uintptr_t)ov010_EVENT_SHORTCUT_MENU_MainEvent ||
-        (rd32(ev + 8) != 3u && rd32(ev + 8) != 4u)) {
+    if (ev == NULL || GAME_EVENT_GetSeq == NULL || GAME_EVENT_GetWork == NULL ||
+        (uintptr_t)*(void **)(ev + sizeof(void *)) != (uintptr_t)ov010_EVENT_SHORTCUT_MENU_MainEvent ||
+        (*GAME_EVENT_GetSeq(ev) != 3 && *GAME_EVENT_GetSeq(ev) != 4)) {
         return NULL;
     }
-    work = rdp(ev + 0x0C);
+    work = (u8 *)GAME_EVENT_GetWork(ev);
     menu = work != NULL ? rdp(work + 0x0C) : NULL;
     return menu != NULL && rdp(menu + 4) != NULL && rdp(menu + 8) != NULL ? menu : NULL;
 }
@@ -2431,7 +2443,7 @@ static int encounter_effect(void)
 {
     void *gs = (&bw_dsref__GameSystemGlobal != NULL && bw_dsref__GameSystemGlobal != NULL)
                ? *(void **)bw_dsref__GameSystemGlobal : NULL;
-    void *fm = gs != NULL ? *(void **)((u8 *)gs + 0x20) : NULL;
+    void *fm = gs != NULL && GAMESYSTEM_GetFieldMap != NULL ? GAMESYSTEM_GetFieldMap(gs) : NULL;
 
     return fm != NULL && ov021_FIELDMAP_GetDrawMode != NULL && ov021_FIELDMAP_GetDrawMode(fm) == 2;
 }
@@ -2691,7 +2703,7 @@ static void field_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
     }
 
     /* The place and the time, from the game. */
-    zone = rd16(f.fm + 0xD8);
+    zone = FIELDMAP_GetZoneId != NULL ? FIELDMAP_GetZoneId(f.fm) : 0;
     place[0] = '\0';
     if (ZONEDATA_GetPlaceNameId != NULL) {
         msg_text(0x59, ZONEDATA_GetPlaceNameId(zone), place, (int)sizeof(place));
@@ -3726,11 +3738,12 @@ static int whiteout_match(void)
     int i;
 
     if (&bw_dsref__GameSystemGlobal == NULL || bw_dsref__GameSystemGlobal == NULL
-        || GAMESYSTEM_GetEvent == NULL || ov010_SCRCMD_NETWORK_WhiteOutEventMain == NULL) {
+        || GAMESYSTEM_GetEvent == NULL || GAMESYSTEM_GetFieldMap == NULL
+        || ov010_SCRCMD_NETWORK_WhiteOutEventMain == NULL) {
         return 0;
     }
     gs = *(const u8 **)bw_dsref__GameSystemGlobal;
-    if (gs == NULL || rdp(gs + 0x20) != NULL) {
+    if (gs == NULL || GAMESYSTEM_GetFieldMap((void *)gs) != NULL) {
         return 0;                   /* a field map runs: the field's recipes */
     }
     ev = (const u8 *)GAMESYSTEM_GetEvent((void *)gs);

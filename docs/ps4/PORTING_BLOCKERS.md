@@ -2,15 +2,16 @@
 
 Ordered by the dependency chain, not by perceived difficulty.
 
-1. **SDK host mismatch.** The installed 12.508.041 compiler and tools are
-   Windows PE programs; the active host is Linux. No official target compile
-   can be claimed here. The distribution bundle includes official GNM/GNMX,
-   PSSL, AudioOut, and user-service samples for implementation reference, but
-   their presence does not provide a runnable Linux toolchain.
-2. **Publishing Tools unavailable on this host.** The SDK bundle includes the
-   official Publishing Tools 4.12 Windows installer, but the tools are not
-   installed or available on `PATH` here. GP4 validation and package creation
-   remain unavailable in this environment.
+1. **Native diagnostic built.** The official SDK 12.508.041 C/C++ and PSSL
+   compilers and linker ran through Proton on the Linux build host. The
+   diagnostic ELF builds with neither Aletheia nor a ROM data tree present.
+2. **Test PKG built; hardware run pending.** `tools/ps4/make_fpkg.sh` turns the
+   SDK ELF into a fake-signed `eboot.bin`, verifies it against the ELF, and
+   builds a PKG that passes PkgTool validation (`docs/ps4/PACKAGING.md`). The
+   PKG installs only on a console that accepts fake-signed packages. A
+   Sony-signed build through Publishing Tools still needs an authorized
+   publishing project. Installation, launch, storage mounts and hardware
+   behavior are unverified.
 3. **LP64 game-data and renderer behavior remain incomplete.** The reconstructed
    game builds and links as x86-64 on the host and the latest headless run
    completes 6,500 simulation frames/VBlank interrupts with title overlays
@@ -22,9 +23,27 @@ Ordered by the dependency chain, not by perceived difficulty.
    is a diagnostic milestone rather than a rendered menu check. A manual LP64
    capture through frame 7,999 still shows the title scene. Debugger evidence
    confirms scripted START reaches `KEY_GetTrgSys` and moves the title proc to
-   state 4, where it waits for a fanfare voice slot to stop; it remains in
-   that state at frame 7,999. Input reaches game logic, but voice completion
-   and new-game progression are not verified. LP64 title
+   state 4. A subsequent scripted A press at frame 7,000 reaches the menu's
+   `STARTMENU_StateSelectRow` handler, so the fanfare wait and menu
+   initialization have progressed. Subsequent LP64 adaptations fixed the
+   observed VRAM transfer queue overwrite of the sound archive INFO block. A
+   later trace exposed a title-menu ABI mismatch: the row builder wrote fixed
+   DS offsets while the LP64 selector read widened fields, causing Continue
+   to be selected with an invalid `0xffff` save location. The row builder,
+   selector, and menu exit now use consistent native fields on LP64 while the
+   original 32-bit layout remains intact. The host run reaches the New Game
+   intro (overlays 67/88/204). Native particle allocator callbacks and
+   heap-list pointers were also corrected. The scripted host run now passes
+   particle texture upload, time-icon bitmap construction, the shadow palette
+   upload, and intro scenario dispatch. Native multi-cell animation bank views
+   and native-sized work areas now let the Linux diagnostic complete 12,500
+   frames through intro initialization. Additional scripted input now passes
+   the animation change after the SRT reset was bounded to its native layout.
+   The first intro particle effect now starts and emits parent and child
+   particles on the host. Native particle drawing and callback accessors
+   remain incomplete. The next intro graphics handler now resolves its
+   packed DS function pointer through the overlay resolver.
+   LP64 title
    character, palette, cell-bank, animation-bank, G3D dispatch, and
    render-surface adaptations still need broader behavioral validation; an
    LP64-only empty-cell guard also needs tracing against original behavior.
@@ -39,9 +58,10 @@ Ordered by the dependency chain, not by perceived difficulty.
    was corrected to read the nature table through Aletheia's per-cartridge
    ARM9 address map (the runtime already relays White/non-English data to the
    English Black layout).
-4. **Full Eidos cross-configure unverified.** The complete 427-unit boot and
-   949-unit overlay set compile and link on the host, but thread/runtime probes
-   and that generated closure have not run under the Sony compiler.
+4. **Full Orbis ELF linked.** The game debug preset configured and linked
+   with the Sony compiler and the local Aletheia worktree, with the ROM data
+   directory absent. Executable conversion, installation and target runtime
+   remain to be verified.
 5. **Full PS4 platform backend incomplete.** The existing Eidos platform
    contract still belongs to SDL. PS4 boot has a separate frame callback using
    Eidos's CPU DS compositor, per-buffer GNM textures, and a PSSL compatibility
@@ -65,12 +85,11 @@ Ordered by the dependency chain, not by perceived difficulty.
    bounded reconnect attempts and clearing stale button/touch state on loss.
    The Eidos boot loop now samples this adapter before each game input frame;
    touchpad coordinates are scaled to the DS bottom-screen's 256x192 input
-   space, and release/loss clears touch state. Right-stick cursor movement
-   while R3 is held provides a stylus fallback when the touchpad is not being
-   touched. The PS4 boot branch passes a host Clang syntax check with SDK
-   headers (the mixed Linux/SDK sysroot needed temporary BSD typedefs); Sony-
-   toolchain and hardware behavior remain unverified. Layout-specific cursor
-   policy and enhanced/compare audio mode remain. SaveData now uses separate
+   space, and release or disconnect clears touch state. The right stick moves
+   an on-screen crosshair, and R3 taps that location. The touchpad takes
+   precedence when touched. The Sony SDK compiled the input and video
+   backends. Hardware input, layout-specific cursor behavior, and enhanced
+   and classic audio modes remain to be verified. SaveData now uses separate
    per-user mounts: 8 MiB for original game saves and the SDK-declared maximum
    1 GiB for imports/extracted assets. PS4 startup uses the existing Eidos ROM
    verifier and transactional extractor, checking `roms/pokemon.nds` or a

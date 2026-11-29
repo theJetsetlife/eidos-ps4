@@ -19,8 +19,8 @@ declarations or documentation.
 
 Profiles exposed by the installed SDK's PSSL MSBuild schema:
 
-- vertex: `sce_vs_vs_lvp`
-- pixel: `sce_ps_lvp`
+- vertex: `sce_vs_vs_orbis`
+- pixel: `sce_ps_orbis`
 
 The same SDK build rules document `-profile`, `-o`, `-cache`, `-cachedir`,
 `-I`, and optional `--auxdata`. These schema values replace the earlier

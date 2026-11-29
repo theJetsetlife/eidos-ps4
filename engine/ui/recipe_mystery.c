@@ -106,35 +106,18 @@ static u32 rd16(const void *p, u32 off) { return *(const u16 *)((const u8 *)p + 
 static u32 rd8(const void *p, u32 off) { return *((const u8 *)p + off); }
 static void *rdp(const void *p, u32 off) { return (void *)(uintptr_t)rd32(p, off); }
 
-/* Mystery Gift is a proc of overlay 121: of the global ProcSys when the
- * title menu starts it, of the game system's own (GameSystem: procSys
- * 0x08) when the game does.  ProcSys: current 0x08; Proc: overlayId 0x04,
- * seq 0x08, work 0x14; the work is there once MYSTERY_Create has run (seq
- * 2: main). */
-static void *mg_work_of(void *sys)
+/* Mystery Gift is a proc of overlay 121, once MYSTERY_Create has run. */
+static void *mg_work_of(void *cur)
 {
-    void *cur = sys != NULL ? rdp(sys, 0x08) : NULL;
-
-    if (cur == NULL || rd32(cur, 0x04) != 121u || rd32(cur, 0x08) != 2u) {
+    if (cur == NULL || eidos_ui_proc_overlay(cur) != 121u || eidos_ui_proc_seq(cur) != 2u) {
         return NULL;
     }
-    return rdp(cur, 0x14);
+    return eidos_ui_proc_work(cur);
 }
 
 static void *mg_work(void)
 {
-    void *w = NULL, *gs;
-
-    if (&g_ProcSys != NULL) {
-        w = mg_work_of(g_ProcSys);
-    } else if (&bw_dsref_g_ProcSys != NULL && bw_dsref_g_ProcSys != NULL) {
-        w = mg_work_of(*(void **)bw_dsref_g_ProcSys);
-    }
-    if (w == NULL && &bw_dsref__GameSystemGlobal != NULL && bw_dsref__GameSystemGlobal != NULL) {
-        gs = *(void **)bw_dsref__GameSystemGlobal;
-        w = gs != NULL ? mg_work_of(rdp(gs, 0x08)) : NULL;
-    }
-    return w;
+    return mg_work_of(eidos_ui_current_proc());
 }
 
 /* The game's 16-bit text as UTF-8 (0xFFFF ends it; line breaks become
@@ -1356,18 +1339,18 @@ static void *bc_work(void)
     /* the match system (overlay 199, ov199/wifibattlematch_sys.c) runs its
      * screens in a proc system of its own: its work's procWork (+0x18)
      * begins with that ProcSys; the menu flow is its current proc */
-    cur = sys != NULL ? rdp(sys, 0x08) : NULL;
-    if (cur == NULL || rd32(cur, 0x04) != 199u || rd32(cur, 0x08) != 2u) {
+    cur = sys != NULL ? *(void **)((u8 *)sys + 0x08) : NULL;
+    if (cur == NULL || eidos_ui_proc_overlay(cur) != 199u || eidos_ui_proc_seq(cur) != 2u) {
         return NULL;
     }
-    w = rdp(cur, 0x14);
+    w = eidos_ui_proc_work(cur);
     pw = w != NULL ? rdp(w, 0x18) : NULL;
     csys = pw != NULL ? rdp(pw, 0x00) : NULL;
-    ccur = csys != NULL ? rdp(csys, 0x08) : NULL;
-    if (ccur == NULL || rd32(ccur, 0x04) != 176u || rd32(ccur, 0x08) != 2u) {
+    ccur = csys != NULL ? *(void **)((u8 *)csys + 0x08) : NULL;
+    if (ccur == NULL || eidos_ui_proc_overlay(ccur) != 176u || eidos_ui_proc_seq(ccur) != 2u) {
         return NULL;
     }
-    return rdp(ccur, 0x14);
+    return eidos_ui_proc_work(ccur);
 }
 
 static int bcomp_match(void)

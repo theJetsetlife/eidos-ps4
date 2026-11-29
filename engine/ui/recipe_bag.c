@@ -8,7 +8,7 @@
  * is chosen, the action list (USE, GIVE, TRASH, REGISTER, ...).
  *
  * The game keeps all the logic.  Everything shown is read from the game's
- * own work area (ItemMenuWork, 32-bit layout, offsets in the comments) and
+ * own work area (ItemMenuWork, offsets in the comments) and
  * from its own message banks; every control becomes the bottom-screen tap
  * the game tests for (the BUTTON_MAN table sButtonHitTable, the pop-up
  * list's run-time rectangles) or a button press.
@@ -374,7 +374,7 @@ static int task_is(const void *work, void (*fn)(void *))
 /* The Bag's work area while the Bag is the app on top, else NULL. */
 static void *bag_work(void)
 {
-    void *gs, *procsys, *cur, *work;
+    void *gs, *cur, *work;
 
     if (!bw_overlay_is_loaded(70)) {
         return NULL;
@@ -387,15 +387,11 @@ static void *bag_work(void)
     if (gs == NULL) {
         return NULL;
     }
-    procsys = rdp(gs, 0x08);
-    if (procsys == NULL) {
+    cur = eidos_ui_current_proc();
+    if (cur == NULL || (int)eidos_ui_proc_overlay(cur) != 70 || (int)eidos_ui_proc_seq(cur) != 2) {
         return NULL;
     }
-    cur = rdp(procsys, 0x08);
-    if (cur == NULL || (int)rd32(cur, 0x04) != 70 || (int)rd32(cur, 0x08) != 2) {
-        return NULL;
-    }
-    work = rdp(cur, 0x14);
+    work = eidos_ui_proc_work(cur);
     if (work == NULL || rdp(work, W_BAG) == NULL) {
         return NULL;
     }

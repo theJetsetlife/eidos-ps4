@@ -23,6 +23,7 @@ every target: the DS build's enums are int-sized (CodeWarrior "-enum int").
 """
 
 import argparse
+import collections
 import concurrent.futures
 import json
 import os
@@ -96,6 +97,49 @@ def dump(job):
         errors = [line for line in p.stderr.splitlines() if "error:" in line]
         return None, "\n".join(errors[:3]) or p.stderr[-1000:]
     return parse(p.stdout), None
+
+
+def build_inventory(details, failures):
+    """Convert raw compiler observations into reviewable compatibility rows.
+
+    Record tags have translation-unit scope, so the ARM layout is part of the
+    identity.  This prevents unrelated local ``struct Work`` declarations from
+    being merged into one candidate.
+    """
+    grouped = collections.defaultdict(list)
+    for row in details:
+        grouped[(row["record"], tuple(row["arm_bits"]))].append(row)
+    inventory = []
+    for (record, arm_bits), rows in sorted(grouped.items()):
+        host_layouts = sorted({tuple(row["host_bits"]) for row in rows})
+        inventory.append({
+            "candidate_kind": "record-layout",
+            "canonical_declaration": record,
+            "representation_category": "ambiguous",
+            "disposition": "unreviewed",
+            "defect_class": "native-layout-diff",
+            "reference_target": REFERENCE,
+            "native_target": rows[0]["target"],
+            "arm_bits": arm_bits,
+            "native_layouts": host_layouts,
+            "affected_units": len({row["file"] for row in rows}),
+            "source_locations": sorted({row["file"] for row in rows}),
+            "validation_evidence": "compiler-record-layout",
+        })
+    for row in failures:
+        inventory.append({
+            "candidate_kind": "analysis-failure",
+            "canonical_declaration": None,
+            "representation_category": "ambiguous",
+            "disposition": "ambiguous",
+            "defect_class": "compiler-analysis-failure",
+            "reference_target": REFERENCE,
+            "native_target": row["target"],
+            "affected_units": 1,
+            "source_locations": [row["file"]],
+            "validation_evidence": row["error"],
+        })
+    return inventory
 
 
 def main():
@@ -197,8 +241,11 @@ def main():
     if a.json:
         json.dump({t: sorted(distinct[t]) for t in distinct}, open(a.json, "w"), indent=1)
     if a.details_json:
+        inventory = build_inventory(details, failures)
         with open(a.details_json, "w") as output:
-            json.dump({"reference": REFERENCE, "units": len(units), "summary": per_target,
+            json.dump({"schema_version": 1, "reference": REFERENCE,
+                       "units": len(units), "summary": per_target,
+                       "inventory": inventory,
                        "differences": details, "failures": failures}, output, indent=2)
     return 0
 

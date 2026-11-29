@@ -344,6 +344,7 @@ extern struct GameEvent *FIELD_STATUS_CreateSubProcEvent(struct GameSystem *game
 extern void GAME_EVENT_CallEvent(struct GameEvent *parent, struct GameEvent *child)
     __attribute__((weak));
 extern struct GameSystem *GAME_EVENT_GetGameSystem(struct GameEvent *event) __attribute__((weak));
+extern struct FieldMap *GAMESYSTEM_GetFieldMap(struct GameSystem *gameSystem) __attribute__((weak));
 extern u16 STRBUF_GetLength(struct Strbuf *strbuf) __attribute__((weak));
 extern u16 *STRBUF_GetChars(struct Strbuf *strbuf) __attribute__((weak));
 /* the screen's process table: field data, bound while ov021 is loaded */
@@ -441,8 +442,8 @@ static int input_event(struct GameEvent *event, int *seq, void *work)
 
         w->args = NAMEIN_SETUP_CreateArgs((unsigned short)INPUT_HEAP, INPUT_KIND, 0, 0,
                                           (int)g_inputs[0].max_units, NULL, NULL);
-        child = w->args == NULL ? NULL
-            : FIELD_STATUS_CreateSubProcEvent(gs, *(struct FieldMap **)((u8 *)gs + 0x20),
+        child = w->args == NULL || GAMESYSTEM_GetFieldMap == NULL ? NULL
+            : FIELD_STATUS_CreateSubProcEvent(gs, GAMESYSTEM_GetFieldMap(gs),
                                               INPUT_OVERLAY, bw_dsref_ov021_gNameInProcData,
                                               w->args);
         if (child == NULL) {

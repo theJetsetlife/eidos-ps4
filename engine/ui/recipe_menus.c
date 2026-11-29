@@ -10,7 +10,7 @@
  * card is green (the card's rows, the trainer's picture, the badge case).
  *
  * The game keeps all the logic.  Everything shown is read from the game's
- * own structs (32-bit layout, offsets in the comments) and its own message
+ * own overlay work records and its own message
  * banks; every control becomes the bottom-screen tap the game tests for or a
  * button press:
  *
@@ -58,12 +58,7 @@
 #define MN_WEAK
 #endif
 
-/* The recipes read the game's structs at the DS layout: 32-bit pointers. */
-#if UINTPTR_MAX == 0xFFFFFFFFu
-#define MN_GAME 1
-#else
-#define MN_GAME 0
-#endif
+/* Overlay-owned work fields below retain their original scalar offsets. */
 
 #define CUT_DEF (UI_CUT_TL | UI_CUT_BR)
 
@@ -75,6 +70,12 @@
 extern void *bw_dsref__GameSystemGlobal MN_WEAK;
 
 extern void  *GAMESYSTEM_GetGameData(const void *gs) MN_WEAK;
+extern void  *GAMESYSTEM_GetFieldMap(const void *gs) MN_WEAK;
+extern void  *GAMESYSTEM_GetEvent(void *gs) MN_WEAK;
+extern void  *GAME_EVENT_GetWork(void *event) MN_WEAK;
+extern int   *GAME_EVENT_GetSeq(void *event) MN_WEAK;
+extern void  *GAME_EVENT_GetParent(void *event) MN_WEAK;
+extern void  *FIELDMAP_GetSubscreen(void *fieldMap) MN_WEAK;
 extern void  *GAMESYSTEM_GetMyPlayerWork(const void *gs) MN_WEAK;
 extern u8     UI_GetInputMode(void) MN_WEAK;
 
@@ -165,14 +166,10 @@ static void *game_system(void)
     return *(void **)bw_dsref__GameSystemGlobal;
 }
 
-/* GameSystem (arm9/ica_anime_shared_types.h): procSys 0x08, event 0x18,
- * gameData 0x1C, fieldMap 0x20.  ProcSys: current 0x08.  Proc: overlayId
- * 0x04, seq 0x08, work 0x14. */
 static void *current_proc(void *gs)
 {
-    void *procsys = rdp(gs, 0x08);
-
-    return procsys != NULL ? rdp(procsys, 0x08) : NULL;
+    (void)gs;
+    return eidos_ui_current_proc();
 }
 
 /* The work of the proc on top when it is overlay `id` and past its init. */
@@ -180,7 +177,7 @@ static void *app_work(int id)
 {
     void *gs, *cur, *work;
 
-    if (!MN_GAME || !bw_overlay_is_loaded((u32)id)) {
+    if (!bw_overlay_is_loaded((u32)id)) {
         return NULL;
     }
     gs = game_system();
@@ -188,10 +185,10 @@ static void *app_work(int id)
         return NULL;
     }
     cur = current_proc(gs);
-    if (cur == NULL || (int)rd32(cur, 0x04) != id || rd32(cur, 0x08) < 2u) {
+    if (cur == NULL || (int)eidos_ui_proc_overlay(cur) != id || eidos_ui_proc_seq(cur) < 2u) {
         return NULL;
     }
-    work = rdp(cur, 0x14);
+    work = eidos_ui_proc_work(cur);
     return work;
 }
 
@@ -1270,19 +1267,16 @@ static int save_read(SaveInfo *s)
     void *gs, *fm, *sub, *ev, *rew;
 
     memset(s, 0, sizeof *s);
-    if (!MN_GAME) {
-        return 0;
-    }
     gs = game_system();
     if (gs == NULL) {
         return 0;
     }
-    fm = rdp(gs, 0x20);
-    ev = rdp(gs, 0x18);
+    fm = GAMESYSTEM_GetFieldMap != NULL ? GAMESYSTEM_GetFieldMap(gs) : NULL;
+    ev = GAMESYSTEM_GetEvent != NULL ? GAMESYSTEM_GetEvent(gs) : NULL;
     if (fm == NULL || ev == NULL) {
         return 0;
     }
-    sub = rdp(fm, 0x24);
+    sub = FIELDMAP_GetSubscreen != NULL ? FIELDMAP_GetSubscreen(fm) : NULL;
     if (sub == NULL || rd32(sub, 0x00) != 7u || !bw_overlay_is_loaded(34)) {
         return 0;
     }
@@ -1689,15 +1683,15 @@ static int card_read(CardInfo *ci)
     void *gs, *cur, *work, *child, *ccur, *param, *vw;
 
     memset(ci, 0, sizeof *ci);
-    if (!MN_GAME || !bw_overlay_is_loaded(111)) {
+    if (!bw_overlay_is_loaded(111)) {
         return 0;
     }
     gs = game_system();
     cur = gs != NULL ? current_proc(gs) : NULL;
-    if (cur == NULL || (int)rd32(cur, 0x04) != 111 || rd32(cur, 0x08) < 2u) {
+    if (cur == NULL || (int)eidos_ui_proc_overlay(cur) != 111 || eidos_ui_proc_seq(cur) < 2u) {
         return 0;
     }
-    work = rdp(cur, 0x14);
+    work = eidos_ui_proc_work(cur);
     if (!plausible(work)) {
         return 0;
     }
@@ -1708,7 +1702,7 @@ static int card_read(CardInfo *ci)
     ci->work = work;
     ci->prof = rdp(param, 0x00);
     child = rdp(work, 0x08);
-    ccur = plausible(child) ? rdp(child, 0x08) : NULL;
+    ccur = plausible(child) ? *(void **)((u8 *)child + 0x08) : NULL;
     if (ccur == NULL) {
         ci->kind = CK_BETWEEN;
         return 1;
@@ -1717,7 +1711,7 @@ static int card_read(CardInfo *ci)
      * card keeps it at 0x28 (ViewerWork.info), the badge viewer in the
      * arguments it was given (ViewerTextWork.parent, 0x108; ViewerArgs.info
      * first).  Anything else is the name editor or a screen between. */
-    vw = rdp(ccur, 0x14);
+    vw = eidos_ui_proc_work(ccur);
     if (!plausible(vw)) {
         ci->kind = CK_BETWEEN;
         return 1;
@@ -3171,9 +3165,9 @@ static void entree_title_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFram
  * 0x14), NULL before it has one. */
 static void *proc_work_of(void *procsys)
 {
-    void *cur = procsys != NULL ? rdp(procsys, 0x08) : NULL;
+    void *cur = procsys != NULL ? *(void **)((u8 *)procsys + 0x08) : NULL;
 
-    return cur != NULL ? rdp(cur, 0x14) : NULL;
+    return eidos_ui_proc_work(cur);
 }
 
 /* The Bmp of a BmpWin, NULL when the window is not live. */
@@ -3600,10 +3594,10 @@ static int survey_step(void)
 {
     void *gs = game_system(), *cur;
 
-    if (gs == NULL || (cur = current_proc(gs)) == NULL || (int)rd32(cur, 0x04) != RS_OVERLAY) {
+    if (gs == NULL || (cur = current_proc(gs)) == NULL || (int)eidos_ui_proc_overlay(cur) != RS_OVERLAY) {
         return -1;
     }
-    return (int)rd32(cur, 0x08) * 100 + (int)rd32(cur, 0x0C);
+    return (int)eidos_ui_proc_seq(cur) * 100 + (int)eidos_ui_proc_subseq(cur);
 }
 
 static int survey_match(void)
@@ -4211,7 +4205,8 @@ static const u8 *catch_work(const u8 **ret)
     const u8 *rw;
 
     *ret = NULL;
-    if (gs == NULL || (cur = current_proc(gs)) == NULL || rd32(cur, 0x04) != 92 || (rw = rdp(cur, 0x14)) == NULL) {
+    if (gs == NULL || (cur = current_proc(gs)) == NULL || eidos_ui_proc_overlay(cur) != 92 ||
+        (rw = eidos_ui_proc_work(cur)) == NULL) {
         return NULL;
     }
     inner = rdp(rw, 0x40) != NULL ? rdp(rdp(rw, 0x40), 0x08) : NULL;
@@ -4739,10 +4734,10 @@ static int ending_overlay(void)
     void *gs = game_system(), *cur;
     int ov;
 
-    if (gs == NULL || (cur = current_proc(gs)) == NULL || rd32(cur, 0x08) < 2u) {
+    if (gs == NULL || (cur = current_proc(gs)) == NULL || eidos_ui_proc_seq(cur) < 2u) {
         return -1;
     }
-    ov = (int)rd32(cur, 0x04);
+    ov = (int)eidos_ui_proc_overlay(cur);
     return ov == 180 || ov == 181 || ov == 182 ? ov : -1;
 }
 
@@ -4861,10 +4856,10 @@ static int demo3d_match(void)
 {
     void *gs = game_system(), *cur;
 
-    if (gs == NULL || (cur = current_proc(gs)) == NULL || rd32(cur, 0x08) < 2u) {
+    if (gs == NULL || (cur = current_proc(gs)) == NULL || eidos_ui_proc_seq(cur) < 2u) {
         return 0;
     }
-    return (int)rd32(cur, 0x04) == 203;
+    return (int)eidos_ui_proc_overlay(cur) == 203;
 }
 
 static void demo3d_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
@@ -5005,11 +5000,11 @@ static const u8 *trade_event_work(void)
     int depth;
 
     for (depth = 0; ev != NULL && depth < 6; depth++) {
-        if (ov021_FLD_TRADE_EventMain != NULL
-            && (uintptr_t)rd32(ev, 4) == (uintptr_t)ov021_FLD_TRADE_EventMain) {
-            return (const u8 *)rdp(ev, 0x0C);
+        if (ov021_FLD_TRADE_EventMain != NULL && GAME_EVENT_GetWork != NULL &&
+            (uintptr_t)*(void **)(ev + sizeof(void *)) == (uintptr_t)ov021_FLD_TRADE_EventMain) {
+            return (const u8 *)GAME_EVENT_GetWork((void *)ev);
         }
-        ev = (const u8 *)rdp(ev, 0);
+        ev = GAME_EVENT_GetParent != NULL ? (const u8 *)GAME_EVENT_GetParent((void *)ev) : NULL;
     }
     return NULL;
 }
@@ -6194,11 +6189,11 @@ static int vs_match(void)
     if (app_work(VS_OVERLAY) != NULL) {
         return 1;
     }
-    if (!MN_GAME || !bw_overlay_is_loaded(VS_OVERLAY) || (gs = game_system()) == NULL
-        || (cur = current_proc(gs)) == NULL || rd32(cur, 0x04) != 0xFFFFFFFFu) {
+    if (!bw_overlay_is_loaded(VS_OVERLAY) || (gs = game_system()) == NULL
+        || (cur = current_proc(gs)) == NULL || eidos_ui_proc_overlay(cur) != 0xFFFFFFFFu) {
         return 0;
     }
-    w = rdp(cur, 0x14);
+    w = eidos_ui_proc_work(cur);
     ps = ds_main_ptr(w) ? rdp(w, 0x00) : NULL;
     inner = ds_main_ptr(ps) ? rdp(ps, 0x08) : NULL;
     return ds_main_ptr(inner) && (int)rd32(inner, 0x04) == VS_OVERLAY && rd32(inner, 0x08) >= 2u;

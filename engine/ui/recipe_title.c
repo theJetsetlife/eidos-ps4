@@ -21,8 +21,9 @@
  *                 overworld figure, which walks while the mouse is over the
  *                 card.
  *
- * Everything shown is read from the game's own structs (32-bit layouts, the
- * offsets are in the comments); a missing accessor leaves its part out.
+ * Everything shown is read from the game's own structs. Pointer-bearing
+ * native records use accessors or native declarations; byte-serialized game
+ * data keeps its explicit format offsets.
  */
 
 #include <stdint.h>
@@ -65,6 +66,7 @@ extern void *bw_dsref_ov088_d_021BD574 TT_WEAK;     /* title ProcData      */
 extern void *bw_dsref_ov088_d_021BD66C TT_WEAK;     /* menu ProcData       */
 extern void *bw_dsref_ov088_d_0209DF9C TT_WEAK;     /* intro cutscene ProcData */
 extern void *bw_dsref__GameSystemGlobal TT_WEAK;
+extern void *GAMESYSTEM_GetFieldMap(const void *gameSystem) TT_WEAK;
 extern int bw_overlay_is_loaded(u32 id) TT_WEAK;
 
 extern void  *SAVE_CONTROL_Get(void) TT_WEAK;
@@ -2312,7 +2314,7 @@ static int boot_match(void)
 
         static int field_seen;
 
-        if (gs != NULL && *(u32 *)((u8 *)gs + 0x20) != 0u) {
+        if (gs != NULL && GAMESYSTEM_GetFieldMap != NULL && GAMESYSTEM_GetFieldMap(gs) != NULL) {
             field_seen = 1;
         }
         /* the cutscene comes once, before the first field of a run: once a

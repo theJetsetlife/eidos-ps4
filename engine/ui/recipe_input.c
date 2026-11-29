@@ -8,8 +8,8 @@
  * of its cell in the game's own picker: a click taps the centre of that
  * cell on the bottom screen, so the game does the typing.
  *
- * The game's structs are read by offset (32-bit layout; the build is
- * ILP32), the way sdk/mp.c reads the game system.
+ * Native proc metadata is read through ui.c's accessors; individual
+ * overlay work records retain the offsets established by their types.
  */
 
 #include "ui.h"
@@ -89,23 +89,23 @@ static void *rdp(const void *p, u32 off)
     return (void *)(uintptr_t)address;
 }
 
-/* Proc: data 0x00, overlayId 0x04, seq 0x08, work 0x14.  ProcSys: current 0x08. */
+/* ProcSys.current remains at 0x08; Proc fields use the native accessors. */
 static void *procsys_top(void *ps)
 {
-    return ps != NULL ? rdp(ps, 0x08) : NULL;
+    return ps != NULL ? *(void **)((u8 *)ps + 0x08) : NULL;
 }
 
 static int proc_overlay(void *proc)
 {
-    return proc != NULL ? (int)rd32(proc, 0x04) : -1;
+    return proc != NULL ? (int)eidos_ui_proc_overlay(proc) : -1;
 }
 
 static void *proc_work(void *proc, int overlay)
 {
-    if (proc == NULL || proc_overlay(proc) != overlay || (int)rd32(proc, 0x08) < 2) {
+    if (proc == NULL || proc_overlay(proc) != overlay || (int)eidos_ui_proc_seq(proc) < 2) {
         return NULL;
     }
-    return rdp(proc, 0x14);
+    return eidos_ui_proc_work(proc);
 }
 
 #define OV_NAMEIN 194
@@ -120,7 +120,7 @@ static void *game_proc_top(void)
         return NULL;
     }
     memcpy(&gs, bw_dsref__GameSystemGlobal, sizeof(gs));
-    return gs != NULL ? procsys_top(rdp(gs, 0x08)) : NULL;
+    return gs != NULL ? eidos_ui_current_proc() : NULL;
 }
 
 /* The new game's intro keeps its own proc stack in its work (+0x30). */
