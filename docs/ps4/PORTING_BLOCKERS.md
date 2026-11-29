@@ -25,6 +25,9 @@ in `ENGINEERING_LOG.md`. Order follows dependencies and observed impact.
    transforms, and fog. Front-only, leaf, and translucent paths remain on CPU
    fallback. No mapped backdrop GPU pixels or visual parity are validated.
    Scene-less sky-color backdrops use the native path with a CPU fallback.
+   A source-level fallback sequencing defect has been corrected so an
+   intermediate compatibility pass cannot mark an incomplete composite ready;
+   the official Orbis build links, but runtime regression evidence is absent.
    Complete semantic rendering for world and battle geometry,
    textures, state, depth/transparency, sky/fog, front layers, leaves, both
    screens, and unified composition. Validate native output against CPU

@@ -2283,7 +2283,6 @@ static int draw_ds_compatibility(
                                     snapshot_vertex_count) != 0) {
         return -1;
     }
-    video->gpu_frame_ready = true;
     return 0;
 }
 
@@ -2292,8 +2291,16 @@ extern "C" int eidos_ps4_video_draw_ds_compatibility_snapshot_flat(
     int cursor_x, int cursor_y, uint8_t presentation_mode,
     const EidosPs4SnapshotVertex *vertices, uint32_t vertex_count)
 {
-    return draw_ds_compatibility(video, top_rgba, bottom_rgba, cursor_x, cursor_y,
-                                 presentation_mode, vertices, vertex_count, false);
+    const int result = draw_ds_compatibility(
+        video, top_rgba, bottom_rgba, cursor_x, cursor_y,
+        presentation_mode, vertices, vertex_count, false);
+    if (result == 0) {
+        /* This public entry point owns the complete compatibility frame.
+         * The composite path calls the same recorder as an intermediate
+         * stage and marks readiness only after its final 2D pass succeeds. */
+        video->gpu_frame_ready = true;
+    }
+    return result;
 }
 
 extern "C" int eidos_ps4_video_draw_ds_compatibility(

@@ -1,6 +1,6 @@
 # Eidos PS4 agent handoff
 
-Checkpoint: 2026-11-28 (America/Los_Angeles)
+Checkpoint: 2026-11-29 (America/Los_Angeles)
 Project state: experimental native port; product goal remains active and
 substantially incomplete.
 
@@ -58,21 +58,22 @@ circumstances. Never destroy, overwrite, or experiment destructively on the
 user's ROM, extraction, or saves. Keep proprietary assets and SDK material out
 of Git and distributable artifacts.
 
-The user most recently asked to save at a major checkpoint, update project docs
-for full-context continuity and the new method, prepare a handoff, then stop.
-Do not resume implementation after this documentation checkpoint unless the
-user requests it.
+The master implementation goal has since been resumed. Continue its current
+priorities; this handoff is not a stop instruction.
 
 ## Authoritative state at checkpoint
 
 - Repository: `https://github.com/theJetsetlife/eidos-ps4`
-- Current worktree: `/home/majorxghost/eidos-ps4/.claude/worktrees/game-pkg-and-dev`
-- Branch: `release`
-- This handoff is maintained with the current checkpoint commit on `release`;
-  verify `HEAD` and `origin/release` before acting. The primary checkout remains
-  separate and must not be touched.
-- Primary checkout `/home/majorxghost/eidos-ps4` is a separate dirty worktree
-  on `port/ps4-orbis-sdk1250`; do not clean, reset, or overwrite it.
+- Active checkout: `/home/majorxghost/eidos-ps4`, local branch
+  `port/ps4-orbis-sdk1250`, HEAD `555855d507dcda902a5176d90a81fc93f109e24f`.
+  `origin/release` points to that same revision. The user requires pushes only
+  to `release`; push explicitly as `git push origin HEAD:release`, without PRs.
+  The local `release` branch belongs to the separate worktree below and is
+  stale; do not check it out or modify that worktree.
+- Preserve the existing untracked `.claude/`, save archive, and bundle files in
+  the active checkout. Do not clean, reset, or overwrite them.
+- `/home/majorxghost/eidos-ps4/.claude/worktrees/game-pkg-and-dev` is a
+  separate `release` worktree at `98fa019`, behind the remote. Do not edit it.
 - Other worktrees include `/home/majorxghost/eidos-release-build` at detached
   `af885df`, `/tmp/eidos-itemmenu-review` at detached `189edef`, and
   `/tmp/eidos-upstream-integration` at detached `b8f9fed`. They are not the
@@ -84,12 +85,12 @@ user requests it.
 - Upstream reference: `https://github.com/Project-Holon/eidos`; confirm and
   record exact revision for comparisons. Do not infer upstream behavior from
   memory.
-- SDK: Sony Orbis 12.508.041. A previous usable local setup was
-  `/tmp/eidos-orbis-sdk-zvjgnvre` with tools under `/tmp/eidos-build-tools/bin`;
-  paths may have changed. The last known official optimized build directory
-  was `/tmp/eidos-release-orbis-297d320`. Verify current CMake cache before
-  reusing. Build artifacts are not proof of the current source unless
-  provenance matches.
+- SDK: Sony Orbis 12.508.041 at `/tmp/eidos-orbis-sdk-zvjgnvre`; tools under
+  `/tmp/eidos-build-tools/bin`. `/tmp/eidos-lp64-audit-build` is configured
+  with the official Orbis C/C++ compilers, `PS4=ON`, and the clean pinned
+  Aletheia tree above. Its incremental `eidos_boot.elf` build linked revision
+  `555855d`; build provenance labels the Eidos tree dirty because preserved
+  untracked user artifacts exist. Confirm provenance on future builds.
 - No FPKG was made in this checkpoint. Package creation is intentionally
   deferred until the full audit ends.
 
@@ -130,6 +131,12 @@ diagnostic flat triangle is not production rendering. At this checkpoint:
   pixels, texture sampling, visual parity, and performance have not been
   validated. Scene-less sky-color backdrops remain supported. There is no
   complete native battle-map renderer.
+- The composition lifecycle now initializes the shared game shaders on
+  2D-only frames and allocates composition uniforms after context reset. A
+  fallback-readiness defect was just corrected: the compatibility helper no
+  longer marks an intermediate draw complete; public standalone draws and the
+  fully composed frame own that transition. This latest correction compiled
+  and linked but has no regression or hardware validation yet.
 - Production shader coverage, secondary-screen path, resource correctness,
   and true native-detail 1080p rendering remain incomplete.
 
@@ -201,7 +208,10 @@ native battle map rendering; every mapped-scene feature outside the current
 experimental opaque subset must retain CPU fallback.
 
 Current native preflight in `engine/platform/ps4/video_ps4.cpp` accepts a
-bounded subset of mapped scenes and rejects unsupported features. Native
+bounded subset of mapped scenes and rejects unsupported features. The native
+backdrop currently renders only before the game's polygons; it does not yet
+implement the desktop renderer's sprite-key matching, sprite depth, front
+occlusion pass, or leaf ordering. Native
 snapshot conversion in `engine/platform/ps4/snapshot_vertices_ps4.c` does not
 implement the full `BmapScene` contract. Desktop reference paths are around `bd_draw` in
 `engine/platform/plat_sdlgpu3d.c` and `backdrop_matrix`/draw code in
@@ -215,10 +225,11 @@ correctly validated alternative exists.
 
 ## Next work sequence
 
-1. Start from this exact branch and inspect `git status`, all worktrees, remote
-   refs, Aletheia cleanliness/revision, upstream revision, SDK/cache identity,
-   and generator provenance. Do not modify dirty sibling trees.
-2. Audit the battle initialization path from the earliest state divergence:
+1. Continue from `555855d` in the active checkout. Preserve sibling worktrees
+   and untracked user artifacts. Recheck `origin/release`, Aletheia, and build
+   provenance before each build/push.
+2. Add focused regression evidence for the intermediate-frame readiness fix
+   and continue the battle initialization path:
    field encounter transition, battle overlay/link closure, startup ordering,
    allocations and native ABI. Use source and existing logs/harnesses, not a
    new package or a gameplay replay. Determine whether the failure is a battle

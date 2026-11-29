@@ -1,10 +1,10 @@
 # PS4 port architecture
 
-## Current renderer status (2026-11-28)
+## Current renderer status (2026-11-29)
 
 The paragraphs below describe the compatibility architecture and design intent;
 they are not a claim that production rendering is complete. At `release`
-`fb1ebe342e60dfbd560e4857e61bc5277e666649`, an opt-in experimental path can
+`555855d507dcda902a5176d90a81fc93f109e24f`, an opt-in experimental path can
 record supported game 3D snapshots and compose them through the upstream GPU
 2D layer shader. Eligible frames can defer CPU 3D rasterization and main-screen
 2D composition, retaining CPU reconstruction/reference output for fallback;
@@ -12,7 +12,9 @@ valid scene-less battle backdrops also defer and render their sky-color clear
 on the native path, with matching CPU reconstruction;
 the secondary screen still uses CPU composition. The per-frame CPU-skip state
 is cleared after output. Unsupported features, capture, missing resources,
-recording/composition errors, and mapped battle backdrops remain on fallback.
+recording/composition errors, and unsupported mapped battle passes remain on
+fallback. A bounded subset records sky and opaque mapped backdrop draws with
+textures/mips, UV animation, camera/billboard/bob transforms, and fog.
 
 This is not evidence of physical GPU activation or correctness. The latest
 user-provided hardware profile, from a different Eidos revision and dirty
@@ -24,13 +26,12 @@ residency, accepted submissions, GPU execution, synchronization, and actual
 presentation separately. CPU raster/composition time reduction alone does not
 prove a displayed-FPS improvement.
 
-Battle map/backdrop rendering is not connected to this path: PS4 preflight
-still rejects snapshots with non-null `backdrop.scene`. The sky-only case is
-supported. Do not remove the mapped-scene guard while map passes, textures,
-fog, sprite depth/cover, front pass, translucency, leaves, ordering, and
-lifetimes are absent. The user-reported battle initialization failure is a
-separate unresolved behavior until traced to an actual violated invariant; do
-not assume it is itself a 3D rendering defect.
+Mapped scene rendering is experimental and incomplete: front-only maps,
+translucent draws, and leaves still fall back. Sprite-key matching, sprite
+depth/cover, front passes, full map ordering, and GPU pixel parity remain
+unvalidated. The user-reported battle initialization failure is a separate
+unresolved behavior until traced to an actual violated invariant; do not
+assume it is itself a 3D rendering defect.
 
 The shared battle camera/projection matrix now lives in
 `engine/world/bmap.h::bmap_battle_view_matrix`; the OpenGL and SDL GPU desktop

@@ -2667,3 +2667,29 @@ revision. `git diff --check` passed. No tests, package, or console operation
 were performed. There is no GPU pixel, visual parity, battle flow, or
 performance evidence for the new mapped-scene path; it remains experimental and
 is not ready for hardware acceptance.
+
+## 2026-11-29 — Keep GPU frame readiness owned by final draw
+
+Audited the three rendering-lifecycle candidates against current source. The
+pure-2D composition path calls `initialize_game_program` itself, so cold-start
+shader setup does not rely on a prior 3D frame. In `draw_game_composite`, the
+compatibility pass that precedes 2D composition runs after any context reset
+and allocates its composition constants afterward, so those command-buffer
+allocations are not invalidated by that reset.
+
+The deferred fallback candidate remained defective: the shared private
+compatibility recorder set `gpu_frame_ready` as soon as its intermediate pass
+succeeded. If the later game-layer composition failed, the boot fallback
+reconstructed CPU output but the final compatibility redraw rejected the frame
+as already ready. Removed that premature state transition. Standalone public
+compatibility draws mark readiness after the entire draw succeeds, while
+`draw_game_composite` keeps ownership and marks it only after the final 2D pass.
+Thus failed composite recording can reset the unsubmitted context and use the
+CPU fallback. This is source-path validation; no runtime regression was run.
+
+The official Orbis incremental `eidos_boot.elf` target compiled and linked with
+SDK 12.508.041, the clean pinned Aletheia revision
+`995615a30f1b1d47109d435a7cb355983ec32e18`, and the 24-shader manifest.
+`git diff --check` passed. No tests, package, or console operation were
+performed. GPU execution, fallback pixels, and physical behavior remain
+unverified.
