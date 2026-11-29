@@ -2245,6 +2245,64 @@ def native_musical_camera_target(source: str, path: str) -> str:
     return source
 
 
+def native_lp64_pointer_arrays(source: str, path: str) -> str:
+    """Use typed native pointer arrays in recovered overlay code.
+
+    These DS expressions step through arrays of pointers with a four-byte
+    stride.  The corresponding declarations are present in the overlay
+    sources, so native builds must index those members instead.
+    """
+    normalized = path.replace("\\", "/")
+    if normalized.endswith("/src/game/ov112/mus_shot_photo.c"):
+        source = _need(
+            source,
+            "    for(i=0;i<4;i++) GFL_HEAP_Free(*(void **)(scene+i*4+8));",
+            "    for (i = 0; i < 4; i++) GFL_HEAP_Free(((ShotScene *)scene)->objects[i]);")
+    elif normalized.endswith("/src/game/ov132/sta_act_script.c"):
+        source = _need(
+            source,
+            "    char **slot;\n    void *cur;",
+            "    void *cur;")
+        source = _need(
+            source,
+            "        slot = (char **)(p + i * 4);\n        if (slot[3] != 0) {\n"
+            "            VM_End(((struct ScriptEntry *)(slot[3]))->vm);\n"
+            "            VM_Delete(((struct ScriptEntry *)(slot[3]))->vm);\n"
+            "            if (((struct ScriptEntry *)(slot[3]))->flags & 8) GFL_HEAP_Free(((struct ScriptEntry *)(slot[3]))->table);\n"
+            "            GFL_HEAP_Free(slot[3]);\n            slot[3] = 0;",
+            "        if (((struct ScriptSystem *)p)->scripts[i] != 0) {\n"
+            "            VM_End(((struct ScriptEntry *)((struct ScriptSystem *)p)->scripts[i])->vm);\n"
+            "            VM_Delete(((struct ScriptEntry *)((struct ScriptSystem *)p)->scripts[i])->vm);\n"
+            "            if (((struct ScriptEntry *)((struct ScriptSystem *)p)->scripts[i])->flags & 8) GFL_HEAP_Free(((struct ScriptEntry *)((struct ScriptSystem *)p)->scripts[i])->table);\n"
+            "            GFL_HEAP_Free(((struct ScriptSystem *)p)->scripts[i]);\n"
+            "            ((struct ScriptSystem *)p)->scripts[i] = 0;")
+        source = _need(source, "    char **slot;\n    u8 i;\n    int ready;",
+                        "    u8 i;\n    int ready;")
+        source = _need(
+            source,
+            "            slot = (char **)(p + i * 4);\n            if (slot[3] != 0) {\n"
+            "                if (STA_ACT_SCRIPT_RunScript(p, slot[3]) == 1) {\n"
+            "                    GFL_HEAP_Free(slot[3]);\n                    slot[3] = 0;\n"
+            "                } else {\n                    if ((((struct ScriptEntry *)(slot[3]))->flags & 2) && !(((struct ScriptEntry *)(slot[3]))->flags & 4)) ready = 0;",
+            "            if (((struct ScriptSystem *)p)->scripts[i] != 0) {\n"
+            "                if (STA_ACT_SCRIPT_RunScript(p, ((struct ScriptSystem *)p)->scripts[i]) == 1) {\n"
+            "                    GFL_HEAP_Free(((struct ScriptSystem *)p)->scripts[i]);\n"
+            "                    ((struct ScriptSystem *)p)->scripts[i] = 0;\n"
+            "                } else {\n"
+            "                    if ((((struct ScriptEntry *)((struct ScriptSystem *)p)->scripts[i])->flags & 2) && !(((struct ScriptEntry *)((struct ScriptSystem *)p)->scripts[i])->flags & 4)) ready = 0;")
+    elif normalized.endswith("/src/game/ov132/sta_acting.c"):
+        source = _need(
+            source,
+            "unsigned char STA_ACTING_GetRecordScore(char *p, unsigned int player) { return *(unsigned short *)(((char **)(((char *)((struct ActingScene *)p)->input) + player * 4))[1] + 0x4A); }",
+            "unsigned char STA_ACTING_GetRecordScore(char *p, unsigned int player) { return ((struct ActingScene *)p)->input->players[player]->score; }")
+    elif normalized.endswith("/src/game/ov225/manual_list.c"):
+        source = _need(
+            source,
+            "for(i=0;i<8;i++) if(*(u8 **)(work+i*4+12)) APP_TASKMENU_WIN_Delete((struct TaskMenuWin *)(*(u8 **)(work+i*4+12)));",
+            "for (i = 0; i < 8; i++) if (((struct ManualListWork *)work)->win[i]) APP_TASKMENU_WIN_Delete(((struct ManualListWork *)work)->win[i]);")
+    return source
+
+
 def native_wordwin_thumb_row(source: str, path: str) -> str:
     """Define the row result for every thumb coordinate in the word window.
 
@@ -2709,6 +2767,8 @@ def main(argv=None) -> int:
     source = native_variadic_abi(source, src_path)
     source = native_defined_locals(source, src_path)
     source = native_musical_camera_target(source, src_path)
+    if a.pointer_width and a.pointer_width > 4:
+        source = native_lp64_pointer_arrays(source, src_path)
     source = native_wordwin_thumb_row(source, src_path)
     source = native_wifi_report_modes(source, src_path)
     source = native_itemmenu_control_domains(source, src_path)

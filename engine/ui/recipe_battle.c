@@ -103,8 +103,12 @@ static int rds16(const u8 *p, u32 off)
 
 static u8 *rdp(const u8 *p, u32 off)
 {
-    u32 v = rd32(p, off);
-    return v != 0 ? (u8 *)bw_ds_try_ptr(v) : NULL;
+    uintptr_t v = 0;
+
+    /* These records are compiled natively on PS4.  Their pointer members
+     * occupy sizeof(void *), and contain host pointers, not DS addresses. */
+    memcpy(&v, p + off, sizeof(void *));
+    return v != 0 ? (u8 *)v : NULL;
 }
 
 /* A game pointer: inside the game's main RAM, wherever the host keeps it
@@ -323,6 +327,7 @@ typedef struct Bt {
     u8 *core;           /* BtlvCore                                 */
     u8 *aux;            /* BtlvAuxView, NULL before the menus       */
     u8 *in;             /* BtlvInput, NULL before the menus         */
+    u8 *gauge;          /* BtlvGaugeWork                            */
     int screen;         /* BtlvInput.screen                         */
     int rule;           /* 0 single, 1 double, 2 triple, 3 rotation */
     u8 *bag;            /* BagWork, NULL when no Bag is up          */
@@ -330,36 +335,151 @@ typedef struct Bt {
     u32 frame;
 } Bt;
 
-#define DS_GBTLVEFF 0x0220AF20u
-
 static Bt g_bt;
 static int g_bt_ok;
 static u32 g_bt_stamp = 0xFFFFFFFFu;
 
-/* Walk the battle effect work's task list for the work object whose first
- * word is `first`. */
-static u8 *find_task_work(const u8 *eff, u32 first)
+/* LP64 layout values from the pinned Aletheia declarations.  These are the
+ * offsets after native pointer widening; the DS comments in those headers
+ * describe the original 32-bit layout and must not be used here. */
+enum {
+    BTLV_CORE_NATIVE_STEP_STATE = 0x028,
+    BTLV_CORE_NATIVE_SUBSTEP = 0x1F0,
+    BTLV_CORE_NATIVE_SCENE_UNIT = 0x200,
+    BTLV_CORE_NATIVE_AUX_VIEW = 0x208,
+    BTLV_AUX_NATIVE_ACTION = 0x0C8,
+    BTLV_AUX_NATIVE_CAN_BACK = 0x0EB,
+    BTLV_AUX_NATIVE_INPUT = 0x128,
+    BTLV_INPUT_NATIVE_SCREEN = 0x0A8,
+    BTLV_INPUT_NATIVE_FLAGS = 0x0C8,
+    BTLV_INPUT_NATIVE_STRUGGLE = 0x360,
+    BTLV_INPUT_NATIVE_LAST_CHOICE = 0x39E,
+    BTLV_INPUT_NATIVE_ENABLED = 0x3B6,
+    BTLV_INPUT_NATIVE_PARTY_INDEX = 0x3DC,
+    BTLV_INPUT_NATIVE_CURSOR_VISIBLE = 0x3D0,
+    BTLV_INPUT_NATIVE_POKE_PARAM = 0x408,
+    BTLV_CORE_NATIVE_POKE_PARAM = 0x0F0,
+    BTLV_CORE_NATIVE_TASK_WORK = 0x04C,
+    BTLV_CORE_NATIVE_MSG_BUFFER = 0x0D0,
+    BTL_MAIN_NATIVE_OWN_FIRST_SLOT = 0x6E5,
+    BTL_MAIN_NATIVE_SIDES = 0x110,
+    BTL_SIDE_NATIVE_SIZE = 0x1D0,
+    BTLV_SCU_NATIVE_MSG_WIN_CHARS = 0x008,
+    BTLV_SCU_NATIVE_TEXT_BUF = 0x060,
+    BTLV_SCU_NATIVE_NAME_PLATES = 0x110,
+    BTLV_SCU_NATIVE_MAIN_PROC = 0x188,
+    BTLV_SCU_NATIVE_PROC_STATE = 0x198,
+    BTLV_SCU_NATIVE_PARTY_SOURCE = 0x240,
+    BTLV_SCU_NATIVE_BALL_STATES = 0x248,
+    BTLV_SCU_NATIVE_NAME_PLATE_SIZE = 0x030,
+    BTLV_NAME_PLATE_NATIVE_BMP = 0x008,
+    BTLV_NAME_PLATE_NATIVE_TEMPLATE = 0x018,
+    BTLV_NAME_PLATE_NATIVE_FLAGS = 0x02E,
+    BTLV_GAUGE_NATIVE_SLOT_BASE = 0x058,
+    BTLV_GAUGE_NATIVE_SLOT_STRIDE = 0x0A0,
+    BTLV_GAUGE_NATIVE_HP = 0x060,
+    BTLV_GAUGE_NATIVE_MAX_HP = 0x064,
+    BTLV_GAUGE_NATIVE_HP_ANIM = 0x068,
+    BTLV_GAUGE_NATIVE_EXP = 0x06C,
+    BTLV_GAUGE_NATIVE_EXP_MAX = 0x070,
+    BTLV_GAUGE_NATIVE_EXP_DELTA = 0x078,
+    BTLV_GAUGE_NATIVE_HP_DELTA = 0x080,
+    BTLV_GAUGE_NATIVE_LEVEL = 0x084,
+    BTLV_GAUGE_NATIVE_CAUGHT = 0x087,
+    BTLV_GAUGE_NATIVE_FLAGS = 0x088,
+    BAG_NATIVE_MENU_CURSOR_X = 0x048,
+    BAG_NATIVE_MENU_CURSOR_Y = 0x050,
+    BAG_NATIVE_CURSOR = 0x288,
+    BAG_NATIVE_ROWS = 0x2A0,
+    BAG_NATIVE_STATE = 0x784,
+    BAG_NATIVE_PAGE = 0x786,
+    BAG_NATIVE_POCKET = 0x787,
+    BAG_NATIVE_COUNTS = 0x789,
+    BAG_NATIVE_PAGES = 0x78D,
+    BAG_NATIVE_KEY_ITEM = 0x794,
+    BAG_NATIVE_KEY_SLOT = 0x796,
+    PLIST_NATIVE_SLOTS = 0x008,
+    PLIST_NATIVE_SLOT_STRIDE = 0x050,
+    PLIST_NATIVE_ORDER = 0x1E8,
+    PLIST_NATIVE_STATE = 0x231C,
+    PLIST_NATIVE_MODE = 0x2324,
+    PLIST_NATIVE_CURSOR_MOVE = 0x2328,
+    PLIST_NATIVE_STRBUF = 0x1ED8,
+    PLIST_NATIVE_FLAG_2193 = 0x233F,
+    PLIST_HOST_NATIVE_LIST_TYPE = 0x02F,
+    PLIST_HOST_NATIVE_ORDER_INDEX = 0x030,
+    PLIST_HOST_NATIVE_PARTY_COUNT = 0x032,
+    PLIST_HOST_NATIVE_ITEM_ID = 0x034,
+    PLIST_HOST_NATIVE_MOVE_ID = 0x036,
+    PLIST_HOST_NATIVE_ORDER = 0x068,
+    PLIST_HOST_NATIVE_GIVE_UP = 0x06B,
+    PLIST_SLOT_NATIVE_SPECIES = 0x008,
+    PLIST_SLOT_NATIVE_ATTACK = 0x00A,
+    PLIST_SLOT_NATIVE_ACTIVE = 0x00C,
+    PLIST_SLOT_NATIVE_SPEED = 0x00E,
+    PLIST_SLOT_NATIVE_SP_ATTACK = 0x010,
+    PLIST_SLOT_NATIVE_SP_DEFENSE = 0x012,
+    PLIST_SLOT_NATIVE_HP = 0x014,
+    PLIST_SLOT_NATIVE_MAX_HP = 0x016,
+    PLIST_SLOT_NATIVE_LEVEL = 0x01A,
+    PLIST_SLOT_NATIVE_STATUS = 0x01B,
+    PLIST_SLOT_NATIVE_HELD_ITEM = 0x01E,
+    PLIST_SLOT_NATIVE_FORM = 0x02C,
+    PLIST_SLOT_NATIVE_MOVES = 0x030,
+    CURSOR_NATIVE_STATE = 0x008,
+    CURSOR_NATIVE_INPUT_ENABLED = 0x010,
+    CURSOR_NATIVE_CURRENT = 0x011,
+    CURSOR_NATIVE_PREVIOUS = 0x012,
+    CURSOR_NATIVE_SAVED = 0x013,
+};
+
+struct TcbTaskNative {
+    struct TcbSystemNative *owner;
+    struct TcbTaskNative *prev;
+    struct TcbTaskNative *next;
+    u32 priority;
+    void *work;
+    void (*func)(struct TcbTaskNative *, void *);
+    u32 skipOnce;
+};
+
+struct TcbSystemNative {
+    u32 capacity;
+    u32 usedCount;
+    struct TcbTaskNative sentinel;
+};
+
+extern void *ov094_BTLV_EFFECT_GetWorkPtr(void) __attribute__((weak));
+extern void *ov094_BTLV_EFFECT_GetBattleMain(void) __attribute__((weak));
+extern void *ov094_BTLV_EFFECT_GetOwner(void) __attribute__((weak));
+extern void *ov094_BTLV_EFFECT_GetGauge(void) __attribute__((weak));
+extern u32 ov093_BTL_MAIN_GetRule(void *main) __attribute__((weak));
+extern u8 ov093_BTL_MAIN_GetSlotFromViewPos(void *main, u8 viewPos) __attribute__((weak));
+extern u8 ov093_BTL_MAIN_GetSlotClientId(void *main, int slot) __attribute__((weak));
+extern u8 ov093_BTL_MAIN_GetClientSide(void *main, int clientId) __attribute__((weak));
+extern u8 *ov093_BTL_SIDE_GetPokeAtPos(void *const *side, u8 position) __attribute__((weak));
+
+/* Walk the battle view owner's task list for work whose leading native
+ * pointer refers to the embedded core work object. */
+static u8 *find_task_work(void *owner, const void *first)
 {
-    u8 *sys = rdp(eff, 0);
-    u8 *t, *sentinel;
+    struct TcbSystemNative *sys = owner;
+    struct TcbTaskNative *t, *sentinel;
     int guard = 0;
 
     if (!gptr_ok(sys)) {
         return NULL;
     }
-    sentinel = sys + 0x08;
-    t = rdp(sentinel, 0x08);
+    sentinel = &sys->sentinel;
+    t = sentinel->next;
     while (t != NULL && t != sentinel && guard++ < 96) {
-        u8 *w;
-
         if (!gptr_ok(t)) {
             return NULL;
         }
-        w = rdp(t, 0x10);
-        if (gptr_ok(w) && rd32(w, 0) == first) {
-            return w;
+        if (gptr_ok(t->work) && *(void **)t->work == first) {
+            return t->work;
         }
-        t = rdp(t, 0x08);
+        t = t->next;
     }
     return NULL;
 }
@@ -378,7 +498,6 @@ static void dbg_stage(const char *what, const void *p)
 
 static int bt_read(Bt *b)
 {
-    u32 *slot;
     u8 *eff, *main, *core;
     u32 stamp = bw_input_frame_number();
 
@@ -393,22 +512,22 @@ static int bt_read(Bt *b)
     if (!bw_overlay_is_loaded(93) || !bw_overlay_is_loaded(94)) {
         goto done;
     }
-    slot = (u32 *)bw_ds_try_ptr(DS_GBTLVEFF);
-    if (slot == NULL) {
+    if (ov094_BTLV_EFFECT_GetWorkPtr == NULL || ov094_BTLV_EFFECT_GetBattleMain == NULL
+        || ov094_BTLV_EFFECT_GetOwner == NULL || ov093_BTL_MAIN_GetRule == NULL) {
         dbg_stage("no gBtlvEff slot", NULL);
         goto done;
     }
-    eff = (u8 *)(uintptr_t)*slot;
+    eff = ov094_BTLV_EFFECT_GetWorkPtr();
     if (!gptr_ok(eff)) {
         dbg_stage("gBtlvEff", eff);
         goto done;
     }
-    main = rdp(eff, 0x1E4);                 /* setup.battle */
+    main = ov094_BTLV_EFFECT_GetBattleMain();
     if (!gptr_ok(main)) {
         dbg_stage("no main", main);
         goto done;
     }
-    core = rdp(main, 0x004);                /* viewCore */
+    core = rdp(main, sizeof(void *));       /* BtlMain.viewCore */
     if (!gptr_ok(core)) {
         dbg_stage("no core", core);
         goto done;
@@ -416,17 +535,18 @@ static int bt_read(Bt *b)
     g_bt.eff = eff;
     g_bt.main = main;
     g_bt.core = core;
-    g_bt.rule = (int)rd32(eff, 0x1BC);
+    g_bt.rule = (int)ov093_BTL_MAIN_GetRule(main);
+    g_bt.gauge = ov094_BTLV_EFFECT_GetGauge != NULL ? ov094_BTLV_EFFECT_GetGauge() : NULL;
     {
-        u8 *aux = rdp(core, 0x180);
+        u8 *aux = rdp(core, BTLV_CORE_NATIVE_AUX_VIEW);
 
         if (gptr_ok(aux)) {
-            u8 *in = rdp(aux, 0xB0);
+            u8 *in = rdp(aux, BTLV_AUX_NATIVE_INPUT);
 
             g_bt.aux = aux;
             if (gptr_ok(in)) {
                 g_bt.in = in;
-                g_bt.screen = (int)rd32(in, 0x58);
+                g_bt.screen = (int)rd32(in, BTLV_INPUT_NATIVE_SCREEN);
                 if (debug_on()) {
                     static int last = -1;
 
@@ -440,10 +560,10 @@ static int bt_read(Bt *b)
         }
     }
     if (bw_overlay_is_loaded(197)) {
-        g_bt.bag = find_task_work(eff, bw_ds_addr_of(core + 0xC8));
+        g_bt.bag = find_task_work(ov094_BTLV_EFFECT_GetOwner(), core + 0x100);
     }
     if (g_bt.bag == NULL && bw_overlay_is_loaded(198)) {
-        g_bt.plist = find_task_work(eff, bw_ds_addr_of(core + 0x10C));
+        g_bt.plist = find_task_work(ov094_BTLV_EFFECT_GetOwner(), core + 0x160);
     }
     if (debug_on()) {
         static int last_screen = -2, last_bag = -1, last_pl = -1;
@@ -452,7 +572,7 @@ static int bt_read(Bt *b)
         if (g_bt.screen != last_screen || bag != last_bag || pl != last_pl) {
             fprintf(stderr, "battle ui: frame %u screen %d rule %d bag %p plist %p step %08x sub %d\n",
                     (unsigned)stamp, g_bt.screen, g_bt.rule, (void *)g_bt.bag, (void *)g_bt.plist,
-                    (unsigned)rd32(core, 0x14), core[0x174]);
+                    (unsigned)rd32(core, BTLV_CORE_NATIVE_STEP_STATE), core[BTLV_CORE_NATIVE_SUBSTEP]);
             last_screen = g_bt.screen;
             last_bag = bag;
             last_pl = pl;
@@ -468,12 +588,16 @@ done:
 static int view_slot(const Bt *b, int vp)
 {
     u32 rule = (u32)b->rule;
-    u32 own_first = b->main[0x46D];
+    u32 own_first = b->main[BTL_MAIN_NATIVE_OWN_FIRST_SLOT];
     u32 parity = (u32)vp & 1u;
     u32 slot;
 
     if (vp < 2 || vp > 7) {
         return -1;
+    }
+    if (ov093_BTL_MAIN_GetSlotFromViewPos != NULL) {
+        slot = ov093_BTL_MAIN_GetSlotFromViewPos(b->main, (u8)vp);
+        return slot > 5 ? -1 : (int)slot;
     }
     if (rule == 0) {
         slot = parity != 0 ? (own_first != 0 ? 0u : 1u) : own_first;
@@ -496,28 +620,30 @@ static u8 *poke_at_view(const Bt *b, int vp)
      * rule 3 taken for a single, the foe's two side Pokemon had no plate
      * (#24) */
     int last = b->rule == 1 ? 5 : (b->rule >= 2 ? 7 : 3);
-    u32 cid, nth = 0, i, cnt;
-    u8 *slotobj, *poke;
+    u32 cid, sideIndex;
+    u8 *side;
 
     if (slot < 0 || vp > last) {
         return NULL;
     }
-    cid = main[0x428 + slot];
+    if (ov093_BTL_MAIN_GetSlotClientId == NULL || ov093_BTL_MAIN_GetClientSide == NULL
+        || ov093_BTL_SIDE_GetPokeAtPos == NULL) {
+        return NULL;
+    }
+    cid = ov093_BTL_MAIN_GetSlotClientId(main, slot);
     if (cid > 3) {
         return NULL;
     }
-    for (i = 0; i < (u32)slot; i++) {
-        if (main[0x428 + i] == cid) {
-            nth++;
-        }
-    }
-    slotobj = main + 0xC8 + 4 + cid * 0x1Cu;
-    cnt = slotobj[0x18];
-    if (nth >= cnt || nth >= 6) {
+    sideIndex = ov093_BTL_MAIN_GetClientSide(main, (int)cid);
+    if (sideIndex > 1) {
         return NULL;
     }
-    poke = rdp(slotobj, nth * 4);
-    return gptr_ok(poke) ? poke : NULL;
+    side = main + BTL_MAIN_NATIVE_SIDES + sideIndex * BTL_SIDE_NATIVE_SIZE;
+    {
+        u8 *poke = ov093_BTL_SIDE_GetPokeAtPos((void *const *)side, (u8)slot);
+
+        return gptr_ok(poke) ? poke : NULL;
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -572,12 +698,12 @@ static void mon_view(u8 *poke, MonView *m)
     if (poke == NULL) {
         return;
     }
-    m->species = (int)rd16(poke, 0x0C);
-    m->maxhp = (int)rd16(poke, 0x0E);
-    m->hp = (int)rd16(poke, 0x10);
-    m->level = poke[0x18];
-    m->gender = poke[0xFA];
-    m->form = poke[0x141];
+    m->species = (int)rd16(poke, 0x14);
+    m->maxhp = (int)rd16(poke, 0x16);
+    m->hp = (int)rd16(poke, 0x18);
+    m->level = poke[0x20];
+    m->gender = poke[0x102];
+    m->form = poke[0x149];
     if (!nickname(rdp(poke, 0x00), m->name, sizeof(m->name))) {
         species_name(m->species, m->name, sizeof(m->name));
     }
@@ -985,8 +1111,8 @@ static void battle_box(EidosUiCtx *c, int x, int y, int w, int h, int a);
 
 static int draw_battle_message(EidosUiCtx *c, const Bt *b, int x, int y, int w, int h)
 {
-    const u8 *scu = rdp(b->core, 0x17C);
-    const u8 *bmp = scu != NULL ? rdp(scu, 0x004) : NULL;
+    const u8 *scu = rdp(b->core, BTLV_CORE_NATIVE_SCENE_UNIT);
+    const u8 *bmp = scu != NULL ? rdp(scu, BTLV_SCU_NATIVE_MSG_WIN_CHARS) : NULL;
     const u8 *px;
     int bw, bh, cnt[16] = { 0 }, ground = 0, ink = -1, i, yy, xx, any = 0;
     u8 hit[64][256];
@@ -996,8 +1122,8 @@ static int draw_battle_message(EidosUiCtx *c, const Bt *b, int x, int y, int w, 
     if (bmp == NULL || (px = rdp(bmp, 0x00)) == NULL) {
         return 0;
     }
-    bw = rd16(bmp, 0x04);
-    bh = rd16(bmp, 0x06);
+    bw = rd16(bmp, 0x08);
+    bh = rd16(bmp, 0x0A);
     if (bw <= 0 || bh <= 0 || bw > 256 || bh > 64) {
         return 0;
     }
@@ -1030,7 +1156,7 @@ static int draw_battle_message(EidosUiCtx *c, const Bt *b, int x, int y, int w, 
     if (eidos_settings_get(EIDOS_OPT_MOVE_COLOURS) != 0) {
         /* the text lives in the scene unit's own buffer (entry messages) or
          * in the core's (the battle's messages) */
-        const u8 *src[2] = { rdp(scu, 0x034), rdp(b->core, 0x0AC) };
+        const u8 *src[2] = { rdp(scu, BTLV_SCU_NATIVE_TEXT_BUF), rdp(b->core, BTLV_CORE_NATIVE_MSG_BUFFER) };
         char text[128];
 
         mv_names_load();
@@ -1109,28 +1235,28 @@ static u32 g_lv_frame;
 
 static int g_lv_phase;
 
-static int lv_is(u32 proc, int (*fn)(int *, void *))
+static int lv_is(uintptr_t proc, int (*fn)(int *, void *))
 {
-    return fn != NULL && proc == (u32)(uintptr_t)fn;
+    return fn != NULL && proc == (uintptr_t)fn;
 }
 
 /* Follow the scene unit's step; returns the phase to draw. */
 static int levelup_phase(const Bt *b)
 {
-    const u8 *scu = b->core != NULL ? rdp(b->core, 0x17C) : NULL;
-    u32 proc;
+    const u8 *scu = b->core != NULL ? rdp(b->core, BTLV_CORE_NATIVE_SCENE_UNIT) : NULL;
+    uintptr_t proc;
 
     if (scu == NULL) {
         g_lv_phase = LV_NONE;
         return LV_NONE;
     }
-    proc = rd32(scu, 0xE4);
+    proc = (uintptr_t)*(void **)(scu + BTLV_SCU_NATIVE_MAIN_PROC);
     if (lv_is(proc, ov093_BTLV_SCU_StepBallWindowOpen)) {
         g_lv_phase = LV_GAINS;
     } else if (lv_is(proc, ov093_BTLV_SCU_StepBallWindowRefresh)) {
         /* the step reads the new stats in its first run */
         if (g_lv_phase != LV_TOTALS) {
-            g_lv_phase = (int)rd32(scu, 0xEC) >= 1 ? LV_TOTALS : LV_WAIT_TOTALS;
+            g_lv_phase = (int)rd32(scu, BTLV_SCU_NATIVE_PROC_STATE) >= 1 ? LV_TOTALS : LV_WAIT_TOTALS;
         }
     } else if (lv_is(proc, ov093_BTLV_SCU_StepBallWindowClose)) {
         g_lv_phase = LV_NONE;
@@ -1143,8 +1269,8 @@ static int levelup_phase(const Bt *b)
 static void levelup_draw(EidosUiCtx *c, const Bt *b, int phase)
 {
     static const char *const names[6] = { "HP", "Attack", "Defense", "Sp. Atk", "Sp. Def", "Speed" };
-    const u8 *scu = rdp(b->core, 0x17C);
-    const u8 *poke = scu != NULL ? rdp(scu, 0x16C) : NULL;
+    const u8 *scu = rdp(b->core, BTLV_CORE_NATIVE_SCENE_UNIT);
+    const u8 *poke = scu != NULL ? (const u8 *)*(void **)rdp(scu, BTLV_SCU_NATIVE_PARTY_SOURCE) : NULL;
     int px = c->canvas->w - 176, py = c->canvas->h - 107, pw = 170;
     int themed = ui_theme_active_has_frame(), light = 0, font = themed ? UI_FONT_LARGE : UI_FONT_SMALL;
     int plate_h = 0, clipped = 0;
@@ -1205,14 +1331,14 @@ static void levelup_draw(EidosUiCtx *c, const Bt *b, int phase)
         } else
         nx = ui_text(c, px + 10, y + 3, m.name, UI_WHITE, UI_EDGE, UI_FONT_LARGE, 1);
         ui_gender(c, nx + 3, y + 3, m.gender, UI_FONT_LARGE);
-        snprintf(lv, sizeof(lv), "%s%d", ui_tr("Lv."), rd16(scu, 0x170) & 0xFF);
+        snprintf(lv, sizeof(lv), "%s%d", ui_tr("Lv."), rd16(scu, BTLV_SCU_NATIVE_BALL_STATES) & 0xFF);
         ui_text(c, px + pw - 10 - ui_text_w(lv, UI_FONT_SMALL), y + 5, lv, UI_LIGHT, UI_EDGE,
                 UI_FONT_SMALL, 1);
         ui_fill(c, px + 8, y + head - 1, pw - 16, 1, UI_LIME, 255);
     }
     for (i = 0; i < 6; i++) {
         char val[16];
-        int v = rd16(scu, 0x172 + i * 2);
+        int v = rd16(scu, BTLV_SCU_NATIVE_BALL_STATES + 2 + i * 2);
         int ry = y + 5 + head + i * rh;
 
         snprintf(val, sizeof(val), phase == LV_GAINS ? "+%d" : "%d", v);
@@ -1259,9 +1385,9 @@ static u32 g_msg_frame;                 /* the last frame with text          */
  * from the background it was copied from, its letters in colour 1 and
  * their shadow in 2 (GF_FONT_SetTextColor(1, 2, 0)).
  *
- * BtlvScu (BtlvCore.sceneUnit +0x17C): namePlates[2] +0x090, 0x24 each:
- * bmp +0x04 (18 x 4 tiles, 144 x 32), templatePixels +0x10, isShown bit 0
- * of +0x22.  Plate 0 is the player's side, 1 the opponent's.
+ * Native LP64 BtlvScu: namePlates +0x110, 0x30 each.  Its pointers and
+ * embedded name plate pointers widen on x86-64; DS offsets are 0x90/0x24.
+ * The bitmap is +0x08, templatePixels +0x18, and isShown bit 0 at +0x2E.
  */
 /* The plates slide in from their side and out again, as the game's do: a
  * plate's words are kept while it leaves. */
@@ -1275,7 +1401,7 @@ static struct {
 
 static void draw_name_plates(EidosUiCtx *c, const Bt *b, const UiBattleLayout *l)
 {
-    const u8 *scu = b->core != NULL ? rdp(b->core, 0x17C) : NULL;
+    const u8 *scu = b->core != NULL ? rdp(b->core, BTLV_CORE_NATIVE_SCENE_UNIT) : NULL;
     const UiThemeOps *theme = ui_theme_active();
     int i, w = c->canvas->w, h = c->canvas->h;
     u32 now = bw_input_frame_number();
@@ -1284,8 +1410,9 @@ static void draw_name_plates(EidosUiCtx *c, const Bt *b, const UiBattleLayout *l
         return;
     }
     for (i = 0; i < 2; i++) {
-        const u8 *pl = scu + 0x90 + 0x24 * i;
-        const u8 *bmp = rdp(pl, 0x04), *tpl = rdp(pl, 0x10), *px;
+        const u8 *pl = scu + BTLV_SCU_NATIVE_NAME_PLATES + BTLV_SCU_NATIVE_NAME_PLATE_SIZE * i;
+        const u8 *bmp = rdp(pl, BTLV_NAME_PLATE_NATIVE_BMP);
+        const u8 *tpl = rdp(pl, BTLV_NAME_PLATE_NATIVE_TEMPLATE), *px;
         int x, y, xx, yy, pw, ph, tw, th, tx, ty, leaving = 0, shown;
         u32 t;
 
@@ -1294,7 +1421,7 @@ static void draw_name_plates(EidosUiCtx *c, const Bt *b, const UiBattleLayout *l
             g_ability[i].gone = now - ABILITY_SLIDE;
         }
         g_ability[i].seen = now;
-        shown = (pl[0x22] & 1u) && bmp != NULL && tpl != NULL && (px = rdp(bmp, 0)) != NULL;
+        shown = (pl[BTLV_NAME_PLATE_NATIVE_FLAGS] & 1u) && bmp != NULL && tpl != NULL && (px = rdp(bmp, 0)) != NULL;
         if (shown) {
             int x0 = 144, x1 = 0, y0 = 32, y1 = 0;
 
@@ -1397,8 +1524,8 @@ static void plain_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         lv = levelup_phase(&b);
         if (ui_theme_active_has_frame()) {
             /* the plate rises while the stats show and comes back after */
-            const u8 *scu = rdp(b.core, 0x17C);
-            const u8 *poke = scu != NULL ? rdp(scu, 0x16C) : NULL;
+            const u8 *scu = rdp(b.core, BTLV_CORE_NATIVE_SCENE_UNIT);
+            const u8 *poke = scu != NULL ? (const u8 *)*(void **)rdp(scu, BTLV_SCU_NATIVE_PARTY_SOURCE) : NULL;
             int vp;
 
             if (lv != LV_NONE) {
@@ -1473,7 +1600,7 @@ typedef struct GaugeView {
     int caught;         /* the species is in the player's Pokedex as caught (BtlvGaugeSlot.caught, +0x6F) */
 } GaugeView;
 
-#define GAUGE_SLOT_FLAGS 0x70
+#define GAUGE_SLOT_FLAGS BTLV_GAUGE_NATIVE_FLAGS
 #define GF_HP_ANIM   (1u << 0)
 #define GF_EXP_ANIM  (1u << 1)
 #define GF_OCCUPIED  (1u << 3)
@@ -1517,7 +1644,7 @@ static int gauge_index(const Bt *b, int vp)
  * still animating; 0: no gauge; -1: no gauge work. */
 static int gauge_read_ex(const Bt *b, int vp, GaugeView *g, int any)
 {
-    const u8 *work = rdp(b->eff, 0x1A4);
+    const u8 *work = b->gauge;
     const u8 *slot;
     u32 fl;
     int hp, maxhp, hpd, ex, exmax, exd, shown;
@@ -1525,28 +1652,29 @@ static int gauge_read_ex(const Bt *b, int vp, GaugeView *g, int any)
     if (!gptr_ok(work) || vp < 2 || vp > 7) {
         return -1;
     }
-    slot = work + 0x40 + (u32)gauge_index(b, vp) * 0x80u;
+    slot = work + BTLV_GAUGE_NATIVE_SLOT_BASE
+           + (u32)gauge_index(b, vp) * BTLV_GAUGE_NATIVE_SLOT_STRIDE;
     fl = rd32(slot, GAUGE_SLOT_FLAGS);
     shown = (fl & GF_OCCUPIED) != 0 && (fl & GF_VISIBLE) != 0 && (fl & GF_HIDDEN) == 0;
     if ((fl & GF_OCCUPIED) == 0 || (!shown && !any)) {
         return 0;
     }
-    hp = (int)rd32(slot, 0x48);
-    maxhp = (int)rd32(slot, 0x4C);
-    hpd = (int)rd32(slot, 0x68);
-    ex = (int)rd32(slot, 0x54);
-    exmax = (int)rd32(slot, 0x58);
-    exd = (int)rd32(slot, 0x60);
+    hp = (int)rd32(slot, BTLV_GAUGE_NATIVE_HP);
+    maxhp = (int)rd32(slot, BTLV_GAUGE_NATIVE_MAX_HP);
+    hpd = (int)rd32(slot, BTLV_GAUGE_NATIVE_HP_DELTA);
+    ex = (int)rd32(slot, BTLV_GAUGE_NATIVE_EXP);
+    exmax = (int)rd32(slot, BTLV_GAUGE_NATIVE_EXP_MAX);
+    exd = (int)rd32(slot, BTLV_GAUGE_NATIVE_EXP_DELTA);
     if ((fl & GF_HP_ANIM) != 0) {
-        hp = gauge_shown((int)rd32(slot, 0x50), maxhp, 6, hpd > 0, hp);
+        hp = gauge_shown((int)rd32(slot, BTLV_GAUGE_NATIVE_HP_ANIM), maxhp, 6, hpd > 0, hp);
     }
     if ((fl & GF_EXP_ANIM) != 0) {
-        ex = gauge_shown((int)rd32(slot, 0x64), exmax, 10, exd > 0, ex);
+        ex = gauge_shown((int)rd32(slot, 0x07C), exmax, 10, exd > 0, ex);
     }
     g->hp = clampi(hp, 0, maxhp > 0 ? maxhp : 0);
     g->maxhp = maxhp;
-    g->level = slot[0x6C];
-    g->caught = slot[0x6F] != 0;
+    g->level = slot[BTLV_GAUGE_NATIVE_LEVEL];
+    g->caught = slot[BTLV_GAUGE_NATIVE_CAUGHT] != 0;
     g->exp = clampi(ex, 0, exmax > 0 ? exmax : 0);
     g->expmax = exmax;
     return shown ? 1 : 2;
@@ -1593,8 +1721,8 @@ static int gauge_badge(const Bt *b, int vp)
 static void own_exp(u8 *poke, int *num, int *den)
 {
     u8 *mon = rdp(poke, 0);
-    int level = poke[0x18];
-    u32 lower, upper, exp = rd32(poke, 0x08);
+    int level = poke[0x20];
+    u32 lower, upper, exp = rd32(poke, 0x10);
 
     *num = 0;
     *den = 1;
@@ -1603,7 +1731,7 @@ static void own_exp(u8 *poke, int *num, int *den)
         return;
     }
     lower = POKE_TOOL_GetLevelMinExp((struct PokemonParam *)mon);
-    upper = POKE_TOOL_GetExpForLevel((u16)rd16(poke, 0x0C), (u16)poke[0x141], (u16)(level + 1));
+    upper = POKE_TOOL_GetExpForLevel((u16)rd16(poke, 0x14), (u16)poke[0x149], (u16)(level + 1));
     if (upper > lower && exp >= lower) {
         *num = (int)(exp - lower);
         *den = (int)(upper - lower);
@@ -1634,7 +1762,7 @@ static void shell_layout(EidosUiCtx *c, const Bt *b, Shell *s)
 {
     int w = c->canvas->w, h = c->canvas->h;
     int vp, i, n = 0, room;
-    u8 *chooser = rdp(b->core, 0xBC);
+    u8 *chooser = rdp(b->core, BTLV_CORE_NATIVE_POKE_PARAM);
 
     s->pw = clampi(w * 35 / 100, 150, 166);
     s->px = w - s->pw - 6;
@@ -1799,7 +1927,7 @@ static int balls_now(const Bt *b, int side, int kinds[6], u32 *t)
     static u32 first[2], last_call;
     static int seen[2], kept[2][6];
     u32 since = 0, now = bw_input_frame_number();
-    u8 *scu = b->core != NULL ? rdp(b->core, 0x17C) : NULL;
+    u8 *scu = b->core != NULL ? rdp(b->core, BTLV_CORE_NATIVE_SCENE_UNIT) : NULL;
     int i;
 
     if (b->core != core || now - last_call > 120u) {
@@ -1887,8 +2015,11 @@ static void shell_draw(EidosUiCtx *c, const Bt *b, const Shell *s, const char *p
         gs = plate_read(b, vp, &gv);
         if (debug_on()) {
             static u32 last[8];
-            const u8 *gw = rdp(b->eff, 0x1A4);
-            u32 fl = gptr_ok(gw) ? rd32(gw + 0x40 + (u32)gauge_index(b, vp) * 0x80u, GAUGE_SLOT_FLAGS) : 0xFFFFFFFFu;
+            const u8 *gw = b->gauge;
+            u32 fl = gptr_ok(gw) ? rd32(gw + BTLV_GAUGE_NATIVE_SLOT_BASE
+                                               + (u32)gauge_index(b, vp) * BTLV_GAUGE_NATIVE_SLOT_STRIDE,
+                                         GAUGE_SLOT_FLAGS)
+                                  : 0xFFFFFFFFu;
             u32 key = (u32)gs << 24 ^ fl ^ (u32)m.species << 8 ^ (u32)gauge_badge(b, vp);
 
             if (last[vp] != key) {
@@ -2138,7 +2269,7 @@ static int auto_tick(int menu, u32 frame)
 /* "What will X do?" for the Pokemon that is choosing. */
 static const char *prompt_choosing(const Bt *b, char *buf, int cap)
 {
-    u8 *poke = rdp(b->core, 0xBC);
+    u8 *poke = rdp(b->core, BTLV_CORE_NATIVE_POKE_PARAM);
     MonView m;
 
     mon_view(gptr_ok(poke) ? poke : NULL, &m);
@@ -2154,7 +2285,7 @@ static u32 bt_sig(const Bt *b, u32 kind)
     u32 s = (kind << 24) | ((u32)b->screen << 16);
 
     if (b->in != NULL) {
-        s ^= rd32(b->in, 0x68) & 0xFFFFu;
+        s ^= rd32(b->in, BTLV_INPUT_NATIVE_FLAGS) & 0xFFFFu;
     }
     return s;
 }
@@ -2193,7 +2324,8 @@ static void note_click(const Bt *b, int entry)
  * (BtlvInput.lastChoice, +0x242, per party slot), or -1 for other screens. */
 static int rest_cursor(const Bt *b)
 {
-    const u8 *lc = b->in + 0x242 + (rd32(b->in, 0x27C) % 3u) * 8;
+    const u8 *lc = b->in + BTLV_INPUT_NATIVE_LAST_CHOICE
+                   + (rd32(b->in, BTLV_INPUT_NATIVE_PARTY_INDEX) % 3u) * 8;
 
     switch (b->screen) {
     case 1:
@@ -2215,7 +2347,7 @@ static int game_cursor(const Bt *b)
 {
     static int stable_screen = -1, stable_cur, last_screen;
     static u32 last_call;
-    u32 f = rd32(b->in, 0x68), now = bw_input_frame_number();
+    u32 f = rd32(b->in, BTLV_INPUT_NATIVE_FLAGS), now = bw_input_frame_number();
     int cur = (int)((f >> 5) & 15u), rest;
 
     if (now - last_call > 3 || b->screen != last_screen) {
@@ -2260,7 +2392,7 @@ static void note_key_choice(const Bt *b, int cur)
  * the keys mixed freely, the cursor is kept shown, so a key acts at once. */
 static void keys_live(const Bt *b)
 {
-    u8 *vis = rdp(b->in, 0x274);
+    u8 *vis = rdp(b->in, BTLV_INPUT_NATIVE_CURSOR_VISIBLE);
 
     if (vis != NULL && *vis == 0 && (eidos_ui_keys_pressed() & (BW_KEY_A | BW_KEY_B | BW_KEY_UP |
                                                                BW_KEY_DOWN | BW_KEY_LEFT |
@@ -2275,14 +2407,14 @@ static void keys_live(const Bt *b)
 
 static void set_input_cursor(const Bt *b, int to)
 {
-    u32 v = rd32(b->in, 0x68);
+    u32 v = rd32(b->in, BTLV_INPUT_NATIVE_FLAGS);
 
     eidos_ui_sound(0x552);     /* BTLV_INPUT_PlayCursorSe */
 
     v = (v & ~(15u << 5)) | ((u32)(to & 15) << 5);
-    memcpy(b->in + 0x68, &v, 4);
+    memcpy(b->in + BTLV_INPUT_NATIVE_FLAGS, &v, 4);
     {
-        u8 *vis = rdp(b->in, 0x274);
+        u8 *vis = rdp(b->in, BTLV_INPUT_NATIVE_CURSOR_VISIBLE);
 
         if (vis != NULL) {
             *vis = 1;
@@ -2353,7 +2485,7 @@ static int mon_rect(EidosUiCtx *c, int vp, EidosUiRect *r)
 /* The view position of the Pokemon choosing now, or -1. */
 static int chooser_vp(const Bt *b)
 {
-    u8 *poke = rdp(b->core, 0xBC);
+    u8 *poke = rdp(b->core, BTLV_CORE_NATIVE_POKE_PARAM);
     int vp;
 
     for (vp = 2; gptr_ok(poke) && vp <= 7; vp += 2) {
@@ -2450,14 +2582,14 @@ static void action_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
     keys_live(&b);
     cur = input_cursor(&b);
     note_key_choice(&b, cur);
-    can_back = b.aux != NULL ? b.aux[0x8B] : 0;
+    can_back = b.aux != NULL ? b.aux[BTLV_AUX_NATIVE_CAN_BACK] : 0;
     names[0] = "FIGHT";
     names[1] = "BAG";
     names[2] = "POK\xC3\x89MON";
     snprintf(run_label, sizeof(run_label), "%s", can_back ? "BACK" : "RUN");
     names[3] = run_label;
     for (i = 0; i < 4; i++) {
-        en[i] = b.in[0x25A + i] != 0;
+        en[i] = b.in[BTLV_INPUT_NATIVE_ENABLED + i] != 0;
     }
 
     /* hit regions first so the hover is known when drawing */
@@ -2552,7 +2684,7 @@ static int move_name(int id, char *out, int cap)
 
 static void move_read(const u8 *poke, int i, MoveV *m)
 {
-    const u8 *slot = poke + 0x104 + i * 14;
+    const u8 *slot = poke + 0x10C + i * 14;
     const u8 *use = slot[12] != 0 ? slot + 6 : slot;
 
     memset(m, 0, sizeof(*m));
@@ -2601,10 +2733,10 @@ static void move_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         /* a rotation battle's move screen (input screen 5): the moves of
          * the Pokemon the rotation buttons show, BtlvInput.pokeParam
          * [flags.slotIndex] (+0x2A4; slotIndex is bits 19-20 of +0x68) */
-        rot_slot = (int)((rd32(b.in, 0x68) >> 19) & 3u);
-        poke = rot_slot < 3 ? rdp(b.in, 0x2A4 + (u32)rot_slot * 4u) : NULL;
+        rot_slot = (int)((rd32(b.in, BTLV_INPUT_NATIVE_FLAGS) >> 19) & 3u);
+        poke = rot_slot < 3 ? rdp(b.in, BTLV_INPUT_NATIVE_POKE_PARAM + (u32)rot_slot * sizeof(void *)) : NULL;
     } else {
-        poke = rdp(b.core, 0xBC);
+        poke = rdp(b.core, BTLV_CORE_NATIVE_POKE_PARAM);
     }
     if (!gptr_ok(poke)) {
         return;
@@ -2614,7 +2746,7 @@ static void move_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
     keys_live(&b);
     cur = input_cursor(&b);
     note_key_choice(&b, cur);
-    struggle = rd32(b.in, 0x220) == 1;
+    struggle = rd32(b.in, BTLV_INPUT_NATIVE_STRUGGLE) == 1;
     for (i = 0; i < 4; i++) {
         move_read(poke, i, &mv[i]);
     }
@@ -2638,10 +2770,10 @@ static void move_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         int en[4];
 
         for (i = 0; i < 4; i++) {
-            int usable = mv[i].id != 0 && mv[i].pp != 0 && b.in[0x25A + i] != 0;
+            int usable = mv[i].id != 0 && mv[i].pp != 0 && b.in[BTLV_INPUT_NATIVE_ENABLED + i] != 0;
             int st = hit(c, l.move[i].x, l.move[i].y, l.move[i].w, l.move[i].h);
 
-            en[i] = mv[i].id != 0 && b.in[0x25A + i] != 0;
+            en[i] = mv[i].id != 0 && b.in[BTLV_INPUT_NATIVE_ENABLED + i] != 0;
             if (st & EIDOS_UI_HOVER) {
                 hovered = i;
             }
@@ -3067,7 +3199,8 @@ static void target_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         eidos_ui_press(BW_KEY_B, 2);
     }
     {
-        u32 raw = rd32(b.aux, 0x70) != 0 ? rd32(rdp(b.aux, 0x70), 0) : 0;
+        u8 *action = rdp(b.aux, BTLV_AUX_NATIVE_ACTION);
+        u32 raw = gptr_ok(action) ? rd32(action, 0) : 0;
         char mname[40];
 
         if (!move_name((int)((raw >> 7) & 0xFFFFu), mname, sizeof(mname))) {
@@ -3168,14 +3301,14 @@ static int back_w(void)
  * whatever menu is open. */
 static void cursor_wake(u8 *cm)
 {
-    if (gptr_ok(cm) && rd32(cm, 4) == 0 && cm[0x0C] == 1 &&
+    if (gptr_ok(cm) && rd32(cm, CURSOR_NATIVE_STATE) == 0 && cm[CURSOR_NATIVE_INPUT_ENABLED] == 1 &&
         (eidos_ui_keys_pressed() & (BW_KEY_A | BW_KEY_B | BW_KEY_UP | BW_KEY_DOWN | BW_KEY_LEFT |
                                     BW_KEY_RIGHT)) != 0) {
         u32 one = 1;
 
-        memcpy(cm + 4, &one, 4);
-        cm[0x0E] = 0xFF;
-        cm[0x0F] = 0xFF;
+        memcpy(cm + CURSOR_NATIVE_STATE, &one, 4);
+        cm[CURSOR_NATIVE_PREVIOUS] = 0xFF;
+        cm[CURSOR_NATIVE_SAVED] = 0xFF;
     }
 }
 
@@ -3194,24 +3327,24 @@ typedef struct BagV {
 static void bag_read(u8 *p, BagV *v)
 {
     u8 *menu = rdp(p, 0);
-    u8 *cm = rdp(p, 0x144);
+    u8 *cm = rdp(p, BAG_NATIVE_CURSOR);
     int i;
 
     memset(v, 0, sizeof(*v));
     v->p = p;
-    v->page = p[0x532];
-    v->pocket = p[0x533] & 3;
-    v->cursor = gptr_ok(cm) ? cm[0x0D] : 0;
+    v->page = p[BAG_NATIVE_PAGE];
+    v->pocket = p[BAG_NATIVE_POCKET] & 3;
+    v->cursor = gptr_ok(cm) ? cm[CURSOR_NATIVE_CURRENT] : 0;
     if (gptr_ok(menu)) {
-        v->scroll = rds16(menu, 0x38 + 2 * (u32)v->pocket);
-        v->slot = rds16(menu, 0x30 + 2 * (u32)v->pocket);
+        v->scroll = rds16(menu, BAG_NATIVE_MENU_CURSOR_Y + 2 * (u32)v->pocket);
+        v->slot = rds16(menu, BAG_NATIVE_MENU_CURSOR_X + 2 * (u32)v->pocket);
     }
-    v->pages = p[0x539 + v->pocket] + 1;
+    v->pages = p[BAG_NATIVE_PAGES + v->pocket] + 1;
     for (i = 0; i < 4; i++) {
-        v->count[i] = p[0x535 + i];
+        v->count[i] = p[BAG_NATIVE_COUNTS + i];
     }
-    v->key_item = (int)rd16(p, 0x540);
-    v->key_slot = p[0x542] & 3;
+    v->key_item = (int)rd16(p, BAG_NATIVE_KEY_ITEM);
+    v->key_slot = p[BAG_NATIVE_KEY_SLOT] & 3;
 }
 
 static int bag_item(const BagV *v, int pocket, int n, int *qty)
@@ -3221,7 +3354,7 @@ static int bag_item(const BagV *v, int pocket, int n, int *qty)
     if (n < 0 || n >= 36) {
         return 0;
     }
-    off = 0x150 + (u32)((pocket * 36 + n) * 4);
+    off = BAG_NATIVE_ROWS + (u32)((pocket * 36 + n) * 4);
     if (qty != NULL) {
         *qty = (int)rd16(v->p, off + 2);
     }
@@ -3325,7 +3458,7 @@ static int pocket_icon_item(int pocket)
 static u32 bag_sig(const BagV *v)
 {
     return (3u << 24) | ((u32)v->page << 16) | ((u32)v->pocket << 12) | ((u32)(v->scroll & 15) << 8) |
-           ((u32)(v->p[0x530]) & 0xFFu);
+           ((u32)(v->p[BAG_NATIVE_STATE]) & 0xFFu);
 }
 
 
@@ -3644,7 +3777,7 @@ static void bag_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
     if (!bt_read(&b) || b.bag == NULL) {
         return;
     }
-    cursor_wake(rdp(b.bag, 0x144));
+    cursor_wake(rdp(b.bag, BAG_NATIVE_CURSOR));
     bag_read(b.bag, &v);
     sig = bag_sig(&v);
     bag_hist_note(v.key_item);
@@ -3690,7 +3823,7 @@ static void bag_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
 
         if (sig != last_sig) {
             fprintf(stderr, "battle ui: bag page %d pocket %d state %d cursor %d scroll %d slot %d frame %u\n",
-                    v.page, v.pocket, v.p[0x530], v.cursor, v.scroll, v.slot, (unsigned)in->frame);
+                    v.page, v.pocket, v.p[BAG_NATIVE_STATE], v.cursor, v.scroll, v.slot, (unsigned)in->frame);
             last_sig = sig;
         }
     }
@@ -3952,15 +4085,15 @@ typedef struct PlV {
 
 static void pl_read(u8 *p, PlV *v)
 {
-    u8 *cm = rdp(p, 0x2184);
+    u8 *cm = rdp(p, PLIST_NATIVE_CURSOR_MOVE);
 
     memset(v, 0, sizeof(*v));
     v->p = p;
     v->host = rdp(p, 0);
-    v->mode = p[0x2180];
-    v->list_type = gptr_ok(v->host) ? v->host[0x1F] : 0;
-    v->cursor = gptr_ok(cm) ? cm[0x0D] : 0;
-    v->row = gptr_ok(v->host) ? v->host[0x20] : 0;
+    v->mode = p[PLIST_NATIVE_MODE];
+    v->list_type = gptr_ok(v->host) ? v->host[PLIST_HOST_NATIVE_LIST_TYPE] : 0;
+    v->cursor = gptr_ok(cm) ? cm[CURSOR_NATIVE_CURRENT] : 0;
+    v->row = gptr_ok(v->host) ? v->host[PLIST_HOST_NATIVE_ORDER_INDEX] : 0;
 }
 
 /* The summary record behind a visible row, or NULL when the row is empty. */
@@ -3972,12 +4105,12 @@ static u8 *pl_row(const PlV *v, int r)
     if (r < 0 || r > 5) {
         return NULL;
     }
-    idx = v->p[0x1CC + r];
+    idx = v->p[PLIST_NATIVE_ORDER + r];
     if (idx > 5) {
         return NULL;
     }
-    s = v->p + 4 + idx * 0x4C;
-    if (!gptr_ok(rdp(s, 0)) || rd16(s, 4) == 0) {
+    s = v->p + PLIST_NATIVE_SLOTS + idx * PLIST_NATIVE_SLOT_STRIDE;
+    if (!gptr_ok(rdp(s, 0)) || rd16(s, PLIST_SLOT_NATIVE_SPECIES) == 0) {
         return NULL;
     }
     return s;
@@ -3985,7 +4118,7 @@ static u8 *pl_row(const PlV *v, int r)
 
 static int pl_status_badge(const u8 *s)
 {
-    int anim = (s[0x17] >> 3) & 15;
+    int anim = (s[PLIST_SLOT_NATIVE_STATUS] >> 3) & 15;
 
     /* the game's status icon animation: 6 fainted, 8 none, 1..5 a condition:
      * paralysis, freeze, sleep, poison, burn (checked with all five) */
@@ -4009,7 +4142,7 @@ static int pl_match(void)
 
 static u32 pl_sig(const PlV *v)
 {
-    return (4u << 24) | ((u32)v->mode << 16) | ((u32)(v->p[0x2178] & 0xFF) << 8) | (u32)v->row;
+    return (4u << 24) | ((u32)v->mode << 16) | ((u32)(v->p[PLIST_NATIVE_STATE] & 0xFF) << 8) | (u32)v->row;
 }
 
 /* A move of a page: one of the Pokemon's four (the summary record's moves,
@@ -4023,7 +4156,7 @@ static void pl_move(const u8 *s, int i, int new_id, PlMove *m)
 {
     memset(m, 0, sizeof(*m));
     if (i < 4) {
-        const u8 *mv = s + 0x2C + i * 8;
+        const u8 *mv = s + PLIST_SLOT_NATIVE_MOVES + i * 8;
 
         m->id = (int)rd16(mv, 0);
         m->pp = mv[2];
@@ -4053,20 +4186,21 @@ static void pl_summary(EidosUiCtx *c, const PlV *v, int ix, int iy, int iw, int 
     if (s != NULL) {
         MonView mon;
         const UiImage *icon;
-        int level = s[0x16] & 0x7F, hp = (int)rd16(s, 0x10), maxhp = (int)rd16(s, 0x12);
-        int species = (int)rd16(s, 4), nx;
+        int level = s[PLIST_SLOT_NATIVE_LEVEL] & 0x7F;
+        int hp = (int)rd16(s, PLIST_SLOT_NATIVE_HP), maxhp = (int)rd16(s, PLIST_SLOT_NATIVE_MAX_HP);
+        int species = (int)rd16(s, PLIST_SLOT_NATIVE_SPECIES), nx;
 
         memset(&mon, 0, sizeof(mon));
         if (!nickname(rdp(s, 0), mon.name, sizeof(mon.name))) {
             species_name(species, mon.name, sizeof(mon.name));
         }
-        icon = ui_mon_icon((u16)species, s[0x15], 0);
+        icon = ui_mon_icon((u16)species, (int)rd32(s, PLIST_SLOT_NATIVE_FORM), 0);
         ui_panel(c, ix, iy, iw, nav_y - iy - 4, UI_CUT_TL | UI_CUT_BR, 5, UI_NAVY, 0x084A73u, 245);
         if (icon != NULL) {
             ui_image(c, ix + 8, iy + 6, icon, 1);
         }
         nx = ui_text(c, ix + 38, iy + 6, mon.name, UI_WHITE, UI_EDGE, UI_FONT_LARGE, 1);
-        ui_gender(c, nx + 3, iy + 6, s[0x17] & 7, UI_FONT_LARGE);
+        ui_gender(c, nx + 3, iy + 6, s[PLIST_SLOT_NATIVE_STATUS] & 7, UI_FONT_LARGE);
         snprintf(q, sizeof(q), "%s%d", ui_tr("Lv."), level);
         ui_text(c, ix + iw - 8 - ui_text_w(q, UI_FONT_LARGE), iy + 6, q, UI_LIGHT, UI_EDGE,
                 UI_FONT_LARGE, 1);
@@ -4076,7 +4210,9 @@ static void pl_summary(EidosUiCtx *c, const PlV *v, int ix, int iy, int iw, int 
                 UI_FONT_SMALL, 1);
         if (v->mode == 2) {
             static const char *const stat_names[5] = { "ATTACK", "DEFENSE", "SP. ATK", "SP. DEF", "SPEED" };
-            static const u32 stat_off[5] = { 6, 8, 12, 14, 10 };
+            static const u32 stat_off[5] = { PLIST_SLOT_NATIVE_ATTACK, PLIST_SLOT_NATIVE_ACTIVE,
+                                             PLIST_SLOT_NATIVE_SP_ATTACK, PLIST_SLOT_NATIVE_SP_DEFENSE,
+                                             PLIST_SLOT_NATIVE_SPEED };
             int sw = (iw - 24) / 2;
 
             for (i = 0; i < 5; i++) {
@@ -4087,7 +4223,7 @@ static void pl_summary(EidosUiCtx *c, const PlV *v, int ix, int iy, int iw, int 
                 ui_stat_row(c, sx, sy, sw, stat_names[i], val, val, 200, UI_SKY);
             }
             {
-                int item = (int)rd16(s, 0x1A);
+                int item = (int)rd16(s, PLIST_SLOT_NATIVE_HELD_ITEM);
 
                 if (item != 0) {
                     item_name(item, buf, sizeof(buf));
@@ -4107,8 +4243,10 @@ static void pl_summary(EidosUiCtx *c, const PlV *v, int ix, int iy, int iw, int 
             static const int list_tap[5][2] = { { 63, 71 }, { 191, 71 }, { 63, 119 }, { 191, 119 }, { 127, 167 } };
             static const int page_tap[4][2] = { { 107, 159 }, { 147, 159 }, { 107, 175 }, { 147, 175 } };
             int mode = v->mode, rows = (mode == 6 || mode == 7) ? 5 : 4;
-            int shown = (mode == 4 || mode == 7) && gptr_ok(v->host) ? v->host[0x4B] : -1;
-            int new_id = gptr_ok(v->host) ? (int)rd16(v->host, 0x26) : 0;
+            int shown = (mode == 4 || mode == 7) && gptr_ok(v->host)
+                            ? v->host[PLIST_HOST_NATIVE_GIVE_UP]
+                            : -1;
+            int new_id = gptr_ok(v->host) ? (int)rd16(v->host, PLIST_HOST_NATIVE_MOVE_ID) : 0;
             int mw2 = (iw - 24) / 2;
 
             for (i = 0; i < rows; i++) {
@@ -4192,7 +4330,7 @@ static void pl_summary(EidosUiCtx *c, const PlV *v, int ix, int iy, int iw, int 
             tap_request(147, 171, sig, in->frame);
         }
     } else if (v->mode == 7) {
-        int give_up = gptr_ok(v->host) && v->host[0x4B] == 4;
+        int give_up = gptr_ok(v->host) && v->host[PLIST_HOST_NATIVE_GIVE_UP] == 4;
         const char *t = give_up ? label(MSG_PLIST_UI, 0x45, "GIVE UP", buf, sizeof(buf))
                                 : label(MSG_PLIST_UI, 0x44, "FORGET", buf, sizeof(buf));
 
@@ -4226,13 +4364,12 @@ static void pl_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
 int eidos_ui_plist_outside(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in, void *sys,
                            const void *host)
 {
-    u8 *eff = (u8 *)&sys;           /* find_task_work reads the system from word 0 */
     u8 *plist;
 
     if (!gptr_ok((u8 *)sys)) {
         return 0;
     }
-    plist = find_task_work(eff, bw_ds_addr_of(host));
+    plist = find_task_work(sys, host);
     if (plist == NULL) {
         return 0;
     }
@@ -4255,7 +4392,7 @@ static void pl_draw(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in, u8
     const char *sub;
     int msg_id;
 
-    cursor_wake(rdp(plist, 0x2184));
+    cursor_wake(rdp(plist, PLIST_NATIVE_CURSOR_MOVE));
     pl_read(plist, &v);
     sig = pl_sig(&v);
     view->mode = EIDOS_VIEW_WORLD;
@@ -4285,10 +4422,11 @@ static void pl_draw(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in, u8
          * sentence never showed and the page seemed not to answer.  It is
          * read from the list's string buffer, as the list's own reasons
          * are below. */
-        if (plist[0x2193] == 1 || (rd32(plist, 0x2178) >= 23 && rd32(plist, 0x2178) <= 24)) {
+        if (plist[PLIST_NATIVE_FLAG_2193] == 1 ||
+            (rd32(plist, PLIST_NATIVE_STATE) >= 23 && rd32(plist, PLIST_NATIVE_STATE) <= 24)) {
             char why[96];
 
-            if (strbuf_text(rdp(plist, 0x1EA8), why, (int)sizeof(why)) && why[0] != '\0') {
+            if (strbuf_text(rdp(plist, PLIST_NATIVE_STRBUF), why, (int)sizeof(why)) && why[0] != '\0') {
                 int bw = iw - 24, lines = ui_wrap(why, bw - 20, UI_FONT_LARGE, NULL, NULL);
                 int bh = 12 + 15 * (lines > 0 ? lines : 1);
                 int bx = ix + 12, by = iy + ih - 22 - bh - 6;
@@ -4343,18 +4481,21 @@ static void pl_draw(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in, u8
                 ui_party_row(c, px, py, colw, i, NULL, 0, 0, 0, 0, NULL, 0);
                 continue;
             }
-            if ((s[0x16] >> 7) != 0) {
+            if ((s[PLIST_SLOT_NATIVE_LEVEL] >> 7) != 0) {
                 snprintf(name, sizeof(name), "EGG");
             } else if (!nickname(rdp(s, 0), name, sizeof(name))) {
-                species_name((int)rd16(s, 4), name, sizeof(name));
+                species_name((int)rd16(s, PLIST_SLOT_NATIVE_SPECIES), name, sizeof(name));
             }
             sel = menu_open ? (v.row == i) : (hov >= 0 ? hov == i : v.cursor == i);
-            icon = ui_mon_icon((u16)rd16(s, 4), s[0x15], 0);
+            icon = ui_mon_icon((u16)rd16(s, PLIST_SLOT_NATIVE_SPECIES), (int)rd32(s, PLIST_SLOT_NATIVE_FORM), 0);
             /* what it holds (B_PlistSlot.heldItem, +0x1A): the mark the DS's
              * battle list has on the plate, on the row's icon here */
-            ui_party_row_held((s[0x16] >> 7) != 0 ? 0 : ui_held_kind(rd16(s, 0x1A)));
-            ui_party_row(c, px, py, colw, i, name, s[0x17] & 7, s[0x16] & 0x7F, (int)rd16(s, 0x10),
-                         (int)rd16(s, 0x12), icon, sel);
+            ui_party_row_held((s[PLIST_SLOT_NATIVE_LEVEL] >> 7) != 0
+                                  ? 0
+                                  : ui_held_kind(rd16(s, PLIST_SLOT_NATIVE_HELD_ITEM)));
+            ui_party_row(c, px, py, colw, i, name, s[PLIST_SLOT_NATIVE_STATUS] & 7,
+                         s[PLIST_SLOT_NATIVE_LEVEL] & 0x7F, (int)rd16(s, PLIST_SLOT_NATIVE_HP),
+                         (int)rd16(s, PLIST_SLOT_NATIVE_MAX_HP), icon, sel);
             badge = pl_status_badge(s);
             if (badge >= 0) {
                 ui_status_badge(c, px + colw - 92, py + 3, badge);   /* beside the level, clear of the HP bar and figures */
@@ -4367,11 +4508,11 @@ static void pl_draw(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in, u8
         /* a Pokemon that cannot be chosen: the game's reason ("already in
          * battle", "no energy left to battle") is in its string buffer while
          * the game shows it (states 21 to 24), and the menu steps aside */
-        if ((rd32(plist, 0x2178) == 29 && rd32(plist, 0x217C) == 21) ||
-            (rd32(plist, 0x2178) >= 21 && rd32(plist, 0x2178) <= 24)) {
+        if ((rd32(plist, PLIST_NATIVE_STATE) == 29 && rd32(plist, PLIST_NATIVE_STATE + 4) == 21) ||
+            (rd32(plist, PLIST_NATIVE_STATE) >= 21 && rd32(plist, PLIST_NATIVE_STATE) <= 24)) {
             char why[96];
 
-            if (strbuf_text(rdp(plist, 0x1EA8), why, (int)sizeof(why))) {
+            if (strbuf_text(rdp(plist, PLIST_NATIVE_STRBUF), why, (int)sizeof(why))) {
                 snprintf(msg, sizeof(msg), "%s", why);
                 menu_open = 0;
             }
@@ -4416,7 +4557,7 @@ static void pl_draw(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in, u8
             {
                 static const int order[4] = { 0, 1, 2, 3 };
                 static const int all[4] = { 1, 1, 1, 1 };
-                u8 *cm = rdp(v.p, 0x2184);
+                u8 *cm = rdp(v.p, PLIST_NATIVE_CURSOR_MOVE);
                 int to;
 
                 g_column_across = across;
@@ -4425,8 +4566,8 @@ static void pl_draw(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in, u8
 
                 if (to >= 0 && gptr_ok(cm)) {
                     eidos_ui_sound(0x552);
-                    cm[0x0E] = cm[0x0D];
-                    cm[0x0D] = (u8)to;
+                    cm[CURSOR_NATIVE_PREVIOUS] = cm[CURSOR_NATIVE_CURRENT];
+                    cm[CURSOR_NATIVE_CURRENT] = (u8)to;
                     v.cursor = to;
                 }
             }
@@ -4434,9 +4575,9 @@ static void pl_draw(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in, u8
                 ui_fill(c, 0, 0, m.w, m.h, UI_INK, 120);
                 ui_panel(c, mx, my, mw, mh, UI_CUT_TL | UI_CUT_BR, 6, UI_BODY2, UI_SKY, 250);
             }
-            if (s != NULL && (int)rd16(s, 0x10) == 0) {
+            if (s != NULL && (int)rd16(s, PLIST_SLOT_NATIVE_HP) == 0) {
                 first = label(MSG_PLIST_UI, 26, "CANNOT BATTLE", b1, sizeof(b1));
-            } else if (s != NULL && v.row < (int)v.host[0x22]) {
+            } else if (s != NULL && v.row < (int)v.host[PLIST_HOST_NATIVE_PARTY_COUNT]) {
                 first = label(MSG_PLIST_UI, 27, "IN BATTLE", b1, sizeof(b1));
             } else {
                 first = label(MSG_PLIST_UI, 21, "SHIFT", b1, sizeof(b1));
@@ -4550,13 +4691,13 @@ static void choice_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
     view->mode = EIDOS_VIEW_WORLD;
     view->hide_2d = 1;
     /* the two answers: the choice's own strings (the core's task work) */
-    if (!strbuf_text(rdp(b.core, 0x2C), text[0], sizeof(text[0]))) {
+    if (!strbuf_text(rdp(b.core, BTLV_CORE_NATIVE_TASK_WORK), text[0], sizeof(text[0]))) {
         snprintf(text[0], sizeof(text[0]), "YES");
     }
-    if (!strbuf_text(rdp(b.core, 0x30), text[1], sizeof(text[1]))) {
+    if (!strbuf_text(rdp(b.core, BTLV_CORE_NATIVE_TASK_WORK + sizeof(void *)), text[1], sizeof(text[1]))) {
         snprintf(text[1], sizeof(text[1]), "NO");
     }
-    if (!strbuf_text(rdp(b.core, 0xAC), question, sizeof(question))) {
+    if (!strbuf_text(rdp(b.core, BTLV_CORE_NATIVE_MSG_BUFFER), question, sizeof(question))) {
         question[0] = '\0';
     }
     shell_layout(c, &b, &sh);

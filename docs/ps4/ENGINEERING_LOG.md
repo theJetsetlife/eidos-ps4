@@ -1,5 +1,42 @@
 # PS4 engineering log
 
+## 2026-11-28 — Native LP64 battle UI layout audit in progress
+
+At Eidos base `43ade280805fb1e0cf7b03bf7d07aa2c6d88c0e7`, source inspection
+found that `engine/ui/recipe_battle.c` decoded typed native pointers as 32-bit
+DS addresses (`rd32` plus `bw_ds_try_ptr`) and used DS offsets for multiple
+pointer-bearing battle records. Reworked its accessor to read host pointers at
+`sizeof(void *)`, use the overlay's battle/effect getters, and use LP64 layouts
+for battle core/input/SCU state, gauges, Pokémon parameters, bag and party
+work, cursor state, and bitmap metadata. Replaced the manual side-slot walk
+with the battle's native accessors.
+
+Derived offsets using Clang record-layout dumps against the current
+`/home/majorxghost/aletheia` checkout (`f15bb66`, dirty). Compared the layout
+declarations used for this change against the intended clean pin
+`995615a30f1b1d47109d435a7cb355983ec32e18`; only a non-layout comment in
+`btl_pokeparam_types.h` differs among the inspected declarations. Eidos edits
+are currently uncommitted. A follow-up native syntax compile exposed and fixed
+one remaining DS-address argument in `eidos_ui_plist_outside`; that path now
+passes the actual task-system and host pointers. The full LP64 source audit is
+not complete.
+
+The same inventory identified four gameplay pointer-stride mismatches in the
+native-adapted overlay source: the musical-shot scene's `objects[4]`, the
+acting script system's `scripts[10]` in delete/update, acting records reached
+through `ActingInput.players[]`, and manual-list `win[8]`. Added LP64-only
+rewrites to `tools/dsaddr.py` that use those declared members; the DS-width
+path remains unchanged. Generated each affected source to `/tmp` with
+`--pointer-width 8` and inspected the rewritten expressions. Configured a
+separate optimized Orbis build at `/tmp/eidos-lp64-audit-build` against the
+clean pinned Aletheia revision. Compiled the four affected overlay objects
+with the official Orbis compiler; all succeeded. A separate Orbis
+`-fsyntax-only` compile of `engine/ui/recipe_battle.c` also succeeded. The
+manual-list object emitted existing duplicate-typedef warnings from
+`app_taskmenu.h`. No tests, full link, package, push, console operation, or
+gameplay replay was performed. The wider pointer-stride inventory still has
+unrelated and deferred candidates, so the audit remains incomplete.
+
 ## 2026-11-28 — Canonical battle-backdrop camera transform
 
 The OpenGL and SDL GPU renderers contained identical local implementations of
