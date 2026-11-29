@@ -1975,14 +1975,21 @@ static void debug_where(void)
             (unsigned)zone, p[0] / 4096.0, p[1] / 4096.0, p[2] / 4096.0);
 }
 
-/* Tests: EIDOS_EVENT_LOG=1 logs the running game event's chain (each
- * event's function, innermost first) whenever it changes, as offsets from
- * GAMESYSTEM_GetEvent: `nm` on the program gives that function's address,
- * and the sum names the event's.  To find which code runs a scene. */
+/* Tests: EIDOS_EVENT_LOG=1 logs the running game event chain (innermost
+ * first) whenever its nodes, callbacks, sequence states, or work buffers
+ * change. Callback addresses are offsets from GAMESYSTEM_GetEvent: `nm` on
+ * the program gives that function's address. */
+typedef struct UiEventLogNode {
+    uintptr_t event;
+    uintptr_t func;
+    uintptr_t work;
+    int seq;
+} UiEventLogNode;
+
 static void event_log(void)
 {
-    static uintptr_t last[4];
-    uintptr_t now[4] = { 0, 0, 0, 0 };
+    static UiEventLogNode last[4];
+    UiEventLogNode now[4] = { 0 };
     const u8 *gs, *ev;
     int i;
 
@@ -1993,14 +2000,19 @@ static void event_log(void)
     gs = *(const u8 **)bw_dsref__GameSystemGlobal;
     ev = gs != NULL ? (const u8 *)GAMESYSTEM_GetEvent(gs) : NULL;
     for (i = 0; i < 4 && ev != NULL; i++) {
-        now[i] = *(const uintptr_t *)(ev + sizeof(void *));      /* GameEvent func */
+        now[i].event = (uintptr_t)ev;
+        memcpy(&now[i].func, ev + sizeof(void *), sizeof(now[i].func));
+        memcpy(&now[i].seq, ev + 2u * sizeof(void *), sizeof(now[i].seq));
+        memcpy(&now[i].work, ev + 3u * sizeof(void *), sizeof(now[i].work));
         ev = *(const u8 * const *)ev;                            /* parent */
     }
     if (memcmp(now, last, sizeof now) != 0) {
         memcpy(last, now, sizeof now);
         fprintf(stderr, "eidos: event at frame %u:", (unsigned)bw_input_frame_number());
-        for (i = 0; i < 4 && now[i] != 0; i++) {
-            fprintf(stderr, " %+ld", (long)(now[i] - (uintptr_t)GAMESYSTEM_GetEvent));
+        for (i = 0; i < 4 && now[i].event != 0; i++) {
+            fprintf(stderr, " [%+ld seq=%d work=%p]",
+                    (long)(now[i].func - (uintptr_t)GAMESYSTEM_GetEvent),
+                    now[i].seq, (void *)now[i].work);
         }
         fprintf(stderr, "\n");
     }

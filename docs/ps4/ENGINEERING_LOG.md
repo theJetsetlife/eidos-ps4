@@ -2750,3 +2750,24 @@ with SDK 12.508.041, clean pinned Aletheia
 operation were performed. Leaf pixels, pass ordering on hardware, performance,
 and visual parity remain unverified; the native backdrop is not ready for
 hardware acceptance.
+
+## 2026-11-29 — Trace game-event sequence changes
+
+Continued the battle-init source audit through `EVENT_BATTLE_ProcBattleTask`
+state 3, `GAME_EVENT_CallProc`, `GAME_EVENT_CallProcSeq`, and
+`GAMESYSTEM_CallProc`. The event/proc work structures on this path allocate
+with `sizeof` and access native pointer members through their C types; this
+inspection found no DS-offset mismatch in the generic handoff. The existing
+`EIDOS_EVENT_LOG` recorded only event callback addresses, so it could miss a
+wait-state change while the same callback remained installed. It now includes
+event identity, sequence state, and work pointer in each chain entry. The
+synthetic battle-only route still bypasses this field-event path, so this is
+instrumentation for a future natural-transition trace, not a diagnosis of the
+reported failure.
+
+`cmake --build /tmp/eidos-host-a1a6 --target eidos_platform -j2` compiled and
+linked the host UI library with the updated logger. It emitted three existing
+`-Wformat-truncation` warnings in `ui_script_step`; none refer to the logger.
+The PS4 Orbis target does not compile `engine/ui/ui.c`, so the earlier Orbis
+link is not evidence for this host-only instrumentation. No runtime trace,
+test, package, or console operation was performed.

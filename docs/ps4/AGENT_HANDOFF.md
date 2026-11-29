@@ -189,7 +189,7 @@ and destruction.
 
 ## Current technical lead
 
-The release branch is clean at `4649272608a8b9b4c5f29e4b0c91642ca86693df`,
+The release branch is at `50365ca76f059fd6ddf4015d05cf82f340814029`,
 also confirmed at `origin/release`. A focused host battle-only run on the
 current worktree and clean pinned Aletheia `995615a30f1b1d47109d435a7cb355983ec32e18`
 reached overlay 93 sequence 2 with non-null `BtlMain.server`, `viewCore`, and
@@ -214,12 +214,18 @@ handoff with existing evidence or an isolated host path. Separately, continue
 native battle map rendering; every mapped-scene feature outside the current
 experimental opaque subset must retain CPU fallback.
 
+The host `EIDOS_EVENT_LOG` now includes each event node's identity, sequence
+state, and work pointer along with callback offsets. It exposes state changes
+that the previous function-only logger missed. This logger is part of the host
+SDL interface target and is not compiled into the native PS4 boot target.
+
 Current native preflight in `engine/platform/ps4/video_ps4.cpp` accepts a
 bounded subset of mapped scenes and rejects unsupported features. The native
 backdrop draws opaque scene geometry before the game's polygons, maps matching
-sprite polygons to backdrop depth, and records a stencil-constrained map
-front-occlusion pass. That pass has compile evidence only. Leaf ordering,
-front-only scenes, and translucent draws remain unsupported. Native
+sprite polygons to backdrop depth, and records stencil-constrained map
+front-occlusion and shared-planner leaf-depth passes. These passes have
+compile/source-comparison evidence only. Front-only scenes and translucent
+draws remain unsupported. Native
 snapshot conversion in `engine/platform/ps4/snapshot_vertices_ps4.c` does not
 implement the full `BmapScene` contract. Desktop reference paths are around `bd_draw` in
 `engine/platform/plat_sdlgpu3d.c` and `backdrop_matrix`/draw code in
