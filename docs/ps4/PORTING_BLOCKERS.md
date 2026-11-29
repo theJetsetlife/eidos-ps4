@@ -1,7 +1,7 @@
 # PS4 porting blockers
 
 Updated 2026-11-29 against `origin/release`
-`c0ab099cec6cd46d292bb020c5e398db8dae1bb7`. The save-name, installer,
+`3c2a63c3ef8381ba1bbe17d6889c4b70a65bef49`. The save-name, installer,
 vertical-presentation, icon, and one-package milestones are committed. This
 list reflects unresolved product blockers; historical build facts are in
 `ENGINEERING_LOG.md`. Order follows dependencies and observed impact.

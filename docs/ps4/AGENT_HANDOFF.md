@@ -1,6 +1,7 @@
 # Eidos PS4 — agent handoff
 
-Checkpoint: 2026-11-29, code milestone `6a055a1` is on `origin/release`.
+Checkpoint: 2026-11-29, hook-audit milestone `3c2a63c` is on
+`origin/release`.
 The product goal remains open and this is not a playable alpha. Verify the
 release head before future release operations.
 
@@ -9,6 +10,7 @@ release head before future release operations.
 - Repository: `https://github.com/theJetsetlife/eidos-ps4`.
 - The source checkout and Aletheia pin are recorded below. The latest
   authorized milestone was pushed directly to the existing `release` branch:
+  the static overlay hook/import audit (`3c2a63c`). Earlier milestones include
   New Game slot selection (`83ad4cc`), the native UI/script ABI checkpoint
   (`6d18dfa`), and its Hall of Fame overlay compile fix (`6a055a1`). No branch
   or PR was created.
@@ -89,6 +91,12 @@ release head before future release operations.
   `995615a30f1b1d47109d435a7cb355983ec32e18`, and SDK 12.508.041. It confirms
   on-console Black and White ROM verification/extraction and White legacy save
   filename migration to `pokewhite.sav` while retaining `pokeblack.sav`.
+- The overlay hook audit at the end of `ENGINEERING_LOG.md` found 180 overlays,
+  972 translation units, 2,746 cross-overlay trampolines, and all 246 declared
+  module slots present. The 72 ARM9 needs names are not a list of missing menu
+  hooks. Forty-three generated panic stubs remain for AES/JPEG, TWL camera/DSP,
+  wireless services and three special symbols. This is static link evidence,
+  not runtime coverage; do not convert unresolved calls into success stubs.
   SaveData still failed with `0x809f000f`, using `/data/eidos/saves`. Every
   launch in that old binary explicitly selected
   `requested=GNMX-DS-composite source=default`; release `c0ab099` selects
