@@ -204,11 +204,13 @@ class NativeTypes(unittest.TestCase):
             original = stream.read()
         native = dsaddr._ds_fntables(
             argparse.Namespace(pointer_width=8, output=path), original, path)
-        self.assertIn("(const u8 *)pltt + 0x0c", native)
+        self.assertIn("NNSG2d_PaletteColors((void *)pltt)", native)
         self.assertIn("bw_option_menu_palette_colors(pltt) + 0xe0", native)
         self.assertNotIn("MI_CpuCopy8(pltt->colors + 0xe0", native)
         self.assertIn("NNSG2d_CharacterPixels(gfx->screenData)", native)
         self.assertNotIn("gfx->screenData->charData", native)
+        self.assertIn("MI_CpuCopy8(charData, BMP_GetPixels", native)
+        self.assertIn("#else\n    MIi_CpuCopy32((uptr)charData", native)
         self.assertEqual(dsaddr._ds_fntables(
             argparse.Namespace(pointer_width=4, output=path), original, path), original)
 

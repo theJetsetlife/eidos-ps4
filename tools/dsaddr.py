@@ -4028,12 +4028,7 @@ def _ds_fntables(a, text: str, name: str) -> str:
             "void OPTION_MENU_InitGfx(OptionMenuGfx *gfx, u16 heapId)\n{",
             "static const u8 *bw_option_menu_palette_colors(const OptionMenuPaletteResource *pltt)\n"
             "{\n"
-            "#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4\n"
-            "    u32 offset = *(const u32 *)((const u8 *)pltt + 0x0c);\n"
-            "    return (const u8 *)pltt + offset;\n"
-            "#else\n"
-            "    return pltt->colors;\n"
-            "#endif\n"
+            "    return (const u8 *)NNSG2d_PaletteColors((void *)pltt);\n"
             "}\n\n"
             "typedef char option_menu_palette_wire_offset[\n"
             "    (sizeof(void *) > 4 ? __builtin_offsetof(OptionMenuPaletteResource, colors) == 0x10\n"
@@ -4045,6 +4040,13 @@ def _ds_fntables(a, text: str, name: str) -> str:
         text = _need(text,
             "charData = gfx->screenData->charData;",
             "charData = (u8 *)NNSG2d_CharacterPixels(gfx->screenData);")
+        text = _need(text,
+            "    MIi_CpuCopy32((uptr)charData, (uptr)BMP_GetPixels((struct Bmp *)(BMP_WIN_GetBmp((struct BmpWin *)gfx->windows[OPTION_WINDOW_TITLE]))), 0x600);",
+            "#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4\n"
+            "    MI_CpuCopy8(charData, BMP_GetPixels((struct Bmp *)(BMP_WIN_GetBmp((struct BmpWin *)gfx->windows[OPTION_WINDOW_TITLE]))), 0x600);\n"
+            "#else\n"
+            "    MIi_CpuCopy32((uptr)charData, (uptr)BMP_GetPixels((struct Bmp *)(BMP_WIN_GetBmp((struct BmpWin *)gfx->windows[OPTION_WINDOW_TITLE]))), 0x600);\n"
+            "#endif")
     if name.replace("\\", "/").endswith("src/game/ov070/itemmenu.c"):
         # The one local alias to a DS record is not a direct `.member` read.
         # Keep the range scan in wire bytes, before the generic member pass.
