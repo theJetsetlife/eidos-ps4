@@ -971,9 +971,9 @@ static void test_capture(void)
     BW_CHECK_EQ("FIFO source reads 0", bank16(bank_d, 2u), 0u);
 }
 
-/* Exporting the production GPU layer descriptions must not change the CPU
- * frame or its display capture. The native path deliberately keeps those
- * outputs as its reference until GPU rendering has been validated. */
+/* Exporting the production GPU layer descriptions alone must not change the
+ * CPU frame or its display capture. Explicit per-screen skip requests are
+ * covered separately below. */
 static void test_gpu_export_reference(void)
 {
     static u8 image3d[W * H * 4], reference_top[W * H * 4], reference_bottom[W * H * 4];
@@ -1094,6 +1094,14 @@ static void test_double_display_objs(void)
     BW_CHECK_EQ("captured bitmap on top", memcmp(g_top, expected, sizeof expected), 0);
     BW_CHECK_EQ("opaque bitmap OBJ has CPU reference while requested",
                 g2d_gpu_cpu_skipped(1), 0);
+    g2d_gpu_skip_cpu_mask(1u); /* defer main only; the sub screen stays CPU-backed */
+    BW_CHECK_EQ("main-only GPU skip renders both screen slots",
+                g2d_hw_render_dsmem_adaptive(1, NULL, g_top, g_bottom,
+                                             g_flags, NULL), 0);
+    BW_CHECK_EQ("main-only GPU skip defers main", g2d_gpu_cpu_skipped(0), 1);
+    BW_CHECK_EQ("main-only GPU skip keeps sub CPU output", g2d_gpu_cpu_skipped(1), 0);
+    BW_CHECK_EQ("main-only GPU skip preserves visible sub screen",
+                memcmp(g_top, expected, sizeof expected), 0);
     g2d_gpu_skip_cpu(1);
     BW_CHECK_EQ("swapped bitmap OBJ frame can skip CPU composition",
                 g2d_hw_render_dsmem_adaptive(1, NULL, g_top, g_bottom, g_flags, NULL), 0);

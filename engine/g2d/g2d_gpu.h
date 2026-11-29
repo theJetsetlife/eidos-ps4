@@ -78,14 +78,17 @@ typedef struct G2dGpuFrame {
 void g2d_gpu_export(int on);
 const G2dGpuFrame *g2d_gpu_frame(int slot);
 
-/* Phase 4: with `on`, a screen whose frame the GPU composes is not also
- * composed on the CPU (its pixels in the caller's buffer stay as they
- * were).  The CPU still composes a screen that shows the 3D layer, one
+/* Phase 4: selected screens composed by the GPU are not also composed on
+ * the CPU (their pixels in the caller's buffer stay as they were). The CPU
+ * still composes a screen that shows the 3D layer, one
  * whose 6-bit stage is read (the display capture), a frame with the
  * capture on, any frame the GPU cannot take, and every render but the
  * display's own (g2d_hw_render_dsmem_adaptive_ex: a screenshot composes).  g2d_gpu_cpu_skipped
  * says whether the last compose of a slot left its pixels out. */
+/* Legacy all-slots control, retained for existing desktop callers. */
 void g2d_gpu_skip_cpu(int on);
+/* Bit 0 selects main, bit 1 sub. */
+void g2d_gpu_skip_cpu_mask(u32 mask);
 int g2d_gpu_cpu_skipped(int slot);
 /* Phase 3: the main engine's 3D layer comes from the GPU's own 3D frame
  * (the shader composes it), so a main screen showing the 3D can be left

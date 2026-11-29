@@ -1438,7 +1438,6 @@ static void boot_render_ps4(void *user, u8 *top, u8 *bottom)
     uint32_t snapshot_vertex_count = 0;
     int have_snapshot_vertices = 0;
     int gpu_composed = 0;
-    int snapshot_cpu_restored = 0;
     BootPs4NativeState native_state = PS4_NATIVE_DISABLED;
     int native_detail = 0;
     const int capture_active = (bw_io_read32(G2D_HW_DISPCAPCNT) & 0x80000000u) != 0;
@@ -1446,6 +1445,7 @@ static void boot_render_ps4(void *user, u8 *top, u8 *bottom)
 
     if (!g_ps4_video_ready || top == NULL || bottom == NULL) {
         g3d_hw_skip_raster(0);
+        g2d_gpu_skip_cpu_mask(0u);
         return;
     }
     snapshot = (g_ps4_gpu_snapshot_flat || g_ps4_gpu_native) ? g3d_hw_snapshot() : NULL;
@@ -1456,14 +1456,25 @@ static void boot_render_ps4(void *user, u8 *top, u8 *bottom)
         result = g3d_hw_render_snapshot_cpu();
         if (result < 0) {
             g3d_hw_skip_raster(0);
+            g2d_gpu_skip_cpu_mask(0u);
             boot_ps4_video_failure("deferred 3D reference raster", result);
             return;
         }
-        snapshot_cpu_restored = 1;
     }
-    result = g2d_hw_render_dsmem(g3d_hw_frame(), top, bottom, unsupported);
+    {
+        const unsigned main_screen =
+            (bw_io_read16(0x04000304u) & 0x8000u) != 0u ? 0u : 1u;
+        const int main_visible =
+            g_ps4_input.presentation_mode == EIDOS_PS4_PRESENT_BOTH ||
+            (unsigned)g_ps4_input.presentation_mode == main_screen;
+        g2d_gpu_skip_cpu_mask(
+            g_ps4_gpu_native && !capture_active && main_visible ? 1u : 0u);
+    }
+    result = g2d_hw_render_dsmem_adaptive(1u, g3d_hw_frame(), top, bottom,
+                                          unsupported, NULL);
     if (result < 0) {
         g3d_hw_skip_raster(0);
+        g2d_gpu_skip_cpu_mask(0u);
         boot_ps4_video_failure("DS composition", result);
         return;
     }
@@ -1492,6 +1503,7 @@ static void boot_render_ps4(void *user, u8 *top, u8 *bottom)
     }
     if (result < 0) {
         g3d_hw_skip_raster(0);
+        g2d_gpu_skip_cpu_mask(0u);
         boot_ps4_video_failure("back-buffer acquisition", result);
         return;
     }
@@ -1548,7 +1560,7 @@ static void boot_render_ps4(void *user, u8 *top, u8 *bottom)
                 if ((g_ps4_gpu_native_reported & 1u) == 0) {
                     fprintf(stderr, "PS4: experimental native %s/2D commands recorded: "
                             "polygons=%u target=%ux%u textures=%u uploaded=%llu bytes; "
-                            "snapshot fallback retained; CPU raster deferred on eligible frames\n",
+                            "snapshot fallback retained; eligible main 2D/3D CPU work deferred\n",
                             frame->l3_on ? "3D" : "2D-only",
                             snapshot != NULL ? snapshot->n_polys : 0u,
                             width, height, upload.uploaded_textures,
@@ -1593,12 +1605,14 @@ static void boot_render_ps4(void *user, u8 *top, u8 *bottom)
             g_ps4_video, top, bottom, cursor_x, cursor_y,
             g_ps4_input.presentation_mode);
     }
-    if (!gpu_composed && !snapshot_cpu_restored &&
-        g3d_hw_snapshot_raster_skipped()) {
-        result = g3d_hw_render_snapshot_cpu();
+    if (!gpu_composed &&
+        (g3d_hw_snapshot_raster_skipped() || g2d_gpu_cpu_skipped(0))) {
+        g2d_gpu_skip_cpu_mask(0u);
+        result = g3d_hw_snapshot_raster_skipped()
+            ? g3d_hw_render_snapshot_cpu() : 0;
         if (result == 0) {
-            result = g2d_hw_render_dsmem(g3d_hw_frame(), top, bottom,
-                                         unsupported);
+            result = g2d_hw_render_dsmem_adaptive(
+                1u, g3d_hw_frame(), top, bottom, unsupported, NULL);
         }
         if (result < 0) {
             g3d_hw_skip_raster(0);
@@ -1613,12 +1627,14 @@ static void boot_render_ps4(void *user, u8 *top, u8 *bottom)
     }
     if (result < 0) {
         g3d_hw_skip_raster(0);
+        g2d_gpu_skip_cpu_mask(0u);
         boot_ps4_video_failure("GNM DS compatibility draw", result);
         return;
     }
     result = eidos_ps4_video_present(g_ps4_video);
     if (result < 0) {
         g3d_hw_skip_raster(0);
+        g2d_gpu_skip_cpu_mask(0u);
         boot_ps4_video_failure("flip submission", result);
         return;
     }
@@ -1626,6 +1642,7 @@ static void boot_render_ps4(void *user, u8 *top, u8 *bottom)
      * and submitted by the native compositor. Unsupported, backdrop,
      * capture, and failed-submit frames keep the CPU path active. */
     g3d_hw_skip_raster(gpu_composed);
+    g2d_gpu_skip_cpu_mask(gpu_composed ? 1u : 0u);
     if (gpu_composed) {
         native_state = PS4_NATIVE_SUBMITTED;
     }

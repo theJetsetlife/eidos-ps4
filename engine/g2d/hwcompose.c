@@ -1396,7 +1396,7 @@ static void lcdc_display(const Engine *e, u8 *rgba, u8 *out6)
 
 static int g_gpu_export;
 static G2dGpuFrame g_gpu_frames[2];
-static int g_gpu_skip;          /* g2d_gpu_skip_cpu                         */
+static u32 g_gpu_skip_mask;     /* bit 0 main, bit 1 sub                    */
 static int g_gpu_hold;          /* this frame composes everything (capture) */
 static int g_gpu_skipped[2];
 static int g_gpu_main3d;        /* g2d_gpu_main_3d                          */
@@ -1408,7 +1408,12 @@ void g2d_gpu_main_3d(int on)
 
 void g2d_gpu_skip_cpu(int on)
 {
-    g_gpu_skip = on;
+    g_gpu_skip_mask = on ? 3u : 0u;
+}
+
+void g2d_gpu_skip_cpu_mask(u32 mask)
+{
+    g_gpu_skip_mask = mask & 3u;
 }
 
 int g2d_gpu_cpu_skipped(int slot)
@@ -1697,10 +1702,11 @@ static int compose_graphics(Engine *e, const u8 *rgba3d, u8 *rgba, u8 *out6)
                       || (e->main && rgba3d != NULL
                           && ((e->layer3d.enabled && !g_gpu_main3d) || g_zero_out != NULL));
 
-        if (!(g_gpu_skip && cpu_too)) {
+        if (!((g_gpu_skip_mask & (1u << e->exp_slot)) && cpu_too)) {
             gpu_fill(e, &windows, &blend);
         }
-        if (g_gpu_skip && !cpu_too && g_gpu_frames[e->exp_slot].valid) {
+        if ((g_gpu_skip_mask & (1u << e->exp_slot)) && !cpu_too &&
+            g_gpu_frames[e->exp_slot].valid) {
             e->skipped = 1;     /* the GPU composes this screen */
             g_gpu_skipped[e->exp_slot] = 1;
             return 0;
