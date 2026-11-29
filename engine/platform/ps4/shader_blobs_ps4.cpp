@@ -13,6 +13,17 @@
 #include "game_g2d_ps.h"
 #include "backdrop_vs.h"
 #include "backdrop_ps.h"
+#include "present_vs.h"
+#include "present_ps.h"
+#include "blur_ps.h"
+#include "canvas_ps.h"
+#include "capture_ps.h"
+#include "comp3d_ps.h"
+#include "depthclear_ps.h"
+#include "edge_vs.h"
+#include "edge_ps.h"
+#include "fog_ps.h"
+#include "world_ps.h"
 
 namespace {
 
@@ -118,3 +129,25 @@ extern "C" const EidosPs4ShaderBlob *eidos_ps4_backdrop_pixel_shader(void)
         eidos_ps4_backdrop_ps_sb, sizeof(eidos_ps4_backdrop_ps_sb)};
     return &blob;
 }
+
+#define EIDOS_PS4_SHADER_ACCESSOR(function, name) \
+    extern "C" const EidosPs4ShaderBlob *function(void) \
+    { \
+        static const EidosPs4ShaderBlob blob = { \
+            eidos_ps4_##name##_sb, sizeof(eidos_ps4_##name##_sb)}; \
+        return &blob; \
+    }
+
+EIDOS_PS4_SHADER_ACCESSOR(eidos_ps4_present_vertex_shader, present_vs)
+EIDOS_PS4_SHADER_ACCESSOR(eidos_ps4_present_pixel_shader, present_ps)
+EIDOS_PS4_SHADER_ACCESSOR(eidos_ps4_blur_pixel_shader, blur_ps)
+EIDOS_PS4_SHADER_ACCESSOR(eidos_ps4_canvas_pixel_shader, canvas_ps)
+EIDOS_PS4_SHADER_ACCESSOR(eidos_ps4_capture_pixel_shader, capture_ps)
+EIDOS_PS4_SHADER_ACCESSOR(eidos_ps4_comp3d_pixel_shader, comp3d_ps)
+EIDOS_PS4_SHADER_ACCESSOR(eidos_ps4_depthclear_pixel_shader, depthclear_ps)
+EIDOS_PS4_SHADER_ACCESSOR(eidos_ps4_edge_vertex_shader, edge_vs)
+EIDOS_PS4_SHADER_ACCESSOR(eidos_ps4_edge_pixel_shader, edge_ps)
+EIDOS_PS4_SHADER_ACCESSOR(eidos_ps4_fog_pixel_shader, fog_ps)
+EIDOS_PS4_SHADER_ACCESSOR(eidos_ps4_world_pixel_shader, world_ps)
+
+#undef EIDOS_PS4_SHADER_ACCESSOR

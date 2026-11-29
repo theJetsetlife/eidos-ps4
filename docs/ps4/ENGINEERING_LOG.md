@@ -2470,3 +2470,10 @@ notes are in `SDK_ENVIRONMENT.md`. The Orbis `eidos_platform_ps4` target then
 compiled `video_ps4.cpp` and `shader_blobs_ps4.cpp` and linked its static
 library against the generated backdrop shader headers. No game package or
 hardware run was made.
+
+The PS4 shader registry now exposes blobs for the additional shared present,
+blur, canvas, capture, 3D composition, depth-clear, edge, fog, and world
+programs. Rebuilding `eidos_platform_ps4` compiles their generated headers
+into the existing platform library. These accessors make the compiled
+programs available to future native passes; the current renderer has not yet
+created or bound those passes.
