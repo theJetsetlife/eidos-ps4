@@ -2591,3 +2591,19 @@ the previous initialization crash did not recur in this bounded scenario. It
 does not prove the story-event handoff, a complete natural battle, particle
 image correctness, or PS4 runtime behavior. No package or hardware run was
 made.
+
+## 2026-11-28 — Link the current release source with Orbis
+
+Rebuilt `eidos_boot.elf` from release revision `bf0f55345dffd27a7f0fd878e238d6a4bec20ce8`
+with Sony Orbis SDK 12.508.041 and clean pinned Aletheia
+`995615a30f1b1d47109d435a7cb355983ec32e18`. The complete Ninja target linked
+successfully. The ELF SHA-256 is
+`c55a9f922a2a53bfbdebe5262aae16d879dbd94be5529083f006cdc0b1cb5fe4`; the
+embedded manifest contains 24 shaders with SHA-256
+`0d343d5ec38b1c84cc49a2c1024a3f7332d519d9524a5a0eb46e509bc492c347`.
+
+The generated provenance reports the Eidos source tree as dirty because this
+checkout contains pre-existing untracked user artifacts. This link proves the
+current source compiles and links with the official toolchain; it is not a
+clean-tree reproducibility result or hardware evidence. The ELF was not
+packaged or run on console.
