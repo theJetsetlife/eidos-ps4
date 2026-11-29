@@ -1,15 +1,17 @@
 # Eidos PS4 — agent handoff
 
-Checkpoint: 2026-11-29, release `c0ab099cec6cd46d292bb020c5e398db8dae1bb7`.
-The product goal remains open and this is not a playable alpha. Verify
-`origin/release` before future release operations.
+Checkpoint: 2026-11-29, code milestone `6a055a1` is on `origin/release`.
+The product goal remains open and this is not a playable alpha. Verify the
+release head before future release operations.
 
 ## Current state
 
 - Repository: `https://github.com/theJetsetlife/eidos-ps4`.
-- The source checkout and Aletheia pin are recorded below. The last release
-  operation pushed `c0ab099` directly to the existing `release` branch; the
-  remote currently points to that commit.
+- The source checkout and Aletheia pin are recorded below. The latest
+  authorized milestone was pushed directly to the existing `release` branch:
+  New Game slot selection (`83ad4cc`), the native UI/script ABI checkpoint
+  (`6d18dfa`), and its Hall of Fame overlay compile fix (`6a055a1`). No branch
+  or PR was created.
 - Active checkout: `/home/majorxghost/eidos-ps4`, local branch
   `port/ps4-orbis-sdk1250`; the tracked tree is clean. The working tree
   contains the committed save, installer, icon integration, and
@@ -44,6 +46,19 @@ The product goal remains open and this is not a playable alpha. Verify
   tree, clean Aletheia pin, SDK 12.508.041, and 24 shaders. The worktree's
   tracked implementation became `c0ab099`; treat the ELF as pre-commit
   compile/link evidence, not a clean commit build.
+- The latest resumed full-target build completed after adding the missing
+  16-bit `u16` alias to the maintained Hall of Fame patch source. It linked
+  `eidos_boot.elf` at 25,208,788 bytes, SHA-256
+  `97bd4c22f6b56692bc12429efe78990f310ccda268889f97aa0f7bf6322ae174`, with
+  `EIDOS_BOOT=ON`, `EIDOS_OVERLAYS=ALL` (180 overlays, 972 matched
+  translation units), Release, Orbis SDK 12.508.041, and clean pinned
+  Aletheia `995615a30f1b1d47109d435a7cb355983ec32e18`. Embedded provenance
+  records Eidos `6d18dfac0e4592a10c8c246d3d8851ea4c5566df` with a dirty tree;
+  the only tracked source difference at link time was the `u16` alias, now
+  committed as `6a055a1`. Treat this as full executable-link evidence for
+  that source worktree, not as a clean-commit provenance artifact. No tests,
+  host runtime, hardware, gameplay, visual-parity, sustained-performance, or
+  package evidence came from this build.
 - Aletheia is clean at `995615a30f1b1d47109d435a7cb355983ec32e18`.
 - The committed Eidos milestone `d8b8680` links host `eidos_boot` against the
   full overlay graph. Its official Orbis package build used the clean detached
@@ -100,6 +115,12 @@ The product goal remains open and this is not a playable alpha. Verify
 - `ca62989`: refreshed this handoff. See `docs/ps4/ENGINEERING_LOG.md` for
   revision-specific detail. Earlier renderer lifecycle fixes are recorded
   there; do not reapply them without checking current source.
+- `83ad4cc`, `6d18dfa`, `6a055a1`: fixed New Game when the selected save slot
+  is free; added the native one-screen menu/Hall of Fame work and corrected
+  the VM return-stack pointer type; then fixed the Hall of Fame patch's
+  missing `u16` alias. The full Orbis target now compiles and links. These
+  commits do not establish that the broader menu crash reports are fixed,
+  because no menu runtime or gameplay regression checks were run.
 - Current save fix: game identity is resolved from the known ROM
   SHA recorded in the extraction manifest and checked against `header.bin`;
   slot 1 selects `pokeblack.sav` or `pokewhite.sav`. A White run may copy the
