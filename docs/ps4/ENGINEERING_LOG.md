@@ -2627,3 +2627,20 @@ pinned Aletheia revision and the primary Eidos checkout. Its incremental
 is reusable, but adds no new compile or runtime evidence. No source code,
 ROM, or save was changed in this audit; no package or console operation was
 performed.
+
+## 2026-11-28 — Route sky-only backdrops through native recording
+
+The PS4 boot renderer classified every valid `G3dBackdrop` as
+`backdrop-fallback`, even when `scene == NULL`. The low-level game-frame
+recorder already accepts this scene-less form and writes the backdrop's sky
+color (or transparent clear for `front_only`) before drawing the snapshot.
+The boot preflight now rejects only a valid backdrop with a non-null mapped
+scene, allowing the implemented sky-only path to reach the recorder while
+retaining CPU fallback for mapped battle scenes.
+
+`eidos_boot.elf` compiled and linked with Sony Orbis SDK 12.508.041 and clean
+pinned Aletheia `995615a30f1b1d47109d435a7cb355983ec32e18`. The build used the
+official x86-64 Orbis compiler and the existing 24-shader manifest. This is
+compile/link evidence only; sky-only pixels, the mapped-scene fallback, and
+all gameplay behavior remain unverified on PS4. No tests, package, or console
+operation were performed.

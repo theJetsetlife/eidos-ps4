@@ -1530,7 +1530,8 @@ static void boot_render_ps4(void *user, u8 *top, u8 *bottom)
         } else if (frame->l3_on && snapshot->unsupported != 0) {
             native_state = PS4_NATIVE_UNSUPPORTED_FEATURE;
             native_detail = (int)snapshot->unsupported;
-        } else if (frame->l3_on && snapshot->backdrop.valid) {
+        } else if (frame->l3_on && snapshot->backdrop.valid &&
+                   snapshot->backdrop.scene != NULL) {
             native_state = PS4_NATIVE_BACKDROP_ACTIVE;
         } else {
             EidosPs4TextureUploadStats upload;
