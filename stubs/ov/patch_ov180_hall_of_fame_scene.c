@@ -60,6 +60,7 @@
 
 typedef unsigned char u8;
 typedef short s16;
+typedef unsigned short u16;
 typedef unsigned int u32;
 typedef int s32;
 

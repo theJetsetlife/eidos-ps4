@@ -1,5 +1,28 @@
 # PS4 engineering log
 
+## 2026-11-29 — Relink the full PS4 overlay target after the menu checkpoint
+
+The first full Orbis build stopped while compiling the maintained
+`stubs/ov/patch_ov180_hall_of_fame_scene.c`: its native `HofWork` mirror used
+`u16` for the original 16-bit species and effect fields without defining the
+alias. Added `typedef unsigned short u16`, matching the other overlay patch
+sources and preserving those two field widths. No generated output or
+Aletheia source was edited.
+
+The resumed Release build completed the full `eidos_boot` target with
+`EIDOS_BOOT=ON`, `EIDOS_OVERLAYS=ALL` (180 overlays, 972 matched translation
+units), official Orbis SDK 12.508.041, and clean pinned Aletheia
+`995615a30f1b1d47109d435a7cb355983ec32e18`. `eidos_boot.elf` is 25,208,788
+bytes, SHA-256
+`97bd4c22f6b56692bc12429efe78990f310ccda268889f97aa0f7bf6322ae174`.
+Embedded provenance identifies Eidos `6d18dfac0e4592a10c8c246d3d8851ea4c5566df`
+with a dirty tree; the only tracked source difference during this link was
+the `u16` alias above. This is full executable link evidence for the current
+source worktree, not a clean-commit artifact. No tests, host runtime, hardware
+execution, gameplay or visual acceptance, sustained-performance run, or
+package generation was performed. The menu and Hall of Fame work remains an
+implementation checkpoint, not a demonstrated gameplay fix.
+
 ## 2026-11-29 — Audit the native script VM boundaries
 
 The pinned Aletheia source contains four bytecode runtimes in the supported
