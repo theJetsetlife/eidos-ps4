@@ -4,17 +4,38 @@
 // there).  The pipeline writes the depth and the depth target only.  The
 // vertex shader is present.hlsl's.
 
+#ifdef EIDOS_PSSL
+#define SV_Position S_POSITION
+#define SV_Target0 S_TARGET_OUTPUT0
+#define SV_Target1 S_TARGET_OUTPUT1
+#define SV_Target2 S_TARGET_OUTPUT2
+#define SV_Depth S_DEPTH_OUTPUT
+#endif
+
 struct VSOut
 {
     float4 pos : SV_Position;
     float2 uv : TEXCOORD0;
 };
 
+#ifdef EIDOS_PSSL
+ConstantBuffer FragmentUniforms : register(b0)
+#else
 cbuffer FragmentUniforms : register(b0, space3)
+#endif
 {
     float4 p;           // the clear depth
 };
 
+#ifdef EIDOS_PSSL
+struct FSOut
+{
+    float4 color : S_TARGET_OUTPUT0;
+    float id : S_TARGET_OUTPUT1;
+    float depth : S_TARGET_OUTPUT2;
+    float z : S_DEPTH_OUTPUT;
+};
+#else
 struct FSOut
 {
     float4 color : SV_Target0;
@@ -22,6 +43,7 @@ struct FSOut
     float depth : SV_Target2;
     float z : SV_Depth;
 };
+#endif
 
 FSOut fs_main(VSOut i)
 {

@@ -2454,3 +2454,16 @@ method while retaining the existing Vulkan declarations. Shader accessors
 are available to the native backend, but no draw pass or `BmapScene` resource
 binding was added; preflight still rejects `backdrop.valid` until that runtime
 path is complete. No package or hardware run was made.
+
+## 2026-11-28 — Compile the remaining shared shader variants
+
+Added PS4 wrappers and official PSSL build rules for the shared present,
+blur, canvas, capture, 3D-composition, depth-clear, edge, fog, and world
+shaders. Together with the existing game 2D/3D programs and the battle
+backdrop pair, this covers the shader stages in `engine/platform/shaders/`.
+Each newly added stage compiled individually with Sony's
+`orbis-wave-psslc.exe`; the configured Ninja shader targets are now
+regenerating and rebuilding to verify the complete manifest and generated
+headers. This adds shader binaries only: no new PS4 draw passes, resource
+bindings, or runtime feature claims. SDK/PSSL syntax and build environment
+notes are in `SDK_ENVIRONMENT.md`.

@@ -5,12 +5,25 @@
 // down).  The 3D frame is top-down (GL's was bottom-up).  The vertex
 // shader is present.hlsl's.
 
+#ifdef EIDOS_PSSL
+#define SV_Position S_POSITION
+#define SV_Target0 S_TARGET_OUTPUT0
+#endif
+
 struct VSOut
 {
     float4 pos : SV_Position;
     float2 uv : TEXCOORD0;
 };
 
+#ifdef EIDOS_PSSL
+Texture2D<float4> tex : register(t0); SamplerState s0 : register(s0);
+Texture2D<float4> behind : register(t1); SamplerState s1 : register(s1);
+Texture2D<float4> g3d : register(t2); SamplerState s2 : register(s2);
+Texture2D<float4> zero : register(t3); SamplerState s3 : register(s3);
+Texture2D<float4> held : register(t4); SamplerState s4 : register(s4);
+ConstantBuffer FragmentUniforms : register(b0)
+#else
 [[vk::combinedImageSampler]] Texture2D<float4> tex : register(t0, space2);
 [[vk::combinedImageSampler]] SamplerState s0 : register(s0, space2);
 [[vk::combinedImageSampler]] Texture2D<float4> behind : register(t1, space2);
@@ -24,6 +37,7 @@ struct VSOut
 [[vk::combinedImageSampler]] SamplerState s4 : register(s4, space2);
 
 cbuffer FragmentUniforms : register(b0, space3)
+#endif
 {
     float4 dsr;         // the DS screen's rectangle: x, y, w, h
     float4 sz2;         // texsize, win

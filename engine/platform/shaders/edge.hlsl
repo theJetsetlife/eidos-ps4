@@ -3,12 +3,21 @@
 // file comment).  A pixel off the frame counts as the clear plane: its ID
 // and depth.  The ID target is R8 UNORM (the value over 255).
 
+#ifdef EIDOS_PSSL
+#define SV_Position S_POSITION
+#define SV_Target0 S_TARGET_OUTPUT0
+#endif
+
 struct VSOut
 {
     float4 pos : SV_Position;
 };
 
+#ifdef EIDOS_PSSL
+VSOut vs_main(uint id : S_VERTEX_ID)
+#else
 VSOut vs_main(uint id : SV_VertexID)
+#endif
 {
     VSOut o;
     float2 p = float2((id << 1) & 2, id & 2);
@@ -16,6 +25,12 @@ VSOut vs_main(uint id : SV_VertexID)
     return o;
 }
 
+#ifdef EIDOS_PSSL
+Texture2D<float4> col : register(t0); SamplerState smp0 : register(s0);
+Texture2D<float> idt : register(t1); SamplerState smp1 : register(s1);
+Texture2D<float> dep : register(t2); SamplerState smp2 : register(s2);
+ConstantBuffer FragmentUniforms : register(b0)
+#else
 [[vk::combinedImageSampler]] Texture2D<float4> col : register(t0, space2);
 [[vk::combinedImageSampler]] SamplerState smp0 : register(s0, space2);
 [[vk::combinedImageSampler]] Texture2D<float> idt : register(t1, space2);
@@ -24,6 +39,7 @@ VSOut vs_main(uint id : SV_VertexID)
 [[vk::combinedImageSampler]] SamplerState smp2 : register(s2, space2);
 
 cbuffer FragmentUniforms : register(b0, space3)
+#endif
 {
     int4 p0;            // step, variant, clear ID
     float4 p1;          // clear depth
