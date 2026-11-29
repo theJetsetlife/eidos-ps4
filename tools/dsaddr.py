@@ -2317,6 +2317,13 @@ def native_particle_callback_view(source: str, path: str,
     path = path.replace("\\", "/")
 
     if path.endswith("/src/game/arm9/particle.c"):
+        # The native handle bridge uses NULL in this translation unit; the
+        # matched source's other headers do not guarantee that stddef is
+        # included on every host compiler.
+        source = _need(
+            source,
+            '#include "billboard_act_shared_types.h"',
+            '#include <stddef.h>\n#include "billboard_act_shared_types.h"')
         obj3d = (
             "    void  (*callback)(void *, int);\n"
             "    void   *userData;\n"

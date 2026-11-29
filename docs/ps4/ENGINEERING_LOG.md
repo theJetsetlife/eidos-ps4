@@ -2555,3 +2555,19 @@ fallback for a mapped scene. The
 official Orbis `eidos_platform_ps4` target compiled and linked the updated
 recorder. Mapped backdrop drawing remains unimplemented and unvalidated on
 hardware; no package was built.
+
+## 2026-11-28 — Make the LP64 particle rewrite self-contained
+
+A clean host build of the current `a1a6ed5` source exposed that the LP64
+`particle.c` rewrite introduced a `NULL` use without guaranteeing its
+declaration. The Orbis compiler accepted the translation unit, but host GCC
+failed. `tools/dsaddr.py` now adds `<stddef.h>` only to the transformed LP64
+particle translation unit. A fresh host `eidos_boot` build then compiled and
+linked the complete game and overlay closure against clean pinned Aletheia
+`995615a30f1b1d47109d435a7cb355983ec32e18`.
+
+The bounded battle-only trace could not run: the handoff's documented ROM path
+is absent in this environment, and the dependency extraction has no playable
+game data. No user save was touched. The callback bridge therefore has current
+host link evidence, but no new runtime battle evidence. PS4 runtime and
+particle rendering remain unverified; no package was built.
