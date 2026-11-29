@@ -12,7 +12,7 @@ protocol here was read off the matched ARM9 side of the SDK (aletheia
 | Piece | File | PXI tag | Host file |
 |---|---|---|---|
 | User settings in RAM at power-on | `sdk/firmware.c` | none | `firmware.ini` |
-| Save chip (cartridge backup) | `sdk/arm7/fs.c` | 11 | `pokeblack.sav` |
+| Save chip (cartridge backup) | `sdk/arm7/fs.c` | 11 | `pokeblack.sav` (Black), `pokewhite.sav` (White) |
 | Firmware flash | `sdk/arm7/nvram.c` | 4 | `firmware.bin` |
 | Microphone | `sdk/arm7/mic.c` | 9 | none |
 | Wireless | none, on purpose | 10 | none |
@@ -61,7 +61,7 @@ which `TP_GetUserInfo` turns into an exact 16-to-1 scale: an input layer
 that reports a touch at pixel (x, y) as raw (16x, 16y) reaches the game at
 (x, y).
 
-## The save chip (`sdk/arm7/fs.c`, `pokeblack.sav`)
+## The save chip (`sdk/arm7/fs.c`, version-specific slot-1 file)
 
 libcard puts each request in a 0x60-byte command block (`cardi_arg`,
 `CARDiCommandArg`: result, type, id, src, dst, len, then the chip's
@@ -90,7 +90,9 @@ widths on the ARM7's side; the matched ARM9 code around it keeps host
 addresses in `u32` fields, which makes the whole path a 32-bit-host path
 today (`docs/pointer-width.md`).
 
-`pokeblack.sav` is a raw image of the chip, the format emulators use. A
+`pokeblack.sav` for Black and `pokewhite.sav` for White are raw images of
+the chip, the format emulators use. The chosen filename follows the known
+ROM SHA-1 recorded in the extraction manifest. A
 longer file (DeSmuME's `.dsv` adds a trailer) is read up to 512 KiB; a
 shorter or missing one is padded with 0xFF, which the game reads as "no
 save". Nothing is written while the game only reads. After a change the

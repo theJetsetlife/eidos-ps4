@@ -259,7 +259,7 @@ static const struct {
     { "IRBO", BW_BLACK_SIZE, BW_BLACK_SHA1 },
     /* the other cartridges the port lays out as English Black's
      * (sdk/langmap.h), aletheia docs/ROMS.md */
-    { "IRAO", BW_BLACK_SIZE, "bc696a0dfb448c7b3a8a206f0f8214411a039208" },
+    { "IRAO", BW_BLACK_SIZE, BW_WHITE_SHA1 },
     { "IRBF", BW_BLACK_SIZE, "a559da54839663d8f8f3f03382e5665a61873d22" },
     { "IRAF", BW_BLACK_SIZE, "28f075915dd445cbfd902f1e1a94d5048b03a095" },
     { "IRBD", BW_BLACK_SIZE, "f5688bd617be7e67a150732f42cfae6ae104b2cb" },
@@ -293,6 +293,21 @@ int bw_rom_known_sha1(const char *sha1_hex)
         }
     }
     return 0;
+}
+
+BwGame bw_rom_game_from_sha1(const char *sha1_hex)
+{
+    size_t i;
+
+    if (sha1_hex == NULL || strlen(sha1_hex) != 40) {
+        return BW_GAME_UNKNOWN;
+    }
+    for (i = 0; i < sizeof(KNOWN_DUMPS) / sizeof(KNOWN_DUMPS[0]); i++) {
+        if (strcmp(sha1_hex, KNOWN_DUMPS[i].sha1) == 0) {
+            return KNOWN_DUMPS[i].gamecode[2] == 'A' ? BW_GAME_WHITE : BW_GAME_BLACK;
+        }
+    }
+    return BW_GAME_UNKNOWN;
 }
 
 const char *bw_rom_known_code(int index)
@@ -784,7 +799,9 @@ static int write_bytes(const char *out_dir, const char *rel, const void *data,
 }
 
 static int copy_region(Rom *rom, const char *out_dir, const Region *reg,
-                       u8 *buf, char *err, size_t err_len)
+                       u8 *buf, u64 total, u64 *completed,
+                       BwProgressFn progress, void *ctx,
+                       char *err, size_t err_len)
 {
     char full[PATH_MAX_LEN];
     FILE *fp;
@@ -808,6 +825,14 @@ static int copy_region(Rom *rom, const char *out_dir, const Region *reg,
             return -1;
         }
         done += n;
+        *completed += n;
+        if (progress != NULL &&
+            progress(ctx, (u32)(*completed >> 10), (u32)(total >> 10),
+                     reg->path) != 0) {
+            fclose(fp);
+            say(err, err_len, "cancelled");
+            return BW_CANCELLED;
+        }
     }
     if (fclose(fp) != 0) {
         say(err, err_len, "write error on %s", full);
@@ -906,6 +931,18 @@ static int manifest_state(const char *dir, const char *sha_hex, char other_sha[4
         return MAN_OTHER_ROM;
     }
     return version == strtol(BW_INSTALL_VERSION, NULL, 10) ? MAN_SAME : MAN_SAME_ROM;
+}
+
+static int extraction_core_ready(const char *dir)
+{
+    char path[PATH_MAX_LEN];
+
+    return join(path, sizeof(path), dir, "data") == 0
+        && bw_path_kind_utf8(path) == BW_PATH_DIR
+        && join(path, sizeof(path), dir, "data/a") == 0
+        && bw_path_kind_utf8(path) == BW_PATH_DIR
+        && join(path, sizeof(path), dir, "arm9_dec.bin") == 0
+        && bw_path_kind_utf8(path) == BW_PATH_FILE;
 }
 
 /*
@@ -1087,6 +1124,30 @@ int bw_rom_extract(const char *rom_path, const char *out_dir,
         }
         bw_sha1_final(&sha, d);
         bw_sha1_hex(d, sha_hex);
+    }
+
+    /* A process can stop after moving the previous extraction to `.old`
+     * and before publishing the completed staging tree. Restore that
+     * known Eidos extraction before examining the destination. Never clear
+     * a set-aside installation merely because it is old. */
+    if (bw_path_kind_utf8(old) == BW_PATH_DIR &&
+        (bw_path_kind_utf8(base) == BW_PATH_NONE ||
+         (bw_path_kind_utf8(base) == BW_PATH_DIR &&
+          bw_dir_is_empty_utf8(base) == 1))) {
+        char old_sha[41];
+        if (manifest_state(old, sha_hex, old_sha) != MAN_NONE &&
+            extraction_core_ready(old)) {
+            if (bw_path_kind_utf8(base) == BW_PATH_DIR &&
+                bw_remove_tree_utf8(base) != 0) {
+                say(err, err_len, "cannot remove the empty destination %s while "
+                    "recovering its previous extraction", base);
+                goto done;
+            }
+            if (bw_rename_utf8(old, base) != 0) {
+                say(err, err_len, "cannot restore the previous extraction from %s", old);
+                goto done;
+            }
+        }
     }
 
     /* --- what is already at out_dir --------------------------------- */
@@ -1412,8 +1473,18 @@ int bw_rom_extract(const char *rom_path, const char *out_dir,
             }
         }
     }
-    if (clear_leftover(staging, err, err_len) != 0
-        || clear_leftover(old, err, err_len) != 0) {
+    if (clear_leftover(staging, err, err_len) != 0) {
+        goto done;
+    }
+    /* A remaining `.old` can be discarded only when the current base was
+     * recognized as an Eidos extraction above. Otherwise preserve it and
+     * refuse to proceed. */
+    if (bw_path_kind_utf8(old) != BW_PATH_NONE &&
+        (existing != 1 || clear_leftover(old, err, err_len) != 0)) {
+        if (err != NULL && err_len != 0 && err[0] == '\0') {
+            say(err, err_len, "a previous extraction is preserved at %s; "
+                "the destination is not safe to replace", old);
+        }
         goto done;
     }
     if (bw_mkdirs_utf8(staging) != 0) {
@@ -1436,17 +1507,19 @@ int bw_rom_extract(const char *rom_path, const char *out_dir,
         if (plan.r[i].size == 0) {
             continue;
         }
-        if (copy_region(&rom, staging, &plan.r[i], buf, err, err_len) != 0) {
-            goto done;
+        {
+            int copy_result = copy_region(&rom, staging, &plan.r[i], buf,
+                                          total, &done, progress, ctx,
+                                          err, err_len);
+            if (copy_result == BW_CANCELLED) {
+                cancelled = 1;
+                goto done;
+            }
+            if (copy_result != 0) {
+                goto done;
+            }
         }
-        done += plan.r[i].size;
         res.regions++;
-        if (progress != NULL
-            && progress(ctx, (u32)(done >> 10), (u32)(total >> 10), plan.r[i].path) != 0) {
-            say(err, err_len, "cancelled");
-            cancelled = 1;
-            goto done;
-        }
     }
     if (arm9_dec != NULL) {
         if (write_bytes(staging, "arm9_dec.bin", arm9_dec, res.arm9_dec_size, err, err_len) != 0) {
@@ -1524,6 +1597,15 @@ int bw_rom_extract(const char *rom_path, const char *out_dir,
         char mark[PATH_MAX_LEN];
         int moved = 0;
 
+        /* Verify the completed tree while the previous installation is
+         * still at `base`. The manifest check ties this output to the image
+         * and installer version; the required roots match bw_setup_check. */
+        if (manifest_state(staging, sha_hex, (char[41]){0}) != MAN_SAME
+            || !extraction_core_ready(staging)) {
+            say(err, err_len, "the extracted game data failed validation; "
+                "the previous installation is still available");
+            goto done;
+        }
         if (join(mark, sizeof(mark), staging, PARTIAL_MARK) != 0
             || bw_remove_tree_utf8(mark) != 0) {
             say(err, err_len, "cannot remove %s", mark);
@@ -1550,14 +1632,28 @@ int bw_rom_extract(const char *rom_path, const char *out_dir,
         }
         staged = 0;
         if (moved) {
-            (void)bw_remove_tree_utf8(old);     /* else the next run does */
+            if (bw_remove_tree_utf8(old) != 0) {
+                fprintf(stderr, "installer: completed replacement but could not "
+                        "remove previous extraction %s; it is preserved for recovery\n",
+                        old);
+            }
         }
     }
     rc = 0;
 
 done:
     if (rc != 0 && staged) {
-        (void)bw_remove_tree_utf8(staging);
+        if (bw_remove_tree_utf8(staging) != 0) {
+            char previous[512];
+            if (err != NULL && err_len != 0) {
+                snprintf(previous, sizeof(previous), "%s", err);
+                say(err, err_len, "%s; incomplete staging cleanup failed at %s",
+                    previous[0] != '\0' ? previous : "extraction did not complete",
+                    staging);
+            }
+            fprintf(stderr, "installer: incomplete staging cleanup failed at %s\n",
+                    staging);
+        }
     }
     if (cancelled) {
         rc = BW_CANCELLED;

@@ -158,7 +158,7 @@ u32  bw_mod_savedata_crc(const void *data, u32 size);
 
 /*
  * The port's own save state: the game's save as the port holds it, the
- * backup chip's image (sdk/arm7/fs.c, the file pokeblack.sav).  The
+ * backup chip's image (sdk/arm7/fs.c, the version-specific slot-1 file).  The
  * layer reads it to take the checksum of the save in force.
  *
  * Weak, so a link without the ARM7 layer still succeeds: the checksum is
@@ -208,7 +208,7 @@ typedef char bw_mod_savedata_header_is_24[
  */
 #define BW_MOD_NS_MAX 64
 
-/* The save name ("pokeblack"), the game save the port is running. */
+/* The save name (Black by default, then set to the active version's slot 1). */
 #define BW_MOD_SAVE_NAME_MAX 64
 
 /* How many mods the layer keeps a record of. */
@@ -384,7 +384,7 @@ static u32 save_check_of(const void *save, u32 len, u32 chip_size)
  * The checksum of the port's own save state: the game's save as the port
  * holds it, the backup chip's image.  The chip is the game's save
  * (docs/mod-state.md, section 1), and the image is what the file
- * pokeblack.sav holds, so the checksum names the save the player is
+ * the legacy slot-1 file holds, so the checksum names the save the player is
  * playing.
  *
  * The image is the chip's own bytes, so the rule takes its checksum
@@ -896,7 +896,8 @@ void bw_mod_savedata_set_api(u32 api)
 
 /*
  * The game save the state belongs to: the name of the save file the
- * port is running ("pokeblack" for pokeblack.sav).  The state file is
+ * port is running (the version-specific slot-1 stem, or the numbered slot
+ * stem).  The state file is
  * named after it, so a player who keeps several game saves gets one
  * state file per save.
  */

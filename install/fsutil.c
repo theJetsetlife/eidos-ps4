@@ -206,6 +206,26 @@ int bw_rename_utf8(const char *from, const char *to)
     return -1;
 }
 
+int bw_sync_file_utf8(FILE *fp)
+{
+    if (fp == NULL || fflush(fp) != 0) {
+        return -1;
+    }
+    return _commit(_fileno(fp)) == 0 ? 0 : -1;
+}
+
+int bw_replace_utf8(const char *from, const char *to)
+{
+    wchar_t wf[WPATH_MAX];
+    wchar_t wt[WPATH_MAX];
+
+    if (widen(from, wf, WPATH_MAX) != 0 || widen(to, wt, WPATH_MAX) != 0) {
+        return -1;
+    }
+    return MoveFileExW(wf, wt, MOVEFILE_REPLACE_EXISTING |
+                               MOVEFILE_WRITE_THROUGH) ? 0 : -1;
+}
+
 /* rm -r on a wide path held in `buf` (WPATH_MAX long, `len` used). */
 static int remove_tree_w(wchar_t *buf, size_t len)
 {
@@ -424,6 +444,10 @@ static int ps4_visit_directory(const char *path,
         if (count == 0) {
             break;
         }
+        if ((size_t)count > sizeof(buffer)) {
+            result = -1;
+            break;
+        }
         offset = 0;
         while (offset < count) {
             struct dirent record;
@@ -436,7 +460,10 @@ static int ps4_visit_directory(const char *path,
                 break;
             }
             memcpy(&record, buffer.bytes + offset, minimum - 1);
+            /* Orbis defines d_namlen as uint8_t and d_name as 256 bytes,
+             * so every representable name length fits including its NUL. */
             if (entry->d_reclen < minimum ||
+                (entry->d_reclen & 3u) != 0u || (offset & 3) != 0 ||
                 (size_t)entry->d_reclen > (size_t)(count - offset) ||
                 minimum + entry->d_namlen > entry->d_reclen ||
                 buffer.bytes[offset + minimum - 1 + entry->d_namlen] != '\0') {
@@ -463,29 +490,74 @@ static int ps4_visit_directory(const char *path,
 }
 
 struct Ps4DirectoryVisitor {
+    const char *path;
     int (*fn)(void *, const char *, int);
     void *ctx;
 };
 
+/* `d_type` is advisory on USB filesystems. Resolve an entry through an
+ * O_NOFOLLOW descriptor so an unknown type cannot make the scanner follow a
+ * symlink out of the selected volume. Inaccessible and special entries are
+ * skipped by the caller. */
+static int ps4_entry_kind_nofollow(const char *path, int *error)
+{
+    struct stat st;
+    int fd = sceKernelOpen(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK, 0);
+    int result;
+
+    if (fd < 0) {
+        if (error != NULL) *error = fd;
+        return BW_PATH_NONE;
+    }
+    result = sceKernelFstat(fd, &st);
+    if (result != 0) {
+        if (error != NULL) *error = result;
+        (void)sceKernelClose(fd);
+        return BW_PATH_NONE;
+    }
+    if (sceKernelClose(fd) < 0) {
+        if (error != NULL) *error = -1;
+        return BW_PATH_NONE;
+    }
+    if (error != NULL) *error = 0;
+    return S_ISDIR(st.st_mode) ? BW_PATH_DIR :
+           S_ISREG(st.st_mode) ? BW_PATH_FILE : BW_PATH_NONE;
+}
+
 static int ps4_list_entry(const struct dirent *entry, void *opaque)
 {
     struct Ps4DirectoryVisitor *visitor = opaque;
+    char child[WPATH_MAX];
+    int written, error = 0, kind;
 
-    if (!entry->d_fileno || strcmp(entry->d_name, ".") == 0 ||
+    if (strcmp(entry->d_name, ".") == 0 ||
         strcmp(entry->d_name, "..") == 0)
         return 0;
-    if (entry->d_type == DT_UNKNOWN)
-        return -1;
-    if (entry->d_type != DT_DIR && entry->d_type != DT_REG)
+    if (entry->d_type != DT_UNKNOWN && entry->d_type != DT_DIR &&
+        entry->d_type != DT_REG) {
         return 0;
-    return visitor->fn(visitor->ctx, entry->d_name,
-                       entry->d_type == DT_DIR ? BW_PATH_DIR : BW_PATH_FILE);
+    }
+    written = snprintf(child, sizeof(child), "%s/%s", visitor->path,
+                       entry->d_name);
+    if (written < 0 || (size_t)written >= sizeof(child)) {
+        return 0; /* an unusable entry cannot make other entries disappear */
+    }
+    kind = ps4_entry_kind_nofollow(child, &error);
+    if (kind == BW_PATH_NONE) {
+        if (error != 0) {
+            fprintf(stderr, "PS4: skipping unresolved directory entry %s "
+                    "(kernel result %d)\n", child, error);
+            (void)visitor->fn(visitor->ctx, entry->d_name, BW_PATH_NONE);
+        }
+        return 0;
+    }
+    return visitor->fn(visitor->ctx, entry->d_name, kind);
 }
 
 int bw_list_dir_utf8(const char *path,
                      int (*fn)(void *, const char *, int), void *ctx)
 {
-    struct Ps4DirectoryVisitor visitor = {fn, ctx};
+    struct Ps4DirectoryVisitor visitor = {path, fn, ctx};
     return ps4_visit_directory(path, ps4_list_entry, &visitor);
 }
 
@@ -516,6 +588,26 @@ int bw_rename_utf8(const char *from, const char *to)
     return rename(from, to) == 0 ? 0 : -1;
 }
 
+int bw_sync_file_utf8(FILE *fp)
+{
+    int fd;
+
+    if (fp == NULL || fflush(fp) != 0) {
+        return -1;
+    }
+#if defined(__ORBIS__) || defined(__SCE__)
+    fd = sceLibcGetFD(fp);
+#else
+    fd = fileno(fp);
+#endif
+    return fd >= 0 && fsync(fd) == 0 ? 0 : -1;
+}
+
+int bw_replace_utf8(const char *from, const char *to)
+{
+    return rename(from, to) == 0 ? 0 : -1;
+}
+
 typedef struct BwPs4RemoveContext {
     const char *parent;
     int failed;
@@ -537,13 +629,11 @@ static int remove_child(const struct dirent *entry, void *opaque)
         return 0;
     }
 
-    /* stat() follows links, and the SDK headers do not expose lstat(). Use
-     * the kernel directory record to recurse only into entries identified
-     * as directories. Treat DT_UNKNOWN conservatively as a leaf: unlink will
-     * remove a file/link, while a directory fails safely instead of
-     * following an uncertain path outside this application's SaveData root.
-     */
-    if (entry->d_type == DT_DIR) {
+    /* Resolve unknown entries through a no-follow descriptor. A symlink or
+     * unsupported entry is unlinked as a leaf; it is never traversed. */
+    if (entry->d_type == DT_DIR ||
+        (entry->d_type == DT_UNKNOWN &&
+         ps4_entry_kind_nofollow(child, NULL) == BW_PATH_DIR)) {
         if (bw_remove_tree_utf8(child) != 0) {
             context->failed = 1;
         }
@@ -686,6 +776,22 @@ int bw_rename_utf8(const char *from, const char *to)
     if (lstat(to, &st) == 0) {
         return -1;                      /* never replace */
     }
+    return rename(from, to) == 0 ? 0 : -1;
+}
+
+int bw_sync_file_utf8(FILE *fp)
+{
+    int fd;
+
+    if (fp == NULL || fflush(fp) != 0) {
+        return -1;
+    }
+    fd = fileno(fp);
+    return fd >= 0 && fsync(fd) == 0 ? 0 : -1;
+}
+
+int bw_replace_utf8(const char *from, const char *to)
+{
     return rename(from, to) == 0 ? 0 : -1;
 }
 

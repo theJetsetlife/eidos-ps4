@@ -1,5 +1,6 @@
 //! A profile's saves, read from the files eidos writes (sdk/save_slots.c):
-//! slot 1 is `<saves>/pokeblack.sav`, slots 2 and on are
+//! slot 1 is `<saves>/pokeblack.sav` for Black or
+//! `<saves>/pokewhite.sav` for White, slots 2 and on are
 //! `<saves>/slots/save<n>.sav` (there is no limit), and `<saves>/slot.txt`
 //! holds the slot the game opens on. The Multiplayer screen's games are
 //! in `<saves>/games/` and are not the player's own saves. The launcher
@@ -28,7 +29,7 @@ fn slot_numbers(saves: &Path) -> Vec<u32> {
         })
         .filter(|&n| n >= 2)
         .collect();
-    if saves.join("pokeblack.sav").is_file() {
+    if slot1_path(saves).is_file() {
         out.push(1);
     }
     out.sort_unstable();
@@ -77,9 +78,30 @@ pub struct SaveView {
     pub language: u8,
 }
 
+fn slot1_name(saves: &Path) -> &'static str {
+    if saves.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()) == Some("White") {
+        "pokewhite.sav"
+    } else {
+        "pokeblack.sav"
+    }
+}
+
+fn slot1_path(saves: &Path) -> PathBuf {
+    let primary = saves.join(slot1_name(saves));
+    if primary.is_file() {
+        return primary;
+    }
+    // White's old profile used the Black slot-1 filename.  Read it until
+    // Eidos has copied it to pokewhite.sav; never hide a player's old save.
+    if slot1_name(saves) == "pokewhite.sav" && saves.join("pokeblack.sav").is_file() {
+        return saves.join("pokeblack.sav");
+    }
+    primary
+}
+
 pub fn slot_path(saves: &Path, n: u32) -> PathBuf {
     if n == 1 {
-        saves.join("pokeblack.sav")
+        slot1_path(saves)
     } else {
         saves.join("slots").join(format!("save{n}.sav"))
     }
@@ -275,6 +297,22 @@ mod tests {
         assert_eq!(slot_numbers(&d), vec![2, 9, 12, 40]);
         fs::write(d.join("pokeblack.sav"), b"x").unwrap();
         assert_eq!(slot_numbers(&d), vec![1, 2, 9, 12, 40]);
+    }
+
+    #[test]
+    fn white_profile_uses_its_own_slot_one_name_and_reads_legacy() {
+        let root = dir("white-profile");
+        let d = root.join("profiles/White/saves");
+        fs::create_dir_all(&d).unwrap();
+
+        assert_eq!(slot_path(&d, 1), d.join("pokewhite.sav"));
+        fs::write(d.join("pokeblack.sav"), b"legacy White save").unwrap();
+        assert_eq!(slot_path(&d, 1), d.join("pokeblack.sav"));
+        assert_eq!(slot_numbers(&d), vec![1]);
+
+        fs::write(d.join("pokewhite.sav"), b"new White save").unwrap();
+        assert_eq!(slot_path(&d, 1), d.join("pokewhite.sav"));
+        assert_eq!(slot_numbers(&d), vec![1]);
     }
 
     /// A real profile's saves folder in EIDOS_SAVES; without it, nothing.

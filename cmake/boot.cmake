@@ -849,6 +849,8 @@ if(TARGET eidos_platform)
 endif()
 if(PS4)
     target_compile_definitions(eidos_boot PRIVATE EIDOS_BOOT_PS4=1)
+    target_sources(eidos_boot PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/demo/installer_ui_ps4.c)
     target_link_libraries(eidos_boot PRIVATE eidos_setup
         SceCommonDialog_stub_weak SceMsgDialog_stub_weak SceSysmodule_stub_weak
         SceNet_stub_weak)

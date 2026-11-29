@@ -21,6 +21,8 @@
 
 static char g_home[BW_SETUP_PATH_MAX];
 
+static int read_manifest(const char *path, long *version, char sha[41]);
+
 static void say(char *msg, size_t n, const char *fmt, ...)
 {
     va_list ap;
@@ -238,12 +240,12 @@ int bw_setup_config_save(const BwSetupConfig *c)
     for (i = 0; i < c->nroms; i++) {
         fprintf(fp, "rom.%s=%s\n", c->roms[i].code, c->roms[i].path);
     }
-    bad = ferror(fp);
+    bad = ferror(fp) || bw_sync_file_utf8(fp) != 0;
     if (fclose(fp) != 0 || bad) {
         (void)bw_remove_tree_utf8(tmp);
         return -1;
     }
-    if (bw_remove_tree_utf8(path) != 0 || bw_rename_utf8(tmp, path) != 0) {
+    if (bw_replace_utf8(tmp, path) != 0) {
         (void)bw_remove_tree_utf8(tmp);
         return -1;
     }
@@ -355,7 +357,10 @@ BwGame bw_setup_game_of_code(const char *gamecode)
 BwGame bw_setup_game_of(const char *extract_dir, char code[5])
 {
     char ex[BW_SETUP_PATH_MAX], data[BW_SETUP_PATH_MAX], path[BW_SETUP_PATH_MAX];
+    char manifest[BW_SETUP_PATH_MAX], sha[41];
     char local[5];
+    long version;
+    BwGame from_code, from_sha;
 
     if (code == NULL) {
         code = local;
@@ -372,7 +377,20 @@ BwGame bw_setup_game_of(const char *extract_dir, char code[5])
         code[0] = '\0';
         return BW_GAME_UNKNOWN;
     }
-    return bw_setup_game_of_code(code);
+    from_code = bw_setup_game_of_code(code);
+    if (from_code == BW_GAME_UNKNOWN
+        || join(manifest, sizeof(manifest), ex, MANIFEST_NAME) != 0
+        || read_manifest(manifest, &version, sha) != 0) {
+        return from_code;
+    }
+    from_sha = bw_rom_game_from_sha1(sha);
+    /* The known dump's full SHA is the version identity recorded when it
+     * was unpacked.  Require the header code to agree before trusting it;
+     * older manifests and explicitly unverified imports still use code. */
+    if (from_sha != BW_GAME_UNKNOWN) {
+        return from_sha == from_code ? from_sha : BW_GAME_UNKNOWN;
+    }
+    return from_code;
 }
 
 /* Whether `dir` is an extraction of `game` the install made (not a
@@ -872,7 +890,15 @@ int bw_setup_install(const char *rom, const char *extract_dir,
         say(msg, msg_len, "%s", err);
         return -1;
     }
+    if (progress != NULL && progress(ctx, 0u, 0u, "compatibility") != 0) {
+        say(msg, msg_len, "Cancelled before extraction; no files were changed.");
+        return BW_CANCELLED;
+    }
     outcome->stage = BW_STAGE_SPACE;
+    if (progress != NULL && progress(ctx, 0u, 0u, "storage") != 0) {
+        say(msg, msg_len, "Cancelled before extraction; no files were changed.");
+        return BW_CANCELLED;
+    }
     if (bw_free_space_utf8(extract_dir, &free_bytes) == 0
         && free_bytes < bw_setup_space_needed(info->rom_size)) {
         char need[32], have[32];

@@ -4,8 +4,8 @@
  *
  * The DS game knows one save.  The port keeps as many save files as the
  * player makes and hands the game one of them (the backup chip's file,
- * sdk/arm7/fs.c).  Slot 1 is the save the port always had (pokeblack.sav in
- * the save folder); slots 2 and on are slots/save<n>.sav.  The saves the
+ * sdk/arm7/fs.c).  Slot 1 is pokeblack.sav for Black and pokewhite.sav for
+ * White; slots 2 and on are slots/save<n>.sav. The saves the
  * Multiplayer screen's cards made are slots -1, -2 and on:
  * games/game<k>.sav (sdk/save_games.h).  The slot in force is kept in
  * slot.txt, so the game opens on it again.

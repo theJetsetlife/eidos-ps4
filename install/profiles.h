@@ -21,7 +21,8 @@
  *
  * A profile that has saves of its own (the player used the launcher too)
  * keeps them: the old saves go into its free save slots (sdk/save_slots.h:
- * slot 1 is pokeblack.sav, slots 2 and on are slots/save<n>.sav, with no
+ * slot 1 is pokeblack.sav for Black or pokewhite.sav for White, slots 2 and
+ * on are slots/save<n>.sav, with no
  * limit; a free slot is one with no file, so nothing is written over),
  * each with its line of the Your games record under its new slot number
  * (games.ini; the game's tidy step, sdk/save_tidy.h, then moves those
@@ -52,7 +53,7 @@ extern "C" {
  * -1 for another game or a path too long. */
 int bw_profile_dir(const char *user_dir, BwGame game, char *out, size_t n);
 
-/* Whether a saves folder holds a game: slot 1's file (pokeblack.sav),
+/* Whether a saves folder holds a game: slot 1's version-specific file,
  * another slot's (slots/), or a multiplayer game (multiplayer/). */
 int bw_profile_has_saves(const char *saves_dir);
 

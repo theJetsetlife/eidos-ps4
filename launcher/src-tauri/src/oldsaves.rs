@@ -30,6 +30,7 @@ fn has_entries(dir: &Path) -> bool {
 /// `bw_profile_has_saves`).
 fn has_saves(saves: &Path) -> bool {
     saves.join("pokeblack.sav").is_file()
+        || saves.join("pokewhite.sav").is_file()
         || has_entries(&saves.join("slots"))
         || has_entries(&saves.join("games"))
         || has_entries(&saves.join("multiplayer"))

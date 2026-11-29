@@ -57,7 +57,7 @@
  * host pointer and is used as one (sdk/arm7/arm7.h, bw_arm7_resolve).
  *
  * The chip.  The image lives in memory, loaded at IDENTIFY from
- * <save dir>/pokeblack.sav (sdk/save.h), a raw image of the chip, the
+ * <save dir>/<version-specific slot 1 name> (sdk/save.h), a raw image of the chip, the
  * format emulators use: a longer file (a DeSmuME .dsv trailer) is read up
  * to the chip's size, a shorter or missing one is padded with 0xFF (erased
  * flash, which the game reads as "no save").  Nothing is written until the
@@ -188,7 +188,7 @@ static u8 *memory(u32 value, u32 len)
 static const char *save_path(void)
 {
     if (!g_fs.path_set
-        && bw_save_path(g_fs.path, sizeof g_fs.path, "pokeblack.sav") != 0)
+        && bw_save_path(g_fs.path, sizeof g_fs.path, bw_save_slot1_name()) != 0)
         g_fs.path[0] = '\0';
     return g_fs.path;
 }

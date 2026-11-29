@@ -3,7 +3,7 @@
  * data root the port reads out.
  *
  * This is the core of the installer eidos is building towards: a wizard
- * that takes the player's own dump of Pokemon Black (and eventually White)
+ * that takes the player's own dump of Pokemon Black or White
  * and leaves a playable game behind, on Windows, macOS, Linux, Android and
  * iOS.  Everything platform-specific (file pickers, the progress screen,
  * where the data root lives) belongs to the front end; this library is
@@ -128,12 +128,18 @@ typedef struct BwRomInfo {
 
 /* The one dump aletheia is built against (README.md there). */
 #define BW_BLACK_SHA1 "26ad0b9967aa279c4a266ee69f52b9b2332399a5"
+#define BW_WHITE_SHA1 "bc696a0dfb448c7b3a8a206f0f8214411a039208"
 #define BW_BLACK_SIZE 268435456u
 
 /* Whether a ROM's SHA-1 is one of the known good dumps the port plays:
  * English Black, and the White and European cartridges it lays out as
  * English Black's (sdk/langmap.h). */
 int bw_rom_known_sha1(const char *sha1_hex);
+
+/* The game represented by a known full-image SHA-1 (including the padded
+ * hash of a verified trimmed dump); BW_GAME_UNKNOWN for an unrecognized
+ * hash.  The extraction manifest records this identity at unpack time. */
+BwGame bw_rom_game_from_sha1(const char *sha1_hex);
 
 /* The game codes of those cartridges, one by one: index 0 is English
  * Black's; NULL past the last. */
@@ -154,6 +160,9 @@ int bw_rom_peek_code(const char *rom_path, char code[5]);
  * with `err` "cancelled".  A cancelled extraction leaves nothing behind:
  * its staging folder is removed exactly as on an error.
  */
+/* Progress callbacks may also receive named phase events with done=total=0
+ * (for example compatibility and storage checks). A nonzero return requests
+ * cancellation at that safe boundary. */
 typedef int (*BwProgressFn)(void *ctx, u32 done, u32 total, const char *what);
 
 /* What bw_rom_identify and bw_rom_extract return when `progress` asked
@@ -282,6 +291,9 @@ int   bw_path_kind_utf8(const char *path);
 int   bw_dir_is_empty_utf8(const char *path);
 /* Rename a file or directory; fails (-1) if `to` exists. */
 int   bw_rename_utf8(const char *from, const char *to);
+/* Flush file data, then atomically replace `to` with `from` on one volume. */
+int   bw_sync_file_utf8(FILE *fp);
+int   bw_replace_utf8(const char *from, const char *to);
 /* rm -r.  0 if `path` is gone afterwards (or never existed).  Links and
  * junctions are removed, never followed. */
 int   bw_remove_tree_utf8(const char *path);

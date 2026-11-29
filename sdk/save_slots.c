@@ -71,7 +71,7 @@ int bw_slots_path(int n, char *out, u32 size)
         return -1;
     }
     if (n == 1) {
-        w = snprintf(out, size, "%s/pokeblack.sav", dir);
+        w = snprintf(out, size, "%s/%s", dir, bw_save_slot1_name());
     } else if (n > 1) {
         w = snprintf(out, size, "%s/slots/save%d.sav", dir, n);
     } else {
@@ -225,7 +225,7 @@ static void tell_state_layer(void)
         return;
     }
     if (n == 1) {
-        snprintf(rel, sizeof rel, "pokeblack.sav");
+        snprintf(rel, sizeof rel, "%s", bw_save_slot1_name());
     } else if (n > 1) {
         snprintf(rel, sizeof rel, "slots/save%d.sav", n);
     } else {

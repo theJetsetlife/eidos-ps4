@@ -2735,8 +2735,10 @@ static int draw_ds_compatibility(
     if (presentation_mode != EIDOS_PS4_PRESENT_TOP &&
         cursor_x >= 0 && cursor_x < (int)kDsScreenWidth &&
         cursor_y >= 0 && cursor_y < (int)kDsScreenHeight) {
-        /* Draw an outlined crosshair in the uploaded bottom-screen atlas.
-         * Keep the game frame intact for screenshots and other consumers. */
+        /* The bottom screen is the secondary atlas half in BOTH mode and
+         * the primary half in BOTTOM-only mode. */
+        const size_t cursor_screen_offset =
+            presentation_mode == EIDOS_PS4_PRESENT_BOTTOM ? 0u : screen_row;
         for (int dy = -5; dy <= 5; ++dy) {
             const int y = cursor_y + dy;
             if (y < 0 || y >= (int)kDsScreenHeight) {
@@ -2750,35 +2752,8 @@ static int draw_ds_compatibility(
                     continue;
                 }
                 uint8_t *pixel = texture + (size_t)y * texture_pitch +
-                                 (presentation_mode == EIDOS_PS4_PRESENT_BOTTOM
-                                      ? 0u : screen_row) +
+                                 cursor_screen_offset +
                                  (size_t)x * 4u;
-                const uint8_t tone = ((dx == 0 && ay < 5) ||
-                                      (dy == 0 && ax < 5)) ? 255u : 0u;
-                pixel[0] = pixel[1] = pixel[2] = tone;
-                pixel[3] = 255u;
-            }
-        }
-    }
-
-    if (cursor_x >= 0 && cursor_x < (int)kDsScreenWidth &&
-        cursor_y >= 0 && cursor_y < (int)kDsScreenHeight) {
-        /* Draw an outlined crosshair in the uploaded bottom-screen atlas.
-         * Keep the game frame intact for screenshots and other consumers. */
-        for (int dy = -5; dy <= 5; ++dy) {
-            const int y = cursor_y + dy;
-            if (y < 0 || y >= (int)kDsScreenHeight) {
-                continue;
-            }
-            for (int dx = -5; dx <= 5; ++dx) {
-                const int x = cursor_x + dx;
-                const int ax = dx < 0 ? -dx : dx;
-                const int ay = dy < 0 ? -dy : dy;
-                if (x < 0 || x >= (int)kDsScreenWidth || (ax > 1 && ay > 1)) {
-                    continue;
-                }
-                uint8_t *pixel = texture + (size_t)y * texture_pitch +
-                                 screen_row + (size_t)x * 4u;
                 const uint8_t tone = ((dx == 0 && ay < 5) ||
                                       (dy == 0 && ax < 5)) ? 255u : 0u;
                 pixel[0] = pixel[1] = pixel[2] = tone;
@@ -2877,11 +2852,13 @@ extern "C" int eidos_ps4_video_draw_game_composite(
     int result = initialize_game_program(&video->game_program);
     if (result < 0) return result;
     const int index = video->current_index;
-    const uint32_t x = presentation_mode == EIDOS_PS4_PRESENT_BOTH
-                           ? 192u + static_cast<uint32_t>(frame->screen) * 768u : 240u;
-    const uint32_t y = presentation_mode == EIDOS_PS4_PRESENT_BOTH ? 252u : 0u;
-    const uint32_t width = presentation_mode == EIDOS_PS4_PRESENT_BOTH ? 768u : 1440u;
-    const uint32_t height = presentation_mode == EIDOS_PS4_PRESENT_BOTH ? 576u : 1080u;
+    const EidosPs4PresentationRect screen_rect =
+        eidos_ps4_presentation_rect(presentation_mode,
+                                   static_cast<uint8_t>(frame->screen));
+    const uint32_t x = screen_rect.x;
+    const uint32_t y = screen_rect.y;
+    const uint32_t width = screen_rect.width;
+    const uint32_t height = screen_rect.height;
     GameTargets &targets = video->game_targets[index];
     if (has_game_3d && (targets.width != width || targets.height != height)) return -1;
     Game2dTextures &layers = video->game_2d[index];

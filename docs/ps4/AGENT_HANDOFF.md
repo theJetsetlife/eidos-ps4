@@ -1,16 +1,22 @@
 # Eidos PS4 — agent handoff
 
-Checkpoint: 2026-11-29. Product goal remains open; this is not a playable alpha.
+Checkpoint: 2026-11-29. `origin/release` is
+`56294eececa870a93ed71e7af6473a9281137f4d`; the product goal remains open
+and this is not a playable alpha.
 
 ## Current state
 
 - Repository: `https://github.com/theJetsetlife/eidos-ps4`.
-- Authoritative remote: `origin/release` at `ca6298980370005451decaefe653d1873febcf6a`.
+- Authoritative remote: `origin/release` at
+  `56294eececa870a93ed71e7af6473a9281137f4d` (verified with `git ls-remote`).
 - Active checkout: `/home/majorxghost/eidos-ps4`, local branch
-  `port/ps4-orbis-sdk1250`, same commit as `origin/release`. A sibling
-  worktree holds the local `release` branch. Keep working here; push only with
-  `git push origin HEAD:release`. No PRs or new branches.
-- Tracked files are clean. Preserve these untracked user artifacts exactly:
+  `port/ps4-orbis-sdk1250`, based on the same commit as `origin/release`.
+  The working tree contains the current save, installer, icon integration,
+  and vertical-presentation milestone. A
+  sibling worktree holds the local `release` branch. Keep working here; push
+  only with `git push origin HEAD:release` when authorized. No PRs or new
+  branches.
+- Preserve these untracked user artifacts exactly:
   `.claude/`, `eidos-gameplay-test-save.zip`,
   `eidos-lp64-battle-bbc42ff.bundle`,
   `eidos-lp64-battle-status-icon.bundle`. Never clean/reset them.
@@ -29,11 +35,25 @@ Checkpoint: 2026-11-29. Product goal remains open; this is not a playable alpha.
   official Orbis C/C++ compilers, `PS4=ON`, pin guard enabled, and
   `ALETHEIA_ROOT=/tmp/aletheia-upstream-integration`.
 - Aletheia is clean at `995615a30f1b1d47109d435a7cb355983ec32e18`.
+- Current working-tree source based on Eidos `56294ee` links host `eidos_boot`
+  with the full 976-source overlay graph and Orbis `eidos_boot.elf` with the
+  configured seven-overlay audit set (`93,94,112,132,197,198,225`). The latest
+  Orbis artifact SHA-256 is
+  `1dd1854f17d946c98752546974d43579d8e60a4ad91b99589f1b9aae9eece10c`.
+  SDK identity is 12.508.041 and Aletheia is clean at the required pin.
+  These are build/link results only; no package or hardware run was made.
+- Eight focused host CTests pass: `test_extract`, `test_picker_ps4_scan`,
+  `test_ps4_presentation`, `test_save_games`, `test_save_tidy`,
+  `test_dataroot`, `test_profiles`, and `test_mod_savedata`. They cover
+  synthetic extraction and save identities, not a user ROM or hardware
+  durability. The launcher Rust unit test was not run because `cargo` is not
+  installed in this environment.
 - `eidos_boot.elf` linked at Eidos `50365ca` with 24 offline shaders;
   SHA-256 `e471b3b3b3128969d6ccfb2663acde18b0c1dc42b582ef67e74e922a61f57c20`.
   Its embedded provenance marks Eidos dirty because user artifacts were
-  present. Since then, tracked changes were host-only event tracing and docs;
-  the PS4 renderer source is unchanged. This proves compilation/linking only.
+  present. Since then, tracked changes include host event tracing, docs and
+  version-aware save routing; the PS4 renderer itself is unchanged. This older
+  artifact proves compilation/linking only for its recorded source.
 - Host `eidos_platform` rebuilt after event-trace changes. It links with three
   pre-existing `-Wformat-truncation` warnings in `ui_script_step`; no warning
   is from the trace code. The PS4 boot target does not compile `engine/ui/ui.c`.
@@ -56,6 +76,26 @@ Checkpoint: 2026-11-29. Product goal remains open; this is not a playable alpha.
 - `ca62989`: refreshed this handoff. See `docs/ps4/ENGINEERING_LOG.md` for
   revision-specific detail. Earlier renderer lifecycle fixes are recorded
   there; do not reapply them without checking current source.
+- Current save fix: game identity is resolved from the known ROM
+  SHA recorded in the extraction manifest and checked against `header.bin`;
+  slot 1 selects `pokeblack.sav` or `pokewhite.sav`. A White run may copy the
+  legacy Black-named save to the White name without removing or replacing the
+  original. Save-slot, per-save state, profile/tidy paths and launcher reads
+  use the selected game name. White save/reload remains hardware-unverified.
+- The user supplied `/home/majorxghost/Desktop/PKG-FIX.txt` and its
+  instruction to start the native PS4 installer/storage rework supersedes the
+  earlier deferral. The bounded installer now supports simultaneous Black
+  and White installs, native controller selection/import, bounded storage
+  scanning, transactional extraction recovery, and visible failure states.
+- Both-screen presentation now defaults to a centered vertical top-over-
+  bottom stack: 720x540 per screen, preserving each screen's 4:3 aspect in
+  1920x1080 output. Touchpad cycling to single-screen modes remains available.
+- The user authorized one FPKG at
+  `/home/majorxghost/Documents/eidos-release/` after the source/regression
+  audit, then deferred further package generation. No package has been built
+  yet. Use a clean detached source worktree and the `ps4-game-release` full
+  overlay configuration; verify the output before copying it to that external
+  destination. Do not install, upload, or connect to the console.
 
 ## Product and safety constraints
 
@@ -65,7 +105,8 @@ lifecycle, applicable enhanced presentation, native-detail 1920×1080, and a
 measured 60 FPS target on base PS4. The full campaign and first-playable alpha
 are not proven complete.
 
-- Do not build another FPKG until the complete source/regression audit ends.
+- Build only the one requested FPKG after the current source/regression audit
+  is complete; defer later package generation until the user reauthorizes it.
 - Do not install/upload a package or access the console without explicit
   authorization. Never connect to port 9090.
 - Do not modify original ROMs, extracted data, or saves. Use isolated copies.
@@ -101,20 +142,25 @@ are not proven complete.
 
 ## Next work
 
-1. Continue source-first battle investigation. Review `EVENT_BATTLE_ProcBattleTask`
+1. Commit the reviewed save, installer, icon, and vertical-layout milestone;
+   push only to existing `origin/release` after rechecking its head.
+2. Build and verify the single authorized package from the clean committed
+   source with all overlays and SDK 12.508.041, then place it at the requested
+   Documents destination. No console run or upload is authorized.
+3. Continue source-first battle investigation. Review `EVENT_BATTLE_ProcBattleTask`
    state 3 through `GAME_EVENT_CallProcSeq` and process status; use the new host
    trace only for an integrated, isolated run when it answers a real question.
    Do not treat debug battle-only as natural progression.
-2. Continue native renderer semantics and its fallback path. Compare each pass
+4. Continue native renderer semantics and its fallback path. Compare each pass
    with desktop `plat_gl3d.c` / `plat_sdlgpu3d.c`; do not remove preflight
    rejection until an equivalent path is implemented and validated.
-3. Continue bounded LP64/runtime audits at shared boundaries: callbacks,
+5. Continue bounded LP64/runtime audits at shared boundaries: callbacks,
    pointer-bearing records, extents, global storage, ownership and lifetime.
    Inspect existing generators and compiler layouts before editing.
-4. Keep build, tests, package, gameplay, and hardware evidence distinct.
-   Avoid repeated gameplay replays. Package only after the full source and
-   regression audit is complete and authorized.
-5. Update this file and `ENGINEERING_LOG.md` at each meaningful checkpoint;
+6. Keep build, tests, package, gameplay, and hardware evidence distinct.
+   Avoid repeated gameplay replays. Defer additional packages until later
+   user notice.
+7. Update this file and `ENGINEERING_LOG.md` at each meaningful checkpoint;
    push only to `release`.
 
 ## Read next

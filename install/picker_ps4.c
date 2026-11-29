@@ -1,157 +1,414 @@
-/* Select a user-provided dump from the root of an application-readable USB
- * volume. ROM verification and extraction remain in the setup library. */
+/* PS4 ROM discovery. The native controller UI lives in demo/installer_ui_ps4.c;
+ * this code only reads directory metadata and short cartridge headers. */
 #include "picker.h"
-#include "install.h"
+#include "picker_ps4.h"
+#include "setup.h"
 
-#include <stdbool.h>
-#include <_kernel.h>
-#include <common_dialog.h>
-#include <libsysmodule.h>
-#include <message_dialog.h>
-#include <user_service.h>
+#include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-typedef struct {
-    SceUserServiceUserId user;
-    const char *root;
-    char *out;
-    size_t size;
-    int status;
-    int count;      /* .nds files found, before any dialog */
-} UsbPicker;
+enum {
+    BW_PS4_SCAN_MAX_DEPTH = 12,
+    BW_PS4_SCAN_MAX_DIRS = 2048,
+    BW_PS4_SCAN_PROGRESS_ENTRIES = 32
+};
 
-static int is_nds(const char *name, int kind)
+static const BwPs4ScanRootSpec g_roots[] = {
+    {"/mnt/usb0", "USB0", 1}, {"/mnt/usb1", "USB1", 1},
+    {"/mnt/usb2", "USB2", 1}, {"/mnt/usb3", "USB3", 1},
+    {"/mnt/usb4", "USB4", 1}, {"/mnt/usb5", "USB5", 1},
+    {"/mnt/usb6", "USB6", 1}, {"/mnt/usb7", "USB7", 1},
+    {"/data/eidos/rom", "INTERNAL ROM", 0},
+    {"/data/eidos/roms", "INTERNAL ROMS", 0}
+};
+
+typedef struct BwPs4Scan {
+    BwPs4RomEntry *entries;
+    size_t capacity;
+    size_t count;
+    BwPs4ScanSummary *summary;
+    BwPs4ScanProgressFn progress;
+    void *progress_ctx;
+    BwPs4RootResult *root;
+    unsigned entry_ticks;
+    int cancelled;
+    int limit_reached;
+} BwPs4Scan;
+
+typedef struct BwPs4Walk {
+    BwPs4Scan *scan;
+    const char *root_path;
+    const char *source;
+    const char *directory;
+    unsigned depth;
+} BwPs4Walk;
+
+static int is_nds(const char *name)
 {
-    const char *ext = strrchr(name, '.');
-    return kind == BW_PATH_FILE && ext != NULL && strlen(ext) == 4 &&
-           (ext[1] == 'n' || ext[1] == 'N') && (ext[2] == 'd' || ext[2] == 'D') &&
-           (ext[3] == 's' || ext[3] == 'S');
+    const char *dot = strrchr(name, '.');
+    if (dot == NULL || strlen(dot) != 4) {
+        return 0;
+    }
+    return (dot[1] == 'n' || dot[1] == 'N') &&
+           (dot[2] == 'd' || dot[2] == 'D') &&
+           (dot[3] == 's' || dot[3] == 'S');
 }
 
-static int count_entry(void *ctx, const char *name, int kind)
+static int compare_entry(const void *left, const void *right)
 {
-    if (is_nds(name, kind)) ((UsbPicker *)ctx)->count++;
+    const BwPs4RomEntry *a = left;
+    const BwPs4RomEntry *b = right;
+    return strcmp(a->path, b->path);
+}
+
+static int root_error_status(int error)
+{
+    if (error < -1 && error > -4096) error = -error;
+    if (error == EACCES || error == EPERM) return BW_PS4_ROOT_PERMISSION_DENIED;
+#ifdef ENOTSUP
+    if (error == ENOTSUP) return BW_PS4_ROOT_UNSUPPORTED_FILESYSTEM;
+#endif
+#ifdef EOPNOTSUPP
+    if (error == EOPNOTSUPP) return BW_PS4_ROOT_UNSUPPORTED_FILESYSTEM;
+#endif
+    if (error == ENODEV || error == EIO) return BW_PS4_ROOT_IO_FAILURE;
+    if (error == ENOENT) return BW_PS4_ROOT_MISSING;
+    return BW_PS4_ROOT_ENUMERATION_FAILED;
+}
+
+static const char *root_status_name(int status)
+{
+    switch (status) {
+    case BW_PS4_ROOT_MISSING: return "not-mounted-or-not-visible";
+    case BW_PS4_ROOT_ACCESSIBLE: return "accessible";
+    case BW_PS4_ROOT_EMPTY: return "empty";
+    case BW_PS4_ROOT_NO_COMPATIBLE_ROMS: return "no-compatible-roms";
+    case BW_PS4_ROOT_PERMISSION_DENIED: return "permission-denied";
+    case BW_PS4_ROOT_UNSUPPORTED_FILESYSTEM: return "unsupported-filesystem";
+    case BW_PS4_ROOT_IO_FAILURE: return "io-failure";
+    case BW_PS4_ROOT_REMOVED: return "removed-during-scan";
+    case BW_PS4_ROOT_ENUMERATION_FAILED: return "enumeration-failed";
+    default: return "unknown";
+    }
+}
+
+static void root_log_result(const BwPs4RootResult *root)
+{
+    fprintf(stderr,
+            "PS4 ROM scan: root=%s source=%s status=%s sdk_or_errno=%d entries=%u roms=%u recognized=%u\n",
+            root->path, root->source, root_status_name(root->status),
+            root->error, root->entries, root->roms, root->recognized);
+}
+
+static int scan_directory(BwPs4Scan *scan, const char *root_path,
+                          const char *source, const char *directory,
+                          unsigned depth);
+
+static int scan_entry(void *opaque, const char *name, int kind)
+{
+    BwPs4Walk *walk = opaque;
+    BwPs4Scan *scan = walk->scan;
+    char path[BW_PS4_ROM_PATH_MAX];
+    int written;
+
+    if (scan->cancelled || scan->limit_reached) {
+        return 1;
+    }
+    scan->root->entries++;
+    if (kind == BW_PATH_NONE) {
+        scan->summary->errors++;
+        scan->summary->entry_errors++;
+        return 0; /* retain readable siblings */
+    }
+    if (scan->progress != NULL &&
+        (++scan->entry_ticks % BW_PS4_SCAN_PROGRESS_ENTRIES) == 0u &&
+        scan->progress(scan->progress_ctx, walk->directory,
+                       scan->summary->directories_visited, scan->count) != 0) {
+        scan->cancelled = 1;
+        return 1;
+    }
+    written = snprintf(path, sizeof(path), "%s/%s", walk->directory, name);
+    if (written < 0 || (size_t)written >= sizeof(path)) {
+        scan->summary->errors++;
+        scan->summary->entry_errors++;
+        fprintf(stderr, "PS4 ROM scan: path too long below %s\n", walk->directory);
+        return 0;
+    }
+    if (kind == BW_PATH_DIR) {
+        if (walk->depth >= BW_PS4_SCAN_MAX_DEPTH) {
+            scan->summary->truncated = 1;
+            return 0;
+        }
+        return scan_directory(scan, walk->root_path, walk->source, path,
+                              walk->depth + 1u);
+    }
+    if (kind != BW_PATH_FILE || !is_nds(name)) {
+        return 0;
+    }
+    {
+        BwPs4RomEntry candidate;
+        BwPs4RomEntry *entry = &candidate;
+        FILE *fp;
+        size_t replace = 0;
+
+        scan->root->roms++;
+        memset(entry, 0, sizeof(*entry));
+        if (snprintf(entry->path, sizeof(entry->path), "%s", path) >=
+                (int)sizeof(entry->path) ||
+            snprintf(entry->name, sizeof(entry->name), "%s", name) >=
+                (int)sizeof(entry->name) ||
+            snprintf(entry->source, sizeof(entry->source), "%s", walk->source) >=
+                (int)sizeof(entry->source)) {
+            scan->summary->errors++;
+            scan->summary->entry_errors++;
+            fprintf(stderr, "PS4 ROM scan: metadata path exceeded a candidate buffer: %s\n",
+                    path);
+            return 0;
+        }
+        {
+            size_t root_len = strlen(walk->root_path);
+            const char *relative = path + root_len;
+            if (*relative == '/') ++relative;
+            (void)snprintf(entry->relative, sizeof(entry->relative), "%s", relative);
+        }
+        fp = bw_fopen_utf8(path, "rb");
+        if (fp != NULL) {
+            entry->size_known = bw_file_size(fp, &entry->size) == 0;
+            fclose(fp);
+        }
+        if (bw_rom_peek_code(path, entry->gamecode) == 0) {
+            entry->game = bw_setup_game_of_code(entry->gamecode);
+            entry->header_readable = 1;
+            if (entry->game != BW_GAME_UNKNOWN) scan->root->recognized++;
+        }
+        if (scan->count < scan->capacity) {
+            scan->entries[scan->count++] = candidate;
+        } else {
+            size_t i;
+            scan->summary->truncated = 1;
+            for (i = 1; i < scan->count; ++i) {
+                if (strcmp(scan->entries[i].path,
+                           scan->entries[replace].path) > 0) {
+                    replace = i;
+                }
+            }
+            if (strcmp(candidate.path, scan->entries[replace].path) < 0) {
+                scan->entries[replace] = candidate;
+            }
+        }
+    }
     return 0;
 }
 
-static int pick_entry(void *ctx, const char *name, int kind)
+static int scan_directory(BwPs4Scan *scan, const char *root_path,
+                          const char *source, const char *directory,
+                          unsigned depth)
 {
-    UsbPicker *p = ctx;
-    const char *ext = strrchr(name, '.');
-    char prompt[512];
-    SceMsgDialogParam params;
-    SceMsgDialogUserMessageParam message = {0};
-    SceMsgDialogResult result = {0};
-    int rc;
+    BwPs4Walk walk;
+    int result;
 
-    (void)ext;
-    if (!is_nds(name, kind))
-        return 0;
-    snprintf(prompt, sizeof(prompt), "Install this ROM?\n\n%s\n\nX: Yes, install it\nO: No%s",
-             name, p->count > 1 ? " (show the next file)" : " (quit)");
-    sceMsgDialogParamInitialize(&params);
-    params.mode = SCE_MSG_DIALOG_MODE_USER_MSG;
-    params.userId = p->user;
-    params.userMsgParam = &message;
-    message.msg = prompt;
-    /* one ROM: a single button, so nothing can land on No by mistake */
-    message.buttonType = SCE_MSG_DIALOG_BUTTON_TYPE_OK;   /* X = OK = Yes, O = back = No */
-    rc = sceMsgDialogInitialize();
-    if (rc < 0) {
-        snprintf(p->out, p->size, "sceMsgDialogInitialize failed (0x%08x).", (unsigned)rc);
-        p->status = BW_PICK_UNAVAILABLE;
+    if (scan->summary->directories_visited >= BW_PS4_SCAN_MAX_DIRS) {
+        scan->summary->truncated = 1;
+        scan->limit_reached = 1;
         return 1;
     }
-    rc = sceMsgDialogOpen(&params);
-    if (rc >= 0) {
-        /* the dialog is another process: its status is NONE until it starts */
-        int waited_ms = 0, seen = 0, last = -1;
-        while (waited_ms < 300000) {
-            int status = sceMsgDialogUpdateStatus();
-            if (status != last) {
-                fprintf(stderr, "PS4: ROM dialog status %d at %d ms\n", status, waited_ms);
-                last = status;
-            }
-            if (status == SCE_COMMON_DIALOG_STATUS_FINISHED) break;
-            if (status == SCE_COMMON_DIALOG_STATUS_INITIALIZED ||
-                status == SCE_COMMON_DIALOG_STATUS_RUNNING) seen = 1;
-            else if (seen || waited_ms >= 10000) break;
-            sceKernelUsleep(16000);
-            waited_ms += 16;
-        }
-        rc = sceMsgDialogGetResult(&result);
-        fprintf(stderr, "PS4: ROM dialog result rc=0x%08x mode=%d result=%d buttonId=%d\n",
-                (unsigned)rc, (int)result.mode, (int)result.result, (int)result.buttonId);
-    } else {
-        fprintf(stderr, "PS4: sceMsgDialogOpen for the ROM failed (0x%08x)\n", (unsigned)rc);
-    }
-    sceMsgDialogTerminate();
-    if (rc < 0) {
-        snprintf(p->out, p->size, "USB ROM selection failed (0x%08x).", (unsigned)rc);
-        p->status = BW_PICK_UNAVAILABLE;
+    scan->summary->directories_visited++;
+    if (scan->progress != NULL &&
+        scan->progress(scan->progress_ctx, directory,
+                       scan->summary->directories_visited, scan->count) != 0) {
+        scan->cancelled = 1;
         return 1;
     }
-    p->status = BW_PICK_CANCELLED;
-    /* X answers with the OK button; O closes the dialog with no button,
-     * which is No: the next file, and after the last one the picker ends
-     * with nothing chosen (BW_PICK_CANCELLED) */
-    if (result.buttonId != SCE_MSG_DIALOG_BUTTON_ID_OK)
-        return 0;
-    rc = snprintf(p->out, p->size, "%s/%s", p->root, name);
-    if (rc >= 0 && (size_t)rc < p->size) {
-        p->status = BW_PICK_OK;
-    } else {
-        snprintf(p->out, p->size, "USB ROM path is too long.");
-        p->status = BW_PICK_UNAVAILABLE;
+    memset(&walk, 0, sizeof(walk));
+    walk.scan = scan;
+    walk.root_path = root_path;
+    walk.source = source;
+    walk.directory = directory;
+    walk.depth = depth;
+    result = bw_list_dir_utf8(directory, scan_entry, &walk);
+    if (scan->cancelled || scan->limit_reached) {
+        return 1;
     }
-    return 1;
+    if (result < 0) {
+        scan->summary->errors++;
+        scan->root->error = result;
+        fprintf(stderr, "PS4 ROM scan: cannot enumerate %s (result %d)\n",
+                directory, result);
+        return 0; /* preserve other siblings and roots */
+    }
+    return 0;
 }
 
+int bw_ps4_rom_scan_roots(BwPs4RomEntry *entries, size_t capacity,
+                          size_t *count, BwPs4ScanSummary *summary,
+                          const BwPs4ScanRootSpec *roots, size_t root_count,
+                          BwPs4ScanProgressFn progress, void *ctx)
+{
+    BwPs4Scan scan;
+    size_t i;
+
+    if (entries == NULL || capacity == 0 || count == NULL || summary == NULL ||
+        roots == NULL || root_count == 0 || root_count > BW_PS4_SCAN_ROOT_MAX) {
+        return -1;
+    }
+    *count = 0;
+    memset(summary, 0, sizeof(*summary));
+    memset(&scan, 0, sizeof(scan));
+    scan.entries = entries;
+    scan.capacity = capacity;
+    scan.summary = summary;
+    scan.progress = progress;
+    scan.progress_ctx = ctx;
+
+    for (i = 0; i < root_count; ++i) {
+        BwPs4RootResult *root = &summary->roots[summary->root_count++];
+        int kind;
+
+        if (roots[i].path == NULL || roots[i].source == NULL ||
+            roots[i].path[0] == '\0' || roots[i].source[0] == '\0') {
+            return -1;
+        }
+
+        memset(root, 0, sizeof(*root));
+        (void)snprintf(root->path, sizeof(root->path), "%s", roots[i].path);
+        (void)snprintf(root->source, sizeof(root->source), "%s", roots[i].source);
+        root->is_usb = roots[i].is_usb;
+        if (root->is_usb) summary->usb_probed++;
+        scan.root = root;
+        errno = 0;
+        kind = bw_path_kind_utf8(root->path);
+        if (kind != BW_PATH_DIR) {
+            root->error = kind == BW_PATH_NONE ? (errno != 0 ? errno : EIO) : ENOTDIR;
+            root->status = kind == BW_PATH_NONE ? root_error_status(root->error) :
+                                                   BW_PS4_ROOT_ENUMERATION_FAILED;
+            if (root->error != 0 && root->error != ENOENT) {
+                summary->errors++;
+                if (root->is_usb) summary->usb_enumeration_failed++;
+                else summary->internal_errors++;
+                fprintf(stderr, "PS4 ROM scan: storage path %s unavailable "
+                        "(errno %d)\n", root->path, root->error);
+            }
+            if (root->is_usb && root->status == BW_PS4_ROOT_PERMISSION_DENIED)
+                summary->usb_permission_denied++;
+            if (root->is_usb && root->status == BW_PS4_ROOT_UNSUPPORTED_FILESYSTEM)
+                summary->usb_unsupported_filesystem++;
+            if (root->is_usb && root->status == BW_PS4_ROOT_IO_FAILURE)
+                summary->usb_io_failure++;
+            if (root->is_usb && root->status == BW_PS4_ROOT_MISSING)
+                summary->usb_missing_or_hidden++;
+            root_log_result(root);
+            continue;
+        }
+        root->status = BW_PS4_ROOT_ACCESSIBLE;
+        if (root->is_usb) summary->usb_accessible++;
+        else summary->internal_accessible++;
+        (void)scan_directory(&scan, root->path, root->source,
+                             root->path, 0u);
+        if (scan.cancelled) {
+            fprintf(stderr, "PS4 ROM scan: cancelled while visiting %s\n",
+                    root->path);
+            root_log_result(root);
+            qsort(entries, scan.count, sizeof(*entries), compare_entry);
+            *count = scan.count;
+            summary->count = scan.count;
+            return BW_CANCELLED;
+        }
+        if (root->error != 0) {
+            int categorized = root_error_status(root->error);
+            root->status = categorized == BW_PS4_ROOT_MISSING ?
+                           BW_PS4_ROOT_REMOVED : categorized;
+            if (root->is_usb) {
+                summary->usb_enumeration_failed++;
+                if (root->status == BW_PS4_ROOT_PERMISSION_DENIED)
+                    summary->usb_permission_denied++;
+                if (root->status == BW_PS4_ROOT_UNSUPPORTED_FILESYSTEM)
+                    summary->usb_unsupported_filesystem++;
+                if (root->status == BW_PS4_ROOT_IO_FAILURE)
+                    summary->usb_io_failure++;
+                if (root->status == BW_PS4_ROOT_REMOVED)
+                    summary->usb_removed++;
+            } else {
+                summary->internal_errors++;
+            }
+        } else if (root->entries == 0u) {
+            root->status = BW_PS4_ROOT_EMPTY;
+            if (root->is_usb) summary->usb_empty++;
+            else summary->internal_empty++;
+        } else if (root->recognized == 0u) {
+            root->status = BW_PS4_ROOT_NO_COMPATIBLE_ROMS;
+            if (root->is_usb) summary->usb_no_compatible_roms++;
+            else summary->internal_no_compatible_roms++;
+        }
+        root_log_result(root);
+        if (scan.limit_reached) {
+            break;
+        }
+    }
+    qsort(entries, scan.count, sizeof(*entries), compare_entry);
+    *count = scan.count;
+    summary->count = scan.count;
+    if (progress != NULL) {
+        (void)progress(ctx, "scan complete", summary->directories_visited,
+                       summary->count);
+    }
+    return 0;
+}
+
+int bw_ps4_rom_scan(BwPs4RomEntry *entries, size_t capacity, size_t *count,
+                    BwPs4ScanSummary *summary, BwPs4ScanProgressFn progress,
+                    void *ctx)
+{
+    BwPs4ScanRootSpec roots[BW_PS4_SCAN_ROOT_MAX];
+    char internal_paths[2][BW_PS4_ROM_PATH_MAX] = {{0}};
+    size_t root_count = sizeof(g_roots) / sizeof(g_roots[0]);
+    size_t i;
+
+    memcpy(roots, g_roots, sizeof(g_roots));
+    /* Keep both historical internal import locations and the current
+     * application data mount's established rom/roms folders visible. */
+    {
+        char home[BW_PS4_ROM_PATH_MAX];
+        char candidate[BW_PS4_ROM_PATH_MAX];
+        const char *suffixes[] = {"rom", "roms"};
+
+        if (bw_setup_home(home, sizeof(home)) == 0) {
+            for (i = 0; i < sizeof(suffixes) / sizeof(suffixes[0]); ++i) {
+                size_t j;
+                int duplicate = 0;
+                int n = snprintf(candidate, sizeof(candidate), "%s/%s", home,
+                                 suffixes[i]);
+                if (n < 0 || (size_t)n >= sizeof(candidate)) continue;
+                for (j = 0; j < root_count; ++j) {
+                    if (strcmp(roots[j].path, candidate) == 0) duplicate = 1;
+                }
+                if (!duplicate && root_count < BW_PS4_SCAN_ROOT_MAX) {
+                    (void)snprintf(internal_paths[i], sizeof(internal_paths[i]),
+                                   "%s", candidate);
+                    roots[root_count].path = internal_paths[i];
+                    roots[root_count].source = i == 0 ? "APP ROM" : "APP ROMS";
+                    roots[root_count].is_usb = 0;
+                    root_count++;
+                }
+            }
+        }
+    }
+    return bw_ps4_rom_scan_roots(entries, capacity, count, summary, roots,
+                                 root_count, progress, ctx);
+}
+
+/* The generic modal picker is deliberately unavailable on PS4. The boot
+ * executable uses the stateful controller-driven installer UI instead. */
+#ifndef EIDOS_PS4_PICKER_SCAN_ONLY
 int bw_pick_rom(void *parent, const char *title, char *out, size_t n)
 {
-    /* every USB slot the console has, then a folder on internal storage that
- * can be filled over FTP (the console has no USB drive in some setups) */
-    static const char *const roots[] = {
-        "/mnt/usb0", "/mnt/usb1", "/mnt/usb2", "/mnt/usb3",
-        "/mnt/usb4", "/mnt/usb5", "/mnt/usb6", "/mnt/usb7",
-        "/data/eidos/rom"};
-    UsbPicker picker = {0};
-    int loaded_here, rc;
-    size_t i;
     (void)parent;
     (void)title;
-    if (out == NULL || n == 0)
-        return BW_PICK_UNAVAILABLE;
-    picker.out = out;
-    picker.size = n;
-    picker.status = BW_PICK_UNAVAILABLE;
-    snprintf(out, n, "No Pokemon .nds file found. Copy your ROM to /data/eidos/rom/ on the console with a file transfer (FTP) client. A USB drive is searched too, but applications often cannot see one.");
-    (void)bw_mkdirs_utf8("/data/eidos/rom");    /* a place to put the ROM over FTP */
-    rc = sceUserServiceGetInitialUser(&picker.user);
-    if (rc < 0) goto failed;
-    loaded_here = sceSysmoduleIsLoaded(SCE_SYSMODULE_MESSAGE_DIALOG) != 0;
-    if (loaded_here && (rc = sceSysmoduleLoadModule(SCE_SYSMODULE_MESSAGE_DIALOG)) < 0)
-        goto failed;
-    rc = sceCommonDialogInitialize();
-    if (rc == SCE_COMMON_DIALOG_ERROR_ALREADY_INITIALIZED) rc = 0;
-    if (rc >= 0) {
-        for (i = 0; i < sizeof(roots) / sizeof(roots[0]); ++i) {
-            if (bw_path_kind_utf8(roots[i]) == BW_PATH_DIR)
-                (void)bw_list_dir_utf8(roots[i], count_entry, &picker);
-        }
-        fprintf(stderr, "PS4: %d ROM file(s) found\n", picker.count);
-        for (i = 0; i < sizeof(roots) / sizeof(roots[0]); ++i) {
-            picker.root = roots[i];
-            if (bw_path_kind_utf8(picker.root) != BW_PATH_DIR)
-                continue;
-            rc = bw_list_dir_utf8(picker.root, pick_entry, &picker);
-            if (rc != 0) break;
-        }
+    if (out != NULL && n != 0) {
+        (void)snprintf(out, n,
+                       "The PS4 ROM picker must run through the native installer.");
     }
-    if (loaded_here) sceSysmoduleUnloadModule(SCE_SYSMODULE_MESSAGE_DIALOG);
-    if (rc >= 0) return picker.status;
-failed:
-    snprintf(out, n, "Could not open the USB ROM picker (0x%08x).", (unsigned)rc);
     return BW_PICK_UNAVAILABLE;
 }
+#endif

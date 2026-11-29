@@ -61,6 +61,13 @@ static int test_sha1(void)
     sha1_of("abc", 3, hex);
     BW_CHECK_EQ("SHA-1 of abc",
                 strcmp(hex, "a9993e364706816aba3e25717850c26c9cd0d89d"), 0);
+    BW_CHECK_EQ("the known Black image maps to Black",
+                bw_rom_game_from_sha1(BW_BLACK_SHA1), BW_GAME_BLACK);
+    BW_CHECK_EQ("the known White image maps to White",
+                bw_rom_game_from_sha1(BW_WHITE_SHA1), BW_GAME_WHITE);
+    BW_CHECK_EQ("an unknown image has no SHA-derived game",
+                bw_rom_game_from_sha1("0123456789012345678901234567890123456789"),
+                BW_GAME_UNKNOWN);
     sha1_of(two_blocks, strlen(two_blocks), hex);
     BW_CHECK_EQ("SHA-1 of the 448-bit message (padding into a second block)",
                 strcmp(hex, "84983e441c3bd26ebaae4aa1f95129e5e54670f1"), 0);
@@ -473,12 +480,29 @@ static int refused(const char *dir, const char *label, const u8 *img, u32 len,
     snprintf(rom, sizeof(rom), "%s/broken.nds", dir);
     snprintf(out, sizeof(out), "%s/broken_out_%s", dir, label);
     write_file(rom, img, len);
+    /* These synthetic output names persist between ctest runs. Remove the
+     * previous result first, or the same-image manifest shortcut can make a
+     * stale extraction look like the malformed input was accepted. */
+    if (bw_remove_tree_utf8(out) != 0) {
+        printf("    %s: cannot remove prior output\n", label);
+        ok = 0;
+    }
+    snprintf(probe, sizeof(probe), "%s.partial", out);
+    if (bw_remove_tree_utf8(probe) != 0) {
+        printf("    %s: cannot remove prior staging\n", label);
+        ok = 0;
+    }
+    snprintf(probe, sizeof(probe), "%s.old", out);
+    if (bw_remove_tree_utf8(probe) != 0) {
+        printf("    %s: cannot remove prior set-aside output\n", label);
+        ok = 0;
+    }
     memset(&opt, 0, sizeof(opt));
     opt.require_gamecode = require;
     err[0] = '\0';
     rc = bw_rom_extract(rom, out, &opt, NULL, NULL, NULL, err, sizeof(err));
     if (rc != -1) {
-        printf("    %s: accepted\n", label);
+        printf("    %s: accepted (error: %s)\n", label, err);
         ok = 0;
     } else if (strstr(err, needle) == NULL) {
         printf("    %s: refused, but with \"%s\"\n", label, err);
@@ -731,6 +755,22 @@ static int test_output_policy(const char *dir)
     BW_CHECK_EQ("... with no set-aside copy left", bw_path_kind_utf8(path), BW_PATH_NONE);
     BW_CHECK_EQ("the same hash again is already done",
                 bw_rom_extract(rom, out, &opt, &res, NULL, NULL, err, sizeof(err)) == 0 && res.already, 1);
+
+    /* A process may stop after moving the previous tree aside but before
+     * publishing staging. Restore that tree instead of deleting it and
+     * silently rebuilding over its user files. */
+    snprintf(path, sizeof(path), "%s/recovery-marker.bin", out);
+    set_text(path, "preserve the interrupted install");
+    snprintf(path, sizeof(path), "%s.old", out);
+    BW_CHECK_EQ("set-aside the previous extraction to model an interrupted commit",
+                bw_rename_utf8(out, path), 0);
+    BW_CHECK_EQ("the interrupted extraction is recovered as already installed",
+                bw_rom_extract(rom, out, &opt, &res, NULL, NULL, err, sizeof(err)) == 0 &&
+                    res.already, 1);
+    snprintf(path, sizeof(path), "%s/recovery-marker.bin", out);
+    BW_CHECK_EQ("recovery preserves files in the previous installation", exists(path), 1);
+    snprintf(path, sizeof(path), "%s.old", out);
+    BW_CHECK_EQ("recovery consumes the set-aside name", bw_path_kind_utf8(path), BW_PATH_NONE);
 
     /* The same ROM by an older installer: redone without being asked. */
     opt.replace = 0;

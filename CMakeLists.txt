@@ -1962,6 +1962,12 @@ target_include_directories(test_ps4_resampler PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/engine/platform/ps4)
 add_test(NAME test_ps4_resampler COMMAND test_ps4_resampler)
 
+# The PS4 dual-screen layout math is platform-independent; protect the
+# vertical top/bottom ordering and per-screen 4:3 aspect on host builds.
+add_executable(test_ps4_presentation
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ps4_presentation.c)
+add_test(NAME test_ps4_presentation COMMAND test_ps4_presentation)
+
 # The native renderer's snapshot vertex conversion is platform-independent C;
 # exercise it on host before wiring the output into GNMX draw commands.
 add_executable(test_ps4_snapshot_vertices
@@ -2811,6 +2817,20 @@ target_link_libraries(test_picker PRIVATE eidos_setup)
 add_test(NAME test_picker
          COMMAND test_picker ${CMAKE_CURRENT_BINARY_DIR}/picker_work)
 set_tests_properties(test_picker PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+
+# Exercise the PS4 production ROM scanner on temporary host directories. The
+# root-injection entry point avoids requiring Orbis mount points or hardware.
+if(UNIX AND NOT PS4 AND NOT VITA AND NOT CMAKE_SYSTEM_NAME STREQUAL "WASI")
+    add_executable(test_picker_ps4_scan
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_picker_ps4_scan.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/install/picker_ps4.c)
+    target_compile_definitions(test_picker_ps4_scan PRIVATE
+        EIDOS_PS4_PICKER_SCAN_ONLY=1)
+    target_include_directories(test_picker_ps4_scan PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+    target_link_libraries(test_picker_ps4_scan PRIVATE eidos_setup)
+    add_test(NAME test_picker_ps4_scan COMMAND test_picker_ps4_scan)
+endif()
 
 # The extractor on the player's real ROM, named by BW_ROM at test time,
 # checked file for file against the extract/ tree that holds BW_DATA_ROOT

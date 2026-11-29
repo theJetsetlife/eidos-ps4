@@ -1,7 +1,8 @@
 /*
  * sdk/save_tidy.h -- a saves folder put in order: the player's own saves
  * in slots 1, 2, 3 and on with no gap, the Multiplayer screen's games in
- * their own folder, and the files that hold no save set aside.
+ * their own folder, and the files that hold no save set aside. Slot 1 is
+ * version-specific (`pokeblack.sav` or `pokewhite.sav`).
  *
  * The rules (sdk/save_slots.h has the folder):
  *
@@ -13,7 +14,8 @@
  *   moves to unreadable/, under a name that says which slot it was.  It is
  *   kept, never deleted.
  * - The saves left close up in their order: the lowest goes to slot 1, the
- *   next to slot 2, and so on.  slot.txt follows the save it named.
+ *   next to slot 2, and so on.  slot.txt follows the save it named. A
+ *   legacy slot-1 name is recognized and kept intact.
  * - games.ini is kept as games.ini.moved once its lines are in games/.
  *
  * A file is never written over: each move fails when its new name is taken
@@ -59,6 +61,7 @@ int bw_saves_tidy(const char *saves, char *note, size_t note_size);
 /* The name a save's per-save mod files take (sdk/mod_savedata.c,
  * mods/<namespace>/<name>.bin), from the save file's path in the saves
  * folder: ".sav" dropped and "/" made "-" (pokeblack.sav "pokeblack",
+ * pokewhite.sav "pokewhite",
  * slots/save2.sav "slots-save2", games/game3.sav "games-game3"); any other
  * character the layer does not take becomes '_'.  0, or -1 when it does not
  * fit. */

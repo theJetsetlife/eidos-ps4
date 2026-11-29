@@ -48,8 +48,10 @@ int bw_profile_has_saves(const char *saves_dir)
     if (saves_dir == NULL || saves_dir[0] == '\0') {
         return 0;
     }
-    if (join(path, sizeof(path), saves_dir, "pokeblack.sav") == 0
-        && bw_path_kind_utf8(path) == BW_PATH_FILE) {
+    if ((join(path, sizeof(path), saves_dir, "pokeblack.sav") == 0
+         && bw_path_kind_utf8(path) == BW_PATH_FILE)
+        || (join(path, sizeof(path), saves_dir, "pokewhite.sav") == 0
+            && bw_path_kind_utf8(path) == BW_PATH_FILE)) {
         return 1;
     }
     if (join(path, sizeof(path), saves_dir, "slots") == 0
@@ -210,22 +212,55 @@ static int record_moved(const char *saves, const char *old_mods, const char *new
 
 /* The file of save slot `slot` (1 and up: there is no limit) in a saves
  * folder. */
-static int slot_path(const char *saves, int slot, char *out, size_t n)
+static int slot_path(const char *saves, int slot, BwGame game, char *out, size_t n)
 {
-    int w = slot == 1 ? snprintf(out, n, "%s/pokeblack.sav", saves)
+    int w = slot == 1 ? snprintf(out, n, "%s/%s", saves,
+                                 game == BW_GAME_WHITE ? "pokewhite.sav" : "pokeblack.sav")
                       : snprintf(out, n, "%s/slots/save%d.sav", saves, slot);
 
     return (w < 0 || (size_t)w >= n) ? -1 : 0;
 }
 
+/* The old default was named pokeblack.sav even when the folder belonged to
+ * White.  Read it as slot 1 until the first White run copies it forward. */
+static int slot_existing_path(const char *saves, int slot, BwGame game,
+                              char *out, size_t n)
+{
+    char canonical[BW_PROFILE_PATH_MAX];
+
+    if (slot_path(saves, slot, game, canonical, sizeof(canonical)) != 0) {
+        return -1;
+    }
+    if (slot != 1 || bw_path_kind_utf8(canonical) != BW_PATH_NONE) {
+        return (strlen(canonical) + 1 <= n) ? (strcpy(out, canonical), 0) : -1;
+    }
+    if (game == BW_GAME_WHITE) {
+        char legacy[BW_PROFILE_PATH_MAX];
+
+        if (join(legacy, sizeof(legacy), saves, "pokeblack.sav") != 0) {
+            return -1;
+        }
+        if (bw_path_kind_utf8(legacy) != BW_PATH_NONE) {
+            return (strlen(legacy) + 1 <= n) ? (strcpy(out, legacy), 0) : -1;
+        }
+    }
+    return (strlen(canonical) + 1 <= n) ? (strcpy(out, canonical), 0) : -1;
+}
+
 /* A slot is taken when a file is there, a save or not: a free slot has no
  * file, so nothing is ever written over (sdk/save_tidy.h sets aside the
  * files that hold no save). */
-static int slot_taken(const char *saves, int slot)
+static int slot_taken(const char *saves, int slot, BwGame game)
 {
-    char path[BW_PROFILE_PATH_MAX];
+    char path[BW_PROFILE_PATH_MAX], legacy[BW_PROFILE_PATH_MAX];
 
-    return slot_path(saves, slot, path, sizeof(path)) != 0 || bw_path_kind_utf8(path) != BW_PATH_NONE;
+    if (slot_path(saves, slot, game, path, sizeof(path)) != 0
+        || bw_path_kind_utf8(path) != BW_PATH_NONE) {
+        return 1;
+    }
+    return slot == 1 && game == BW_GAME_WHITE
+        && join(legacy, sizeof(legacy), saves, "pokeblack.sav") == 0
+        && bw_path_kind_utf8(legacy) != BW_PATH_NONE;
 }
 
 /* The slots of a folder, in order, by their files' names. */
@@ -281,13 +316,14 @@ static int cmp_slot(const void *a, const void *b)
 }
 
 /* A slot holds a save when its file is there and not empty. */
-static int slot_used(const char *saves, int slot)
+static int slot_used(const char *saves, int slot, BwGame game)
 {
     char path[BW_PROFILE_PATH_MAX];
     FILE *fp;
     u64 size = 0;
 
-    if (slot_path(saves, slot, path, sizeof(path)) != 0 || bw_path_kind_utf8(path) != BW_PATH_FILE) {
+    if (slot_existing_path(saves, slot, game, path, sizeof(path)) != 0
+        || bw_path_kind_utf8(path) != BW_PATH_FILE) {
         return 0;
     }
     fp = bw_fopen_utf8(path, "rb");
@@ -333,7 +369,8 @@ static int mp_entry(void *ctx, const char *name, int kind)
  * after, so a copy that does not finish leaves the profile as it was.  0
  * done (`left` the multiplayer games that stayed behind), -1 failed.
  */
-static int import_slots(const char *old, const char *saves, int *left)
+static int import_slots(const char *old, const char *saves, BwGame old_game,
+                        BwGame game, int *left)
 {
     char stage[BW_PROFILE_PATH_MAX], src[BW_PROFILE_PATH_MAX], dst[BW_PROFILE_PATH_MAX];
     char tmp[BW_PROFILE_PATH_MAX], line[256];
@@ -344,7 +381,7 @@ static int import_slots(const char *old, const char *saves, int *left)
 
     *left = 0;
     /* the old folder's saves: slot 1 and the slots/ files, by number */
-    if (slot_used(old, 1) && slot_list_add(&fromlist, 1) != 0) {
+    if (slot_used(old, 1, old_game) && slot_list_add(&fromlist, 1) != 0) {
         goto done;
     }
     if (join(src, sizeof(src), old, "slots") == 0 && bw_path_kind_utf8(src) == BW_PATH_DIR) {
@@ -352,7 +389,7 @@ static int import_slots(const char *old, const char *saves, int *left)
 
         (void)bw_list_dir_utf8(src, slot_entry, &found);
         for (i = 0; i < found.n; i++) {
-            if (slot_used(old, found.v[i])) {
+            if (slot_used(old, found.v[i], old_game)) {
                 (void)slot_list_add(&fromlist, found.v[i]);
             }
         }
@@ -361,7 +398,7 @@ static int import_slots(const char *old, const char *saves, int *left)
     qsort(fromlist.v, (size_t)fromlist.n, sizeof *fromlist.v, cmp_slot);
     /* as many free slots of the profile, in order */
     for (slot = 1; tolist.n < fromlist.n; slot++) {
-        if (!slot_taken(saves, slot) && slot_list_add(&tolist, slot) != 0) {
+        if (!slot_taken(saves, slot, game) && slot_list_add(&tolist, slot) != 0) {
             goto done;
         }
     }
@@ -375,7 +412,7 @@ static int import_slots(const char *old, const char *saves, int *left)
     }
     for (i = 0; i < nfrom; i++) {
         snprintf(line, sizeof(line), "%d.sav", from[i]);
-        if (slot_path(old, from[i], src, sizeof(src)) != 0 || join(tmp, sizeof(tmp), stage, line) != 0
+        if (slot_existing_path(old, from[i], old_game, src, sizeof(src)) != 0 || join(tmp, sizeof(tmp), stage, line) != 0
             || copy_one(src, tmp) != 0 || bw_path_kind_utf8(tmp) != BW_PATH_FILE) {
             (void)bw_remove_tree_utf8(stage);
             goto done;
@@ -384,7 +421,7 @@ static int import_slots(const char *old, const char *saves, int *left)
     for (i = 0; i < nfrom; i++) {
         snprintf(line, sizeof(line), "%d.sav", from[i]);
         /* (bw_rename_utf8 fails when the slot has a file: never written over) */
-        if (join(tmp, sizeof(tmp), stage, line) != 0 || slot_path(saves, to[i], dst, sizeof(dst)) != 0
+        if (join(tmp, sizeof(tmp), stage, line) != 0 || slot_path(saves, to[i], game, dst, sizeof(dst)) != 0
             || bw_rename_utf8(tmp, dst) != 0) {
             (void)bw_remove_tree_utf8(stage);
             goto done;
@@ -471,7 +508,9 @@ int bw_profile_prepare(const char *user_dir, BwGame game, const BwProfileOld *ol
             /* the profile is in use (the launcher's): its saves stay the
              * ones played, and the old ones come beside them */
             int left = 0;
-            int rc = import_slots(old->saves, saves, &left);
+            int rc = import_slots(old->saves, saves,
+                                  old->game == BW_GAME_UNKNOWN ? BW_GAME_BLACK : old->game,
+                                  game, &left);
 
             if (rc == 0) {
                 mark_copied(mark, saves);

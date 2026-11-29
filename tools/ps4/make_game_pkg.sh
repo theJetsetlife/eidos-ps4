@@ -25,12 +25,14 @@ OFFICIAL=0
 ELF=$ROOT/build/ps4-game-debug/eidos_boot.elf
 OUT=
 VERSION=01.00
+ICON=${EIDOS_ICON:-$ROOT/assets/icon.png}
 while [ $# -gt 0 ]; do
   case $1 in
     --official) OFFICIAL=1; shift;;
     --elf) ELF=$2; shift 2;;
     --out) OUT=$2; shift 2;;
     --version) VERSION=$2; shift 2;;
+    --icon) ICON=$2; shift 2;;
     -h|--help) sed -n 2,17p "$0"; exit 0;;
     *) die "unknown option $1";;
   esac
@@ -45,21 +47,17 @@ TITLE="Eidos"
 if [ "$OFFICIAL" = 1 ]; then
   OUT=${OUT:-$ROOT/build/pkg/game-official}
   exec bash "$HERE/make_pkg_official.sh" --elf "$ELF" --title "$TITLE" \
-    --title-id "$TITLE_ID" --label "$LABEL" --out "$OUT"
+    --title-id "$TITLE_ID" --label "$LABEL" \
+    --icon "$ICON" --out "$OUT"
 fi
 
 OUT=${OUT:-$ROOT/build/pkg/game-fpkg}
 mkdir -p "$OUT"
 ART=$OUT/art
 mkdir -p "$ART"
-# Artwork drawn here (no third-party image): replace by passing real files
-# through EIDOS_ICON / EIDOS_PIC1.
-if [ -n "${EIDOS_ICON:-}" ]; then ICON=$EIDOS_ICON; else
-  ICON=$ART/icon0.png
-  magick -size 512x512 gradient:'#16213e-#0f3460' -fill '#e8edf3' -gravity center \
-    -font DejaVu-Sans-Bold -pointsize 120 -annotate +0-20 'Eidos' \
-    -pointsize 36 -annotate +0+90 'for PlayStation 4' "$ICON"
-fi
+# assets/icon.png is the product icon generated from the shared source by
+# tools/mkicon.py. make_fpkg.sh converts it to the required package
+# sce_sys/icon0.png (512x512 true-color PNG). EIDOS_ICON can override it.
 if [ -n "${EIDOS_PIC1:-}" ]; then PIC1=$EIDOS_PIC1; else
   PIC1=$ART/pic1.png
   magick -size 1920x1080 gradient:'#0f3460-#16213e' "$PIC1"

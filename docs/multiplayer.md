@@ -172,7 +172,8 @@ use multiplayer for now (SPEC section 17).
 
 ## Save slots (built)
 
-- Up to 8 single-player saves: slot 1 is `pokeblack.sav`, slots 2 to 8
+- Up to 8 single-player saves: slot 1 is `pokeblack.sav` for Black or
+  `pokewhite.sav` for White, slots 2 to 8
   are `slots/save<n>.sav`; `slot.txt` holds the slot in force.
 - The Continue card shows `< 2/3 >`; left and right switch the save.
 - New Game takes a free slot, with no warning. With all 8 used, the

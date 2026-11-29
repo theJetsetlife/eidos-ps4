@@ -494,8 +494,9 @@ the title screen. The pieces in the tree:
   stand-in that answers it;
 - `sdk/firmware.c`, `sdk/save.c` and the save chip, firmware flash and
   microphone responders in `sdk/arm7/`: the owner's settings at power-on
-  from an editable `firmware.ini`, the game's save in `pokeblack.sav` (a
-  raw image, emulator-compatible, replaced atomically), the firmware flash
+  from an editable `firmware.ini`, the game's save in its version-specific
+  slot-1 file (`pokeblack.sav` or `pokewhite.sav`), a raw image replaced
+  atomically, the firmware flash
   in `firmware.bin` (`docs/firmware.md`; the save folder per platform is in
   `docs/installer.md`);
 - `sdk/input.c`, `sdk/arm7/pad.c` and `sdk/arm7/tp.c`, the buttons, the

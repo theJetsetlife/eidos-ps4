@@ -3,12 +3,18 @@ SamplerState dsPointSampler : register(s0);
 
 float4 main(float4 position : S_POSITION) : S_TARGET_OUTPUT
 {
-    if (position.x < 192.0f || position.x >= 1728.0f ||
-        position.y < 252.0f || position.y >= 828.0f) {
+    if (position.x < 600.0f || position.x >= 1320.0f ||
+        position.y < 0.0f || position.y >= 1080.0f) {
         return float4(0.0f, 0.0f, 0.0f, 1.0f);
     }
 
-    float2 uv = float2((position.x - 192.0f) / 1536.0f,
-                       (position.y - 252.0f) / 576.0f);
+    float2 uv;
+    uv.x = (position.x - 600.0f) / 1440.0f;
+    if (position.y < 540.0f) {
+        uv.y = position.y / 540.0f;
+    } else {
+        uv.x += 0.5f;
+        uv.y = (position.y - 540.0f) / 540.0f;
+    }
     return dsScreens.Sample(dsPointSampler, uv);
 }

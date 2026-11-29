@@ -116,9 +116,6 @@ extern void bw_arm7_backup_set_path(const char *path) BW_PORT_WEAK;
 /* The limits                                                          */
 /* ------------------------------------------------------------------ */
 
-/* The game's save: the file under the save folder (sdk/arm7/fs.c). */
-#define BW_MOD_RESTART_SAVE_NAME "pokeblack.sav"
-
 /* The longest path the layer builds. */
 #define BW_MOD_RESTART_PATH_MAX 1200
 
@@ -168,7 +165,7 @@ static void delete_game_save(void)
     if (bw_arm7_backup_set_path != NULL) {
         (void)bw_arm7_backup_set_path(NULL);
     }
-    if (bw_save_path(path, sizeof path, BW_MOD_RESTART_SAVE_NAME) != 0) {
+    if (bw_save_path(path, sizeof path, bw_save_slot1_name()) != 0) {
         fprintf(stderr, "eidos: restart: no save folder; the save was not "
                         "removed\n");
         return;

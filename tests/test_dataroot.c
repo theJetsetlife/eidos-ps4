@@ -66,6 +66,21 @@ static int write_text(const char *path, const char *text)
     return 0;
 }
 
+static int write_bytes(const char *path, const void *data, size_t size)
+{
+    FILE *fp = bw_fopen_utf8(path, "wb");
+    int bad;
+
+    if (fp == NULL) {
+        return -1;
+    }
+    bad = fwrite(data, 1, size, fp) != size;
+    if (fclose(fp) != 0) {
+        bad = 1;
+    }
+    return bad ? -1 : 0;
+}
+
 static void path_of(char *out, size_t n, const char *a, const char *b)
 {
     if (snprintf(out, n, "%s/%s", a, b) >= (int)n && n > 0) {
@@ -208,6 +223,26 @@ static int test_split_and_check(void)
     BW_CHECK_EQ("check: aletheia's tree, named", bw_setup_check(a, 1, why, sizeof(why)), BW_ROOT_OK);
     BW_CHECK_EQ("check: aletheia's tree, not named", bw_setup_check(a, 0, why, sizeof(why)),
                 BW_ROOT_INCOMPLETE);
+
+    /* The extraction's recorded known SHA determines the version, and its
+     * cartridge header must agree before the resolver accepts that identity. */
+    {
+        u8 header[16] = {0};
+        BwGame game;
+
+        memcpy(header + 12, "IRAO", 4);
+        path_of(a, sizeof(a), g_work, "x_white_sha");
+        BW_REQUIRE("White SHA extraction", fake_extract(a, 2, BW_WHITE_SHA1, 1) == 0);
+        path_of(p, sizeof(p), a, "header.bin");
+        BW_REQUIRE("White header", write_bytes(p, header, sizeof(header)) == 0);
+        game = bw_setup_game_of(a, NULL);
+        BW_CHECK_EQ("known White SHA selects White", game, BW_GAME_WHITE);
+
+        memcpy(header + 12, "IRBO", 4);
+        BW_REQUIRE("mismatched header write", write_bytes(p, header, sizeof(header)) == 0);
+        BW_CHECK_EQ("SHA and header mismatch is rejected",
+                    bw_setup_game_of(a, NULL), BW_GAME_UNKNOWN);
+    }
     return 0;
 }
 
@@ -295,7 +330,7 @@ static int cancel_at_half(void *ctx, u32 done, u32 total, const char *what)
 {
     int *calls = (int *)ctx;
     (*calls)++;
-    return strcmp(what, "hashing") != 0 && done * 2 >= total;
+    return total != 0u && strcmp(what, "hashing") != 0 && done * 2 >= total;
 }
 
 static int count_calls(void *ctx, u32 done, u32 total, const char *what)

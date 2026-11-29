@@ -2,7 +2,8 @@
  * sdk/save.h -- where the player's files live and how they are written.
  *
  * Why it exists: three port modules keep state that outlives the process,
- * the cartridge's backup chip (sdk/arm7/fs.c, pokeblack.sav), the console's
+ * the cartridge's backup chip (sdk/arm7/fs.c, pokeblack.sav or
+ * pokewhite.sav), the console's
  * firmware flash (sdk/arm7/nvram.c, firmware.bin) and the user settings
  * file (sdk/firmware.c, firmware.ini).  They share one folder and one
  * write discipline: the whole file is written to a sibling temporary,
@@ -29,6 +30,11 @@
 extern "C" {
 #endif
 
+typedef enum BwSaveGame {
+    BW_SAVE_GAME_BLACK = 1,
+    BW_SAVE_GAME_WHITE = 2
+} BwSaveGame;
+
 /* NULL returns to the environment / platform default.                     */
 void bw_set_save_dir(const char *path);
 
@@ -37,6 +43,17 @@ const char *bw_save_dir(void);
 
 /* `<save dir>/<name>` into `out`.  0 on success, -1 with no folder or no room. */
 int bw_save_path(char *out, size_t out_size, const char *name);
+
+/* The cartridge version selected from the installed game's known SHA-1.
+ * Unknown values leave the current selection unchanged.  Slot 1 keeps the
+ * historical Black filename and uses a separate White filename. */
+void bw_save_set_game(BwSaveGame game);
+const char *bw_save_slot1_name(void);
+
+/* For White, copy the old default Black-named save to the new White name
+ * only when the White file is absent.  The original is retained.  Returns
+ * 1 if copied, 0 if no copy was needed, -1 on an I/O failure. */
+int bw_save_migrate_legacy_white(void);
 
 /*
  * Read up to `size` bytes of `path` into `buf`.  Returns the file's full

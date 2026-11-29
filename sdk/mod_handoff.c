@@ -145,9 +145,6 @@ extern const u8 *bw_arm7_backup_image(u32 *size) BW_PORT_WEAK;
 /* The limits                                                          */
 /* ------------------------------------------------------------------ */
 
-/* The game's save: the file under the save folder (sdk/arm7/fs.c). */
-#define BW_MOD_HANDOFF_SAVE_NAME "pokeblack.sav"
-
 /* The chip's size: Pokemon Black's flash chip is 512 KB. */
 #define BW_MOD_HANDOFF_CHIP_MAX (512u * 1024u)
 
@@ -458,7 +455,7 @@ static int read_game_save(u8 **out, u32 *out_len)
     if (bw_arm7_backup_flush != NULL) {
         (void)bw_arm7_backup_flush();
     }
-    if (bw_save_path(path, sizeof path, BW_MOD_HANDOFF_SAVE_NAME) != 0) {
+    if (bw_save_path(path, sizeof path, bw_save_slot1_name()) != 0) {
         fprintf(stderr, "eidos: handoff: no save folder; there is no save to "
                         "send\n");
         return -1;
@@ -735,7 +732,7 @@ static void install_save(u32 peer, const char *name, const u8 *save,
     if (bw_arm7_backup_set_path != NULL) {
         (void)bw_arm7_backup_set_path(NULL);
     }
-    if (bw_save_path(path, sizeof path, BW_MOD_HANDOFF_SAVE_NAME) != 0) {
+    if (bw_save_path(path, sizeof path, bw_save_slot1_name()) != 0) {
         fprintf(stderr, "eidos: handoff: no save folder; the save from peer "
                         "%u was not installed\n", (unsigned int)peer);
         return;

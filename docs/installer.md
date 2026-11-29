@@ -1,7 +1,7 @@
 # The installer
 
 eidos ships no game data. On first run the player gives it their own dump of
-Pokemon Black and the installer turns it into the data root the engine reads.
+Pokemon Black or White and the installer turns it into the data root the engine reads.
 This document has two halves: the extractor core in `install/` and its
 command-line front end `eidos_extract`, and first run: where the data root
 lives on each platform, how the engine decides it is playable, and the
@@ -84,9 +84,9 @@ Everything else is identified and `bw_rom_verdict` decides:
 | `OK` | the known good dump, or it trimmed of padding only | proceed |
 | `NOT_DS` | unknown game code and a wrong header checksum | not a DS cartridge image |
 | `OTHER_GAME` | a valid DS header, another game | the title and game code found, and what is needed |
-| `UNSUPPORTED` | Pokemon White, or Black of another region | which release it is, and that only IRBO is supported |
-| `DAMAGED` | Black with a wrong header checksum, or cut short by more than padding | dump the cartridge again (without trimming) |
-| `MODIFIED` | Black, whole, another SHA-1 | damaged, patched (a hack or a translation) or another revision; both hashes shown |
+| `UNSUPPORTED` | a region/language code outside the supported set | which release it is and that the known set is USA/Europe, French, German, Italian and Spanish |
+| `DAMAGED` | Black or White with a wrong header checksum, or cut short by more than padding | dump the cartridge again (without trimming) |
+| `MODIFIED` | Black or White, whole, another SHA-1 | damaged, patched (a hack or a translation) or another revision; both hashes shown |
 
 A trimmed dump is accepted when padding it back with 0xFF to the capacity
 the header declares (byte 0x14) gives the known hash: trimmers cut only the
@@ -146,8 +146,8 @@ gives the free bytes on the volume that holds, or would hold, a path.
   Android's content URIs (see below).
 - Per-file hashes in the manifest, so the engine can verify its data
   without the ROM.
-- White, other regions, other revisions: one line each in the known-dump
-  table once the port supports them.
+- Other regions and revisions: one line each in the known-dump table when
+  the port validates that exact image.
 
 ## First run
 
@@ -158,6 +158,8 @@ Built on top of the core, in two layers:
 | `install/setup.c`, `setup.h` | where the data root lives, whether it is playable, the config file, `--rom`, `--reset-data`, `--move-data`, the headless answer. No SDL |
 | `install/location.c` | the operating-system half: the known folder, the executable's folder, the environment and command line as UTF-8 |
 | `install/picker.c`, `picker.h`, `picker_mac.m` | the platform's own file dialog. No SDL |
+| `install/picker_ps4.c`, `picker_ps4.h` | bounded recursive PS4 storage scan, cartridge header inspection, and diagnostic results for each storage root |
+| `demo/installer_ui_ps4.c`, `installer_ui_ps4.h` | controller-driven first-run and Black/White selection UI drawn with an original bitmap font into the existing VideoOut buffers |
 | `engine/platform/wizard.c`, `wizard.h` | the setup window (SDL) and `eidos_firstrun`, the one call a front end makes |
 | `engine/platform/font.c` | the window's 5 x 7 bitmap font, drawn for eidos (printable ASCII; Latin-1 letters shown as their base letter, anything else as a box) |
 
@@ -267,8 +269,9 @@ One install can hold Pokemon Black and Pokemon White (`install/setup.h`,
 is `<home>/extract`, as it always was, and any other cartridge's is
 `<home>/extract-<game code>` (`extract-IRAO` is English White), the names
 the launcher gives them. The game a folder holds is read from the
-`header.bin` the extractor wrote there, never from the folder's name, so a
-folder from an older eidos stays where it is whatever it holds.
+`header.bin` and, when present, the known image SHA in its extraction
+manifest, never from the folder's name. The header and recognized SHA must
+agree; older manifests without a recognized SHA use the header.
 
 - `--game black` or `--game white` (also `--game=black`) starts that game.
   Without it a standalone game plays the game played last. With its data missing, a
@@ -332,12 +335,13 @@ with its own `saves/`, `mods/` and `settings.ini`
 a plain start of an older eidos kept its saves, and they are copied into
 their game's profile once.
 
-The folder holds three files, each written whole to a sibling `.tmp`,
-synced and swapped in, so a crash leaves the old file or the new one:
+The folder holds the firmware files and one save file per game version.
+Each is written whole to a sibling `.tmp`, synced and swapped in, so a
+crash leaves the old file or the new one:
 
 | File | What | Written |
 |---|---|---|
-| `pokeblack.sav` | the cartridge's 512 KiB backup flash, a raw image (the format emulators use; a DeSmuME `.dsv` trailer is ignored on load) | one second after the game's last write, at power-off, at exit |
+| `pokeblack.sav` (Black) / `pokewhite.sav` (White) | the cartridge's 512 KiB backup flash, a raw image (the format emulators use; a DeSmuME `.dsv` trailer is ignored on load); chosen from the known ROM SHA-1 in the extraction manifest | one second after the game's last write, at power-off, at exit |
 | `firmware.bin` | the console's 256 KiB firmware flash (header, user settings, Wi-Fi settings) | at the end of each firmware write |
 | `firmware.ini` | the console's user settings, human-editable (`docs/firmware.md`) | only when asked for (`bw_firmware_write_default`); the port only reads it |
 
@@ -356,10 +360,36 @@ a message, never a dead end.
 | Linux | the XDG desktop portal's `FileChooser.OpenFile` over D-Bus, through `libdbus-1` loaded with `dlopen` (neither the build nor a machine without D-Bus needs it; the request path is predicted from the bus name and a handle token so the Response match is in place before the call), then `zenity`, then `kdialog` | written; syntax-checked against stand-in headers, not run |
 | Android | Storage Access Framework, `ACTION_OPEN_DOCUMENT` | deferred: `bw_pick_rom` says unavailable. The plan: the Java side starts the intent, takes the `content://` URI, opens it with `ContentResolver.openFileDescriptor`, and hands the detached fd to a core entry point that reads from an open `FILE *` (`fdopen`), which is the one core change it needs |
 | iOS | `UIDocumentPickerViewController` (open in place) | deferred, as Android: the picker returns a security-scoped URL; between `startAccessingSecurityScopedResource` and `stop...` its path opens with `fopen`, so no core change is needed, only the Objective-C picker beside `picker_mac.m` |
+| PS4 | Native controller menu; no SDL or system file-picker dependency | host scanner regression test and Orbis executable link pass; controller and storage access remain hardware-unverified |
 
 SDL 3's `SDL_ShowOpenFileDialog` covers Windows, macOS and Linux with one
 call; when the platform layer moves to SDL 3 it can replace the three
 desktop branches.
+
+### PS4 native installer
+
+The PS4 boot path starts the existing VideoOut and controller services before
+game-data preparation. The installer draws its own interface into the same
+double-buffered scanout surface used by the game. It does not need imported
+game artwork or a competing video device.
+
+The ROM list scans application-readable `/mnt/usb0` through `/mnt/usb7`,
+`/data/eidos/rom` and `/data/eidos/roms`, plus `rom/` and `roms/` under the
+active app data home. It walks nested directories with bounded depth and
+directory counts, keeps a deterministic bounded list, shows the actual file
+name, location, size, header game and cartridge code, and labels the header
+check as preliminary. A visible selection requires Cross confirmation before
+verification or extraction. D-pad navigation, L1/R1 paging, Square rescan,
+Circle back/cancel, and Triangle exit are supported. After Black or White is
+installed, both can remain present; the next start shows a game selector with
+an Install Another Game option.
+
+The UI can report when a USB path is missing, inaccessible, empty, unsupported,
+or fails enumeration. A path that is missing in the app sandbox cannot reveal
+whether the drive is unplugged or its mount is hidden, so the internal ROM
+folders remain available as an import route. Controller interaction, USB
+mount visibility, scan performance on large physical drives, and visual output
+have not been verified on PS4 hardware.
 
 ### When the data is missing during play
 
@@ -381,6 +411,13 @@ a move.
   half way with nothing left, installed with the test override and
   remembered, a second run "already"), free space, move and reset (and
   their refusals), `bw_setup_prepare` without a window.
+- `test_picker_ps4_scan` exercises the production PS4 scanner against isolated
+  host roots: multiple volumes, Black and White, nested and Unicode paths,
+  long names, unreadable headers, deterministic ordering, capacity truncation,
+  and cancellation. Orbis directory-record validation is compile/link
+  checked; physical USB behavior is not established by this host test.
+- `test_ps4_presentation` checks the centered top/bottom layout rectangles,
+  their 4:3 aspect ratio, ordering, and fit within 1920x1080.
 - `test_wizard` (SDL, `SDL_VIDEODRIVER=dummy`): the window driven by
   scripted events through its `script` hook, the native dialog replaced by
   its `pick` hook. An archive dropped and refused; a mouse click on

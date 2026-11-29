@@ -84,7 +84,7 @@ int eidos_ps4_input_open(EidosPs4Input *input, SceUserServiceUserId user_id)
     input->stick_dead_zone = EIDOS_PS4_DEFAULT_STICK_DEAD_ZONE;
     input->cursor_x = 128u;
     input->cursor_y = 96u;
-    input->presentation_mode = EIDOS_PS4_PRESENT_TOP;
+    input->presentation_mode = EIDOS_PS4_PRESENT_BOTH;
 
     result = scePadInit();
     if (result < 0) {

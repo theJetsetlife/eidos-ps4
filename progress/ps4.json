@@ -1,5 +1,5 @@
 {
-  "date": "2026-11-28",
+  "date": "2026-11-29",
   "eidos_upstream": "6d8a7a95c4c199828ae059dba51f882fa8388703",
   "aletheia": "995615a30f1b1d47109d435a7cb355983ec32e18",
   "milestones": [
@@ -107,18 +107,27 @@
       "subsystem": "ROM install",
       "acceptance": "Choose a user ROM from USB and relaunch from installed data",
       "status": "blocked-hardware",
-      "commit": "18eddf7",
-      "evidence": "Console sandbox cannot access mounted USB volumes; internal ROM import works.",
-      "remaining": "USB selection remains a product requirement without a verified supported access route."
+      "commit": "56294ee (installer implementation in working tree)",
+      "evidence": "A native controller installer now scans bounded USB and internal roots, supports Black/White selection and repeat installation, and passes the host-injected scanner regression. The earlier hardware log reported inaccessible USB mounts; the new route has no physical-console evidence.",
+      "remaining": "Verify mount visibility, controller import flow, and extraction from a user-supplied ROM on PS4."
+    },
+    {
+      "id": "presentation-layout",
+      "subsystem": "PS4 dual-screen presentation",
+      "acceptance": "Default to vertically stacked top and bottom DS screens at 4:3 per screen",
+      "status": "verified-host-layout",
+      "commit": "56294ee (presentation change in working tree)",
+      "evidence": "Default is both screens stacked at 720x540 each, centered in 1920x1080; the PSSL composite and native game target share the layout helper. The host geometry test passes and the Orbis shader/executable compile/link; no physical visual capture.",
+      "remaining": "Check physical output, safe areas, touch alignment, and visual usability on an authorized PS4."
     },
     {
       "id": "save",
       "subsystem": "saves",
       "acceptance": "Write, restart and load each game independently",
       "status": "unverified",
-      "commit": "9cbb01b",
-      "evidence": "Host tests cover save adapters; hardware log reports file-sync errno 9 and no verified reload. The log identifies IRAO/White map while writing pokeblack.sav.tmp; mapping semantics remain under review.",
-      "remaining": "Trace game identity to save path and descriptor ownership, fix the sync failure at its contract boundary, then verify isolated save/reload without modifying primary saves."
+      "commit": "56294ee (save fix in working tree)",
+      "evidence": "The prior hardware log identifies IRAO/White while writing pokeblack.sav.tmp. Game identity now comes from the known ROM SHA in the extraction manifest with header agreement; slot 1 routes to pokewhite.sav for White. Legacy pokeblack.sav is copied without removal or overwrite when safe. Host save/profile tests pass, and host plus selected-overlay Orbis eidos_boot links succeed with clean Aletheia pin and SDK 12.508.041. No package or hardware test.",
+      "remaining": "Verify White and Black write/restart/load independently with disposable save copies; confirm SaveData mount and sync durability without touching primary saves."
     },
     {
       "id": "console",

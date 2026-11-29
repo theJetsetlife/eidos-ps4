@@ -1,5 +1,89 @@
 # PS4 engineering log
 
+## 2026-11-29 — Black/White install, save, and vertical presentation milestone
+
+The user asked for simultaneous Black and White installs, a native PS4 import
+flow, the supplied package icon, and a default vertical DS display. The
+controller installer now presents installed versions, offers Install Another
+Game, scans bounded USB/internal roots, shows preliminary header and storage
+information, and confirms before extraction. It retains rescan, cancel,
+recovery, and explicit exit paths. Storage diagnostics distinguish visible
+root failures while explaining that a sandbox-hidden USB mount cannot be
+distinguished from an unplugged device. Extraction recovery preserves a
+recognized previous output after an interrupted publish and validates staged
+core files before replacing an install.
+
+Game identity for supported dumps is derived from the known SHA recorded in
+the extraction manifest and checked against `header.bin`. Slot 1 now uses
+`pokeblack.sav` for Black and `pokewhite.sav` for White through the ARM7
+backup chip, save slots, per-save mod state, profile import/tidying, handoff,
+restart, and launcher reads. White can copy the legacy Black-named slot to
+its new name only when the destination is absent; the old file is retained.
+Black tidying does not treat a White-only filename as Black slot 1.
+
+Both-screen PS4 presentation defaults to a centered 720x540 top screen above
+a centered 720x540 bottom screen in 1920x1080 scanout. Each screen remains
+4:3; touchpad cycling to top-only and bottom-only modes remains available.
+The composite shader and native game target use the same layout helper, and
+the bottom-screen touch cursor follows the bottom image. `assets/icon.png`
+is now the game-package default and both FPKG and official packaging convert
+it to `sce_sys/icon0.png` at 512x512.
+
+Validation on the working tree based on Eidos `56294ee`:
+
+- Eight focused host CTests pass: `test_extract` (synthetic ROM),
+  `test_picker_ps4_scan` (injected temporary roots), `test_ps4_presentation`,
+  `test_save_games`, `test_save_tidy`, `test_dataroot`, `test_profiles`, and
+  `test_mod_savedata`.
+- Host `eidos_boot` links with the full 976-source overlay graph.
+- Official SDK 12.508.041 compiles the updated PSSL composite shader and links
+  `eidos_boot.elf` with the configured seven-overlay audit set. The latest
+  ELF SHA-256 is
+  `1dd1854f17d946c98752546974d43579d8e60a4ad91b99589f1b9aae9eece10c`.
+  Aletheia is clean at required pin
+  `995615a30f1b1d47109d435a7cb355983ec32e18`.
+- The Rust launcher unit test is unrun because Cargo is absent. No private
+  White ROM was supplied to `test_extract_rom`; no installer, save, or visual
+  behavior was run on hardware. The Orbis link and host geometry test do not
+  prove physical presentation or save durability.
+- The user authorized one FPKG after the complete source/regression audit,
+  destined for `/home/majorxghost/Documents/eidos-release/`, then deferred
+  further package builds. No package has been built in this checkpoint.
+
+## 2026-11-29 — Route White save files by extracted ROM identity
+
+The supplied PS4 log associates the IRAO/White game with writes to
+`pokeblack.sav.tmp`. The shared slot-1 path had been hard-coded to that name,
+so White was writing to the Black-named file. Added the known White ROM SHA-1
+to the existing accepted-dump table and a SHA-to-game lookup. The extraction
+manifest already stores the full accepted or padded SHA; `bw_setup_game_of`
+now derives the version from that record and requires the saved cartridge
+header code to agree before returning it. Legacy or unverified manifests
+continue to resolve from their header code.
+
+The selected game now names slot 1 consistently through the ARM7 backup
+chip, save slots, per-save mod state, handoff/restart save operations, profile
+import, launcher reads and save tidying. White startup can copy the historical
+`pokeblack.sav` into `pokewhite.sav` using a temporary file and no-replace
+move; the old file is retained and an existing White file is never replaced.
+When saved setup state identifies Black as the previously played game, the
+automatic copy is suppressed to avoid assigning the Black save to White.
+
+Five focused host tests (`test_save_games`, `test_save_tidy`, `test_profiles`,
+`test_extract`, `test_dataroot`) passed before the final no-save-directory
+no-op guard. After that guard and the PS4 compile-guard fix, both the host
+`eidos_boot` and official Orbis `eidos_boot.elf` targets compiled and linked.
+The Orbis build used SDK 12.508.041 and clean Aletheia
+`995615a30f1b1d47109d435a7cb355983ec32e18`; its ELF SHA-256 is
+`53bc0d41f92a967053b6f1ce37b16f22c7ab1b9372126903c5a211d56a6fa86a`.
+The Eidos tree is uncommitted at base `56294ee`; no package, console run, or
+save/reload hardware test was made. The historical storage sync and SaveData
+mount failures remain open, as does durable White/Black reload acceptance.
+
+The user also supplied `/home/majorxghost/Desktop/PKG-FIX.txt`, which
+supersedes the previous installer rework deferral. Next work begins with its
+bounded source audit; its package prohibition remains in force.
+
 ## 2026-11-28 — Native LP64 battle UI layout audit in progress
 
 At Eidos base `43ade280805fb1e0cf7b03bf7d07aa2c6d88c0e7`, source inspection
@@ -2088,7 +2172,8 @@ sampled by the upstream 2D layer stack at the displayed resolution. The
 other screen still uses the CPU reference. A verified same-layout UNORM view
 of the scanout buffer avoids applying an extra sRGB transfer to the 2D
 shader's already-encoded output. The bottom-screen touch marker remains on
-that screen. The 2D pass supports single-screen and side-by-side layouts.
+that screen. The 2D pass supports single-screen and vertically stacked
+top/bottom layouts, with each screen scaled at 4:3.
 
 Fixed two earlier GNMX issues while tracing the path: both vertex shaders
 already map clip Z to 0..W, so their viewport now uses scale 1, offset 0;

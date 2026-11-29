@@ -18,7 +18,20 @@ static struct {
     int  set;                       /* bw_set_save_dir was given a path    */
     char dir[BW_SAVE_PATH_MAX];     /* what it was given                    */
     char resolved[BW_SAVE_PATH_MAX];
+    BwSaveGame game;                /* defaults to the historical Black    */
 } g_save;
+
+void bw_save_set_game(BwSaveGame game)
+{
+    if (game == BW_SAVE_GAME_BLACK || game == BW_SAVE_GAME_WHITE) {
+        g_save.game = game;
+    }
+}
+
+const char *bw_save_slot1_name(void)
+{
+    return g_save.game == BW_SAVE_GAME_WHITE ? "pokewhite.sav" : "pokeblack.sav";
+}
 
 void bw_set_save_dir(const char *path)
 {
@@ -58,6 +71,90 @@ int bw_save_path(char *out, size_t out_size, const char *name)
     out[ld] = '/';
     memcpy(out + ld + 1, name, ln + 1);
     return 0;
+}
+
+int bw_save_migrate_legacy_white(void)
+{
+    char from[BW_SAVE_PATH_MAX], to[BW_SAVE_PATH_MAX];
+    char tmp[BW_SAVE_PATH_MAX + 32], tmp_write[BW_SAVE_PATH_MAX + 40];
+    FILE *in, *probe;
+    long length;
+    u8 *data;
+    size_t got;
+    int tmp_n, tmp_write_n, moved;
+
+    if (g_save.game != BW_SAVE_GAME_WHITE) {
+        return 0;
+    }
+    if (bw_save_dir()[0] == '\0') {
+        return 0;                   /* no persistent save folder in this run */
+    }
+    if (bw_save_path(from, sizeof from, "pokeblack.sav") != 0
+        || bw_save_path(to, sizeof to, "pokewhite.sav") != 0) {
+        return -1;
+    }
+    probe = fopen(to, "rb");
+    if (probe != NULL) {
+        fclose(probe);
+        return 0;
+    }
+    in = fopen(from, "rb");
+    if (in == NULL) {
+        return 0;
+    }
+    if (fseek(in, 0, SEEK_END) != 0 || (length = ftell(in)) <= 0
+        || (unsigned long)length > 16u * 1024u * 1024u
+        || fseek(in, 0, SEEK_SET) != 0) {
+        fclose(in);
+        return -1;
+    }
+    data = (u8 *)malloc((size_t)length);
+    if (data == NULL) {
+        fclose(in);
+        return -1;
+    }
+    got = fread(data, 1, (size_t)length, in);
+    {
+        int bad = ferror(in) || got != (size_t)length;
+
+        if (fclose(in) != 0) {
+            bad = 1;
+        }
+        if (bad) {
+            free(data);
+            return -1;
+        }
+    }
+    tmp_n = snprintf(tmp, sizeof tmp, "%s.migrate.tmp", to);
+    if (tmp_n < 0 || (size_t)tmp_n >= sizeof tmp) {
+        free(data);
+        return -1;
+    }
+    tmp_write_n = snprintf(tmp_write, sizeof tmp_write, "%s.tmp", tmp);
+    if (tmp_write_n < 0 || (size_t)tmp_write_n >= sizeof tmp_write) {
+        free(data);
+        return -1;
+    }
+    probe = fopen(tmp, "rb");
+    if (probe != NULL) {
+        fclose(probe);
+        free(data);
+        return -1;
+    }
+    probe = fopen(tmp_write, "rb");
+    if (probe != NULL) {
+        fclose(probe);
+        free(data);
+        return -1;
+    }
+    if (bw_save_write_atomic(tmp, data, (u32)length) != 0) {
+        free(data);
+        return -1;
+    }
+    free(data);
+    moved = bw_plat_move_new(tmp, to);
+    (void)remove(tmp);
+    return moved == 0 ? 1 : moved == 1 ? 0 : -1;
 }
 
 long bw_save_read(const char *path, u8 *buf, u32 size)

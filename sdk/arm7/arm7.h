@@ -17,7 +17,7 @@
  *   ctrdg.c  Slot-2 cartridge (tag 13)
  *   card.c   Slot-1 card pull-out (tag 14)
  *   fs.c     Slot-1 backup commands (tag 11, PXI_FIFO_TAG_FS) and the
- *            backup chip, the game's save in <save dir>/pokeblack.sav
+ *            backup chip, the game's save in <save dir>/<version-specific slot 1 file>
  *   nvram.c  the firmware flash (tag 4), <save dir>/firmware.bin
  *   mic.c    the microphone (tag 9): registered, silent, no streaming
  *   snd.c    sound command lists (tag 7): the transport, sdk/arm7/snd.h
@@ -175,7 +175,8 @@ u32 bw_arm7_fs_last_request(void);
 void bw_arm7_fs_bind(void *cmd_block, void *cache_buf, u32 cache_size);
 u32  bw_arm7_fs_init_word(void);
 
-/* The save file: NULL = <save dir>/pokeblack.sav (sdk/save.h).  Changing it
+/* The save file: NULL = <save dir>/<version-specific slot 1 name>
+ * (pokeblack.sav or pokewhite.sav, sdk/save.h).  Changing it
  * writes out a changed image first and makes the next IDENTIFY load anew. */
 void bw_arm7_backup_set_path(const char *path);
 /* Seconds without a modifying request before the file is written (default

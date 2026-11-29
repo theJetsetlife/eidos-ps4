@@ -154,6 +154,8 @@ static void say(char *note, size_t n, const char *fmt, ...)
     }
 }
 
+static int exists(const char *saves, const char *rel);
+
 static int join(char *out, size_t n, const char *dir, const char *name)
 {
     int w = snprintf(out, n, "%s/%s", dir, name);
@@ -161,12 +163,28 @@ static int join(char *out, size_t n, const char *dir, const char *name)
     return (w < 0 || (size_t)w >= n) ? -1 : 0;
 }
 
-/* A slot's file, relative to the folder: slot 1 is pokeblack.sav, slot n
+/* White's first save may still have Black's historical filename.  Treat it
+ * as White slot 1 only when the selected White filename is absent. */
+static const char *slot1_rel(const char *saves)
+{
+    const char *selected = bw_save_slot1_name();
+
+    if (exists(saves, selected)) {
+        return selected;
+    }
+    if (strcmp(selected, "pokewhite.sav") == 0
+        && exists(saves, "pokeblack.sav")) {
+        return "pokeblack.sav";
+    }
+    return selected;
+}
+
+/* A slot's file, relative to the folder: slot 1 is version-specific, slot n
  * slots/save<n>.sav (save_slots.c). */
-static void slot_rel(int n, char *out, size_t size)
+static void slot_rel(const char *saves, int n, char *out, size_t size)
 {
     if (n == 1) {
-        snprintf(out, size, "pokeblack.sav");
+        snprintf(out, size, "%s", slot1_rel(saves));
     } else {
         snprintf(out, size, "slots/save%d.sav", n);
     }
@@ -463,9 +481,9 @@ int bw_save_state_name(const char *rel, char *out, size_t size)
  *
  * Until the saves named their files, every save used "pokeblack": such a
  * file goes to the save it was written with, when that is one save other
- * than pokeblack.sav (its header's save_check is that save's checksum,
- * the layer's rule: the CRC-32 of the chip's 512 KB with the save's bytes
- * first).  A file of no other save stays pokeblack.sav's.
+ * than the matching slot-1 save (its header's save_check is that save's
+ * checksum, the layer's rule: the CRC-32 of the chip's 512 KB with the
+ * save's bytes first).  A file of no other save stays with slot 1.
  */
 typedef struct StateFile {
     char ns[72], name[128];
@@ -683,7 +701,7 @@ static int plan_state_files(const char *saves, Plan *p, const Ints *solo, const 
                 char rel[96];
 
                 if (k < solo->n) {
-                    slot_rel(solo->v[k], rel, sizeof rel);
+                    slot_rel(saves, solo->v[k], rel, sizeof rel);
                 } else {
                     snprintf(rel, sizeof rel, "games/game%d.sav", pool->v[k - solo->n]);
                 }
@@ -696,11 +714,13 @@ static int plan_state_files(const char *saves, Plan *p, const Ints *solo, const 
                 found = k;
             }
         }
-        if (found < 0 || many > 0 || (found < solo->n && solo->v[found] == 1)) {
-            continue;           /* pokeblack.sav's, or no single save's: it stays */
+        if (found < 0 || many > 0
+            || (found < solo->n && solo->v[found] == 1
+                && strcmp(slot1_rel(saves), "pokeblack.sav") == 0)) {
+            continue;           /* Black's old name, or no single save's: it stays */
         }
         if (found < solo->n) {
-            slot_rel(solo->v[found], from, sizeof from);
+            slot_rel(saves, solo->v[found], from, sizeof from);
         } else {
             snprintf(from, sizeof from, "games/game%d.sav", pool->v[found - solo->n]);
         }
@@ -781,7 +801,7 @@ static int make_plan(const char *saves, Plan *p)
             i--;
         }
     }
-    if (exists(saves, "pokeblack.sav")) {
+    if (exists(saves, slot1_rel(saves))) {
         (void)ints_add(&solo, 1);
     }
     qsort(solo.v, (size_t)solo.n, sizeof *solo.v, cmp_int);
@@ -810,7 +830,7 @@ static int make_plan(const char *saves, Plan *p)
             continue;                   /* its save is not there: the line goes */
         }
         k_next++;
-        slot_rel(n, rel, sizeof rel);
+        slot_rel(saves, n, rel, sizeof rel);
         snprintf(to, sizeof to, "games/game%d.sav", k_next);
         snprintf(line, sizeof line, "%d%s", k_next, old[i].rest);
         if (plan_move(p, rel, to) != 0 || plan_games_line(p, line) != 0 || ints_add(&gone, n) != 0) {
@@ -834,7 +854,7 @@ static int make_plan(const char *saves, Plan *p)
         if (ints_has(&gone, n)) {
             continue;
         }
-        slot_rel(n, rel, sizeof rel);
+        slot_rel(saves, n, rel, sizeof rel);
         if (join(abs_path, sizeof abs_path, saves, rel) != 0) {
             goto fail;
         }
@@ -854,7 +874,7 @@ static int make_plan(const char *saves, Plan *p)
         int n = keep.v[i], t = i + 1;
         long mt;
 
-        slot_rel(n, rel, sizeof rel);
+        slot_rel(saves, n, rel, sizeof rel);
         mt = mtime_of(saves, rel);
         if (mt > newest_t) {
             newest_t = mt;
@@ -866,7 +886,7 @@ static int make_plan(const char *saves, Plan *p)
         if (t == n) {
             continue;
         }
-        slot_rel(t, to, sizeof to);
+        slot_rel(saves, t, to, sizeof to);
         if (plan_move(p, rel, to) != 0) {
             goto fail;
         }
@@ -1166,6 +1186,50 @@ static int tidy_locked(const char *saves, char *note, size_t note_size)
     return 1;
 }
 
+/* The launcher's tidy command has no running game to provide the version.
+ * Its folder already identifies the launcher profile: .../Black/saves or
+ * .../White/saves. */
+static void select_profile_game(const char *saves)
+{
+    char path[PATH_MAX_LEN];
+    char *last, *parent;
+
+    if (strlen(saves) >= sizeof path) {
+        return;
+    }
+    strcpy(path, saves);
+    last = path + strlen(path);
+    while (last > path && (last[-1] == '/' || last[-1] == '\\')) {
+        *--last = '\0';
+    }
+    last = strrchr(path, '/');
+    {
+        char *back = strrchr(path, '\\');
+        if (last == NULL || (back != NULL && back > last)) {
+            last = back;
+        }
+    }
+    if (last == NULL || strcmp(last + 1, "saves") != 0) {
+        return;
+    }
+    *last = '\0';
+    parent = strrchr(path, '/');
+    {
+        char *back = strrchr(path, '\\');
+        if (parent == NULL || (back != NULL && back > parent)) {
+            parent = back;
+        }
+    }
+    if (parent == NULL) {
+        return;
+    }
+    if (strcmp(parent + 1, "White") == 0) {
+        bw_save_set_game(BW_SAVE_GAME_WHITE);
+    } else if (strcmp(parent + 1, "Black") == 0) {
+        bw_save_set_game(BW_SAVE_GAME_BLACK);
+    }
+}
+
 int bw_saves_tidy(const char *saves, char *note, size_t note_size)
 {
     void *lock;
@@ -1181,6 +1245,7 @@ int bw_saves_tidy(const char *saves, char *note, size_t note_size)
     if (lock == NULL) {
         return 0;
     }
+    select_profile_game(saves);
     r = tidy_locked(saves, note, note_size);
     bw_plat_unlock_folder(lock);
     return r;

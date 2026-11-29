@@ -116,6 +116,7 @@ extern void bw_text_from_apply(void);    /* sdk/text_from.c */
 #include "log_ps4.h"
 #include "picker.h"
 #include "video_ps4.h"
+#include "installer_ui_ps4.h"
 #include "g2d_gpu.h"
 #include "setup.h"
 #include <stdbool.h>
@@ -225,6 +226,7 @@ static void boot_ps4_log_memory(const char *when)
 
 static int g_ps4_save_path_ready;
 static int g_ps4_data_path_ready;
+static int g_ps4_legacy_save_black;
 static char g_ps4_storage_error[160];
 static int g_ps4_background;
 static int g_ps4_system_service_warning_reported;
@@ -1167,37 +1169,6 @@ static void boot_ps4_services_stop(void)
     }
 }
 
-static int boot_ps4_import_progress(void *ctx, u32 done, u32 total,
-                                    const char *what)
-{
-    int *last = (int *)ctx;
-    int pct = total != 0u ? (int)((u64)done * 100u / total) : 100;
-
-    if (g_ps4_input_ready) {
-        u32 buttons = 0;
-        int result = eidos_ps4_input_poll(&g_ps4_input, &buttons);
-        if (result < 0) {
-            eidos_ps4_input_close(&g_ps4_input);
-            g_ps4_input_ready = 0;
-            fprintf(stderr, "\nPS4: controller disconnected; import continues.\n");
-        } else if ((buttons & BW_KEY_B) != 0u) {
-            fprintf(stderr, "\nPS4 ROM import cancelled with Circle.\n");
-            return 1;
-        }
-    }
-
-    if (pct != *last) {
-        fprintf(stderr, "\rPS4 ROM import: %s %3d%%",
-                strcmp(what, "hashing") == 0 ? "checking" : "extracting", pct);
-        if (pct >= 100) {
-            fputc('\n', stderr);
-        }
-        fflush(stderr);
-        *last = pct;
-    }
-    return 0;
-}
-
 /* Leave the way a PS4 application does.  The system reports a non-zero exit
  * status as an application crash (a core dump and the error screen), so the
  * process ends with 0 and the real status goes to the log.  (SDK 12.508:
@@ -1275,73 +1246,32 @@ static void boot_ps4_report_setup_error(const char *message)
 static int boot_ps4_prepare_game_data(const BwSetupRequest *request,
                                       char *data_dir, size_t data_dir_size)
 {
-    char extract_dir[BW_SETUP_PATH_MAX];
+    char home[BW_SETUP_PATH_MAX];
     char rom_dir[BW_SETUP_PATH_MAX];
-    char default_rom[BW_SETUP_PATH_MAX];
-    char why[512];
-    char message[1024];
-    const char *rom = request != NULL ? request->rom : NULL;
-    int last_progress = -1;
-    int written;
+    char roms_dir[BW_SETUP_PATH_MAX];
+    int result;
 
     if (!g_ps4_data_path_ready) {
         boot_ps4_report_setup_error(g_ps4_storage_error);
         return -1;
     }
-    written = snprintf(extract_dir, sizeof(extract_dir), "%s/extract",
-                       g_ps4_data_path);
-    if (written < 0 || (size_t)written >= sizeof(extract_dir)) {
-        return -1;
-    }
-    written = snprintf(rom_dir, sizeof(rom_dir), "%s/roms", g_ps4_data_path);
-    if (written < 0 || (size_t)written >= sizeof(rom_dir) ||
-        bw_mkdirs_utf8(g_ps4_data_path) != 0 ||
-        bw_mkdirs_utf8(rom_dir) != 0 || bw_mkdirs_utf8(extract_dir) != 0) {
+    if (!g_ps4_video_ready || !g_ps4_input_ready ||
+        bw_setup_home(home, sizeof(home)) != 0 ||
+        snprintf(rom_dir, sizeof(rom_dir), "%s/rom", home) >= (int)sizeof(rom_dir) ||
+        snprintf(roms_dir, sizeof(roms_dir), "%s/roms", home) >= (int)sizeof(roms_dir) ||
+        bw_mkdirs_utf8(home) != 0 || bw_mkdirs_utf8(rom_dir) != 0 ||
+        bw_mkdirs_utf8(roms_dir) != 0) {
         boot_ps4_report_setup_error("Eidos could not prepare its ROM import folder.");
         return -1;
     }
-
-    if (bw_setup_check(extract_dir, 0, why, sizeof(why)) == BW_ROOT_OK) {
-        written = snprintf(data_dir, data_dir_size, "%s/data", extract_dir);
-        return written >= 0 && (size_t)written < data_dir_size ? 0 : -1;
+    boot_ps4_log_memory("before native ROM discovery");
+    result = eidos_ps4_installer_run(g_ps4_video, &g_ps4_input, request,
+                                     data_dir, data_dir_size);
+    if (result < 0) {
+        fprintf(stderr, "PS4 installer could not initialize or continue.\n");
+        eidos_ps4_log_export();
     }
-
-    if (rom == NULL || rom[0] == '\0') {
-        written = snprintf(default_rom, sizeof(default_rom),
-                           "%s/pokemon.nds", rom_dir);
-        if (written < 0 || (size_t)written >= sizeof(default_rom)) {
-            return -1;
-        }
-        if (bw_path_kind_utf8(default_rom) == BW_PATH_FILE) {
-            rom = default_rom;
-        }
-    }
-    if (rom == NULL || rom[0] == '\0') {
-        int choice = bw_pick_rom(NULL, "Choose a ROM", default_rom, sizeof(default_rom));
-        if (choice != BW_PICK_OK) {
-            boot_ps4_report_setup_error(choice == BW_PICK_CANCELLED ?
-                "ROM installation cancelled." : default_rom);
-            return -1;
-        }
-        rom = default_rom;
-    }
-
-    boot_ps4_log_memory("before the ROM import");
-    printf("PS4: importing user-provided ROM into application storage.\n");
-    if (bw_setup_install(rom, extract_dir, 0, 1, boot_ps4_import_progress,
-                         &last_progress, NULL, message, sizeof(message)) != 0) {
-        boot_ps4_report_setup_error(message);
-        return -1;
-    }
-    written = snprintf(data_dir, data_dir_size, "%s/data", extract_dir);
-    if (written < 0 || (size_t)written >= data_dir_size) {
-        return -1;
-    }
-    if (bw_setup_check(extract_dir, 0, why, sizeof(why)) != BW_ROOT_OK) {
-        fprintf(stderr, "PS4 ROM import produced unusable data: %s\n", why);
-        return -1;
-    }
-    return 0;
+    return result;
 }
 
 static void boot_ps4_video_failure(const char *stage, int result)
@@ -1536,8 +1466,11 @@ static void boot_render_ps4(void *user, u8 *top, u8 *bottom)
         } else {
             EidosPs4TextureUploadStats upload;
             unsigned long long start;
-            const u32 width = g_ps4_input.presentation_mode == EIDOS_PS4_PRESENT_BOTH ? 768u : 1440u;
-            const u32 height = g_ps4_input.presentation_mode == EIDOS_PS4_PRESENT_BOTH ? 576u : 1080u;
+            const EidosPs4PresentationRect screen_rect =
+                eidos_ps4_presentation_rect(g_ps4_input.presentation_mode,
+                                           (uint8_t)frame->screen);
+            const u32 width = screen_rect.width;
+            const u32 height = screen_rect.height;
             if (frame->l3_on) {
                 start = eidos_prof_begin();
                 result = eidos_ps4_video_record_game_frame(g_ps4_video, snapshot, width, height, &upload);
@@ -4512,6 +4445,54 @@ static unsigned g_preview_move;     /* --preview-move <id>                    */
 static unsigned g_preview_a = 25;   /* --preview-species <attacker> <defender> */
 static unsigned g_preview_b = 504;  /* (Pikachu on Patrat when not given)     */
 static int g_standalone;
+
+#if EIDOS_BOOT_SDL || EIDOS_BOOT_PS4
+/* Slot 1 is named for the known cartridge selected from its extraction
+ * manifest.  Copy the old generic name only after the extracted game's
+ * identity is known; keep the source file intact. */
+static void boot_save_game_select(int game, int migrate_legacy)
+{
+    int migrated;
+
+    if (game != BW_GAME_BLACK && game != BW_GAME_WHITE) {
+        return;
+    }
+    bw_save_set_game(game == BW_GAME_WHITE ? BW_SAVE_GAME_WHITE : BW_SAVE_GAME_BLACK);
+    if (game != BW_GAME_WHITE || !migrate_legacy) {
+        return;
+    }
+    migrated = bw_save_migrate_legacy_white();
+    if (migrated > 0) {
+        fprintf(stderr, "eidos: copied the legacy slot-1 save to pokewhite.sav; "
+                        "pokeblack.sav was kept\n");
+    } else if (migrated < 0) {
+        fprintf(stderr, "eidos: the legacy slot-1 save could not be copied; "
+                        "pokeblack.sav was kept\n");
+    }
+}
+
+static int boot_save_legacy_belongs_to_black(void)
+{
+    BwSetupConfig config;
+    char fallback[BW_SETUP_PATH_MAX];
+
+    if (bw_setup_config_load(&config) == 0) {
+        if (config.played[0] != '\0') {
+            BwGame played = bw_setup_game_of(config.played, NULL);
+            if (played == BW_GAME_BLACK) return 1;
+            if (played == BW_GAME_WHITE) return 0;
+        }
+        if (config.data_root[0] != '\0') {
+            BwGame current = bw_setup_game_of(config.data_root, NULL);
+            if (current == BW_GAME_BLACK) return 1;
+            if (current == BW_GAME_WHITE) return 0;
+        }
+    }
+    return bw_setup_default_extract(fallback, sizeof(fallback)) == 0 &&
+           bw_setup_game_of(fallback, NULL) == BW_GAME_BLACK;
+}
+#endif
+
 #if EIDOS_BOOT_SDL
 static int g_profiles;              /* the run plays from the two game profiles */
 static int g_profile_game;          /* BW_GAME_*: the profile in use; 0 none yet */
@@ -4701,6 +4682,7 @@ static void boot_profile_first(int argc, char **argv)
         game = bw_setup_game_of(r.extract_dir, NULL);
     }
     boot_profile_use(game);
+    boot_save_game_select(game, 0);  /* profile/preview paths; SHA is resolved later */
 }
 
 /* ------------------------------------------------------------------ */
@@ -4716,8 +4698,15 @@ static int g_other_state;           /* eidos_boot_other_game's answer */
 static void boot_game_note(int game)
 {
     char dir[BW_SETUP_PATH_MAX];
+    int previous_game = g_game_now;
+    int migrate_legacy = previous_game != BW_GAME_BLACK;
 
+    if (previous_game == BW_GAME_UNKNOWN && game == BW_GAME_WHITE &&
+        boot_save_legacy_belongs_to_black()) {
+        migrate_legacy = 0;
+    }
     g_game_now = game;
+    boot_save_game_select(game, migrate_legacy);
     g_other_state = 0;
     if (g_profiles && (game == BW_GAME_BLACK || game == BW_GAME_WHITE)) {
         g_other_state = bw_setup_find_game(game == BW_GAME_WHITE ? BW_GAME_BLACK : BW_GAME_WHITE,
@@ -5009,10 +4998,10 @@ static void boot_preview_setup(void)
     snprintf(dir, sizeof dir, "%s/eidos-preview", tmp);
     snprintf(to, sizeof to, "%s/saves", dir);
     (void)bw_plat_mkdirs(to);
-    snprintf(to, sizeof to, "%s/saves/pokeblack.sav", dir);
+    snprintf(to, sizeof to, "%s/saves/%s", dir, bw_save_slot1_name());
     for (n = 1; saves != NULL && n <= 64 && !found; n++) {
         if (n == 1) {
-            snprintf(from, sizeof from, "%s/pokeblack.sav", saves);
+            snprintf(from, sizeof from, "%s/%s", saves, bw_save_slot1_name());
         } else {
             snprintf(from, sizeof from, "%s/slots/save%d.sav", saves, n);
         }
@@ -5106,11 +5095,11 @@ static void boot_test_saves_setup(void)
             fprintf(stderr, "eidos: --test-saves: cannot make %s\n", to_saves);
             exit(2);
         }
-        snprintf(to, sizeof to, "%s/pokeblack.sav", to_saves);
+        snprintf(to, sizeof to, "%s/%s", to_saves, bw_save_slot1_name());
         for (n = 1; saves != NULL && n <= 64; n++) {
             if (n == 1) {
-                snprintf(from, sizeof from, "%s/pokeblack.sav", saves);
-                snprintf(name, sizeof name, "pokeblack");
+                snprintf(from, sizeof from, "%s/%s", saves, bw_save_slot1_name());
+                (void)bw_save_state_name(bw_save_slot1_name(), name, sizeof name);
             } else {
                 snprintf(from, sizeof from, "%s/slots/save%d.sav", saves, n);
                 snprintf(name, sizeof name, "slots-save%d", n);
@@ -5361,9 +5350,8 @@ int main(int argc, char **argv)
      * average and worst milliseconds of each phase, the software 3D
      * rasteriser among them. */
     eidos_prof_enable(600u);
-    /* The launch screen (sce_sys/pic1.png) stays over everything until the
-     * application hides it; the ROM picker and the error messages are
-     * system dialogs, which would otherwise wait behind it unseen. */
+    /* Hide the package launch artwork before initializing the native
+     * installer surface. */
     {
         int hide = sceSystemServiceHideSplashScreen();
         if (hide < 0) {
@@ -5604,6 +5592,11 @@ int main(int argc, char **argv)
         boot_ps4_exit(2);
     }
     boot_ps4_storage_start();
+    if (g_ps4_data_path_ready) {
+        /* Capture the old selected version before an import updates `played`. */
+        g_ps4_legacy_save_black = boot_save_legacy_belongs_to_black();
+    }
+    boot_ps4_devices_start();
     if (setup.data_root != NULL && setup.data_root[0] != '\0') {
         data_root = setup.data_root;
     }
@@ -5657,7 +5650,6 @@ int main(int argc, char **argv)
             bw_setup_split(setup_data, ex, sizeof ex, dd, sizeof dd);
             game = bw_setup_game_of(ex, code);
             boot_profile_use(game);
-            boot_game_note(game);
             fprintf(stderr, "eidos: Pokemon %s (%s) from %s; saves in %s%s\n",
                     game != BW_GAME_UNKNOWN ? bw_setup_game_title((BwGame)game) : "Black or White",
                     code[0] != '\0' ? code : "no header", ex, bw_save_dir(),
@@ -5668,21 +5660,39 @@ int main(int argc, char **argv)
 #if EIDOS_BOOT_PS4 && EIDOS_BOOT
     if (data_root == NULL || data_root[0] == '\0') {
         static char ps4_data_dir[BW_SETUP_PATH_MAX];
-        if (boot_ps4_prepare_game_data(&setup, ps4_data_dir,
-                                       sizeof(ps4_data_dir)) != 0) {
+        int installer_result = boot_ps4_prepare_game_data(
+            &setup, ps4_data_dir, sizeof(ps4_data_dir));
+        if (installer_result != 0) {
+            if (installer_result < 0) {
+                boot_ps4_report_setup_error(
+                    "The native installer could not start. Check EIDOS_LOG.txt and storage access.");
+            }
             boot_ps4_services_stop();
-            boot_ps4_exit(1);
+            boot_ps4_exit(installer_result < 0 ? 1 : 0);
         }
         data_root = ps4_data_dir;
     }
 #endif
     if (data_root[0] != '\0') {
         bw_set_data_root(data_root);
+#if EIDOS_BOOT_SDL || (EIDOS_BOOT_PS4 && EIDOS_BOOT)
+        {
+            int game = bw_setup_game_of(data_root, NULL);
+
+            if (game == BW_GAME_BLACK || game == BW_GAME_WHITE) {
+#if EIDOS_BOOT_SDL
+                boot_game_note(game);
+#else
+                int migrate_legacy = !g_ps4_legacy_save_black;
+                boot_save_game_select(game, migrate_legacy);
+#endif
+            }
+        }
+#endif
     }
 
 #if EIDOS_BOOT
 #if EIDOS_BOOT_PS4
-    boot_ps4_devices_start();
     {
         int result = run_boot((u64)frames, window, (unsigned)watchdog);
         boot_ps4_services_stop();

@@ -397,6 +397,30 @@ int main(int argc, char **argv)
                     && strcmp(name, "games-game3") == 0, 1);
     }
 
+    printf("White slot 1 keeps its filename and receives legacy per-save state\n");
+    (void)bw_plat_remove_tree(T_DIR);
+    (void)bw_plat_mkdirs(T_DIR);
+    bw_save_set_game(BW_SAVE_GAME_WHITE);
+    put_file("pokeblack.sav", SAVE, "black");
+    put_file("pokewhite.sav", SAVE, "white");
+    put_state("mods/arkh/pokeblack.bin", save_check_of(SAVE, "white"), "legacy White state");
+    BW_CHECK_EQ("White tidy moves the old state name", bw_saves_tidy(T_DIR, note, sizeof note), 1);
+    BW_CHECK_EQ("Black slot 1 is retained", is_file("pokeblack.sav", SAVE, "black"), 1);
+    BW_CHECK_EQ("White slot 1 is retained", is_file("pokewhite.sav", SAVE, "white"), 1);
+    BW_CHECK_EQ("legacy White state follows White", state_is("mods/arkh/pokewhite.bin", "legacy White state"), 1);
+    BW_CHECK_EQ("old shared state name is gone", gone("mods/arkh/pokeblack.bin"), 1);
+    bw_save_set_game(BW_SAVE_GAME_BLACK);
+
+    printf("Black tidy does not treat a White-only slot as Black slot 1\n");
+    (void)bw_plat_remove_tree(T_DIR);
+    (void)bw_plat_mkdirs(T_DIR);
+    BW_REQUIRE("White-only file", put_file("pokewhite.sav", SAVE, "white") == 0);
+    BW_REQUIRE("Black slot 2", put_file("slots/save2.sav", SAVE, "black") == 0);
+    BW_CHECK_EQ("Black slot 2 closes up independently", bw_saves_tidy(T_DIR, note, sizeof note), 1);
+    BW_CHECK_EQ("White save remains untouched", is_file("pokewhite.sav", SAVE, "white"), 1);
+    BW_CHECK_EQ("Black slot 2 becomes Black slot 1", is_file("pokeblack.sav", SAVE, "black"), 1);
+    BW_CHECK_EQ("the Black profile has no extra numbered slot", gone("slots/save2.sav"), 1);
+
     printf("a crash after each move, then the next start\n");
     {
         int stop;

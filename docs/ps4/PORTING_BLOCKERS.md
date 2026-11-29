@@ -1,8 +1,11 @@
 # PS4 porting blockers
 
-Updated 2026-11-28 at release checkpoint `39501d7db4f1fc94332c8f20ae974258512cdcb1`.
-This list reflects current known product blockers; historical build facts are
-in `ENGINEERING_LOG.md`. Order follows dependencies and observed impact.
+Updated 2026-11-29 against `origin/release` base
+`56294eececa870a93ed71e7af6473a9281137f4d`. The save-name, installer and
+presentation changes are currently uncommitted. This list reflects known
+product blockers; historical build
+facts are in `ENGINEERING_LOG.md`. Order follows dependencies and observed
+impact.
 
 1. **Battle initialization and lifecycle.** Existing host battle trace
    `eidos-codex-battle-only-probe6.log` reaches overlays 93–96 and faults in
@@ -73,15 +76,27 @@ in `ENGINEERING_LOG.md`. Order follows dependencies and observed impact.
 8. **Native storage.** SaveData mount failure `0x809f000f` persists in supplied
    reports; earlier log reports temporary-file sync `errno 9`. Validate mount
    contract, descriptor ownership, atomic replacement and durability without
-   destructive experiments on primary saves. Investigate `IRAO` White data
-   paired with `pokeblack.sav`; filename alone does not prove corruption.
-9. **Whole-game acceptance.** Core progression, menus, complete battle formats,
+   destructive experiments on primary saves. Historical runs used the
+   generic `pokeblack.sav` name for IRAO White; the current working tree
+   selects a version-specific slot-1 name from the known SHA in the
+   extraction manifest and copies the legacy file without removing it. Host
+   coverage and executable links pass; versioned save/reload and durability
+   still need isolated hardware evidence.
+9. **ROM import and USB access.** A native controller installer now offers
+   Black/White selection, bounded discovery across USB and internal roots,
+   rescan/cancel, capacity checks, progress, recovery, and per-version
+   transactional extraction. The production scanner passes its host root
+   injection tests and the Orbis boot executable links. Physical USB mount
+   visibility, controller flow, and installation from a real user ROM remain
+   unverified; the previous hardware report could not access USB mounts.
+10. **Whole-game acceptance.** Core progression, menus, complete battle formats,
    battle return, save/reload, audio, lifecycle, and campaign coverage are not
    fully validated on PS4. The first-playable acceptance criteria remain unmet.
-10. **Performance and delivery.** No current physical evidence proves sustained
-    60 FPS or native-detail 1080p. Reproducible package infrastructure exists,
-    but user instruction is to build no FPKG until the complete source and
-    regression audit ends. Do not produce or transfer a package before then.
+11. **Performance and delivery.** No current physical evidence proves sustained
+    60 FPS or native-detail 1080p. One FPKG is explicitly requested after the
+    source/regression audit; it has not been built. Further package generation
+    remains deferred until later notice. No package has been installed or
+    uploaded from this source tree.
 
 ## Development discipline
 

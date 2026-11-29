@@ -13,8 +13,8 @@ file per game save, so the mod's data always belongs to the save it was
 written with.
 The port owns the file's header; the mod owns the bytes after it. The game's
 own state is the cartridge's backup chip (`sdk/save.h`, its header names
-`sdk/arm7/fs.c` and `pokeblack.sav`), and the port's own files are the firmware
-flash and the user settings file (`sdk/arm7/nvram.c`, `sdk/firmware.c`;
+`sdk/arm7/fs.c` and the version-specific slot-1 file), and the port's own
+files are the firmware flash and the user settings file (`sdk/arm7/nvram.c`, `sdk/firmware.c`;
 `sdk/save.h`, its header). All of them share the one save folder and the one
 write discipline (`sdk/save.h`). The `mods/` subfolder and the
 per-mod folder keep a mod's state apart from the game's file, apart from the
@@ -47,8 +47,8 @@ namespace. A mod that wants raw files of its own asks for the folder path with
 ### Where it lives
 
 The path is `<save dir>/mods/<namespace>/<save>.bin`, where `<save>` is the
-name of the game save file the port is running (`pokeblack` for
-`pokeblack.sav`). The save directory is `bw_save_dir()`, first match:
+name of the game save file the port is running (`pokeblack` for Black,
+`pokewhite` for White). The save directory is `bw_save_dir()`, first match:
 `bw_set_save_dir`, then `BW_SAVE_DIR`, then the platform default (`sdk/save.c`;
 `sdk/save.h`). A player who keeps several game saves gets one state file per
 save, and switching saves switches the mod's data with it.

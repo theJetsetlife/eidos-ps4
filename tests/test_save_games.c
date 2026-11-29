@@ -40,6 +40,7 @@ int main(void)
     (void)bw_plat_remove_tree(T_DIR);
     (void)bw_plat_mkdirs(T_DIR);
     bw_set_save_dir(T_DIR);
+    bw_save_set_game(BW_SAVE_GAME_BLACK);
 
     printf("slots and games have their own files\n");
     {
@@ -52,6 +53,52 @@ int main(void)
         BW_REQUIRE("game 3", bw_slots_path(-3, path, sizeof path) == 0);
         BW_CHECK_EQ("in games/", strcmp(path, T_DIR "/games/game3.sav"), 0);
         BW_CHECK_EQ("slot 0 is none", bw_slots_path(0, path, sizeof path), -1);
+    }
+
+    printf("White has a distinct slot-1 file and adopts an old save without replacing it\n");
+    {
+        char white_dir[512], path[1024], black[32], white[32];
+        FILE *fp;
+
+        snprintf(white_dir, sizeof white_dir, "%s/white", T_DIR);
+        (void)bw_plat_mkdirs(white_dir);
+        bw_set_save_dir(white_dir);
+        bw_save_set_game(BW_SAVE_GAME_WHITE);
+        BW_REQUIRE("White slot 1", bw_slots_path(1, path, sizeof path) == 0);
+        BW_CHECK_EQ("White uses pokewhite.sav",
+                    strcmp(path, T_DIR "/white/pokewhite.sav"), 0);
+        snprintf(path, sizeof path, "%s/pokeblack.sav", white_dir);
+        fp = fopen(path, "wb");
+        BW_REQUIRE("write legacy save", fp != NULL);
+        fwrite("old save", 1, 8, fp);
+        fclose(fp);
+        BW_CHECK_EQ("migration copies once", bw_save_migrate_legacy_white(), 1);
+        BW_CHECK_EQ("second migration does nothing", bw_save_migrate_legacy_white(), 0);
+        snprintf(path, sizeof path, "%s/pokeblack.sav", white_dir);
+        fp = fopen(path, "rb");
+        BW_REQUIRE("legacy remains", fp != NULL);
+        BW_CHECK_EQ("legacy bytes remain", fread(black, 1, sizeof black, fp), 8);
+        fclose(fp);
+        snprintf(path, sizeof path, "%s/pokewhite.sav", white_dir);
+        fp = fopen(path, "rb");
+        BW_REQUIRE("White copy exists", fp != NULL);
+        BW_CHECK_EQ("White copy has legacy bytes", fread(white, 1, sizeof white, fp), 8);
+        fclose(fp);
+        BW_CHECK_EQ("the source is intact", memcmp(black, "old save", 8), 0);
+        BW_CHECK_EQ("the copy matches", memcmp(white, black, 8), 0);
+        fp = fopen(path, "wb");
+        BW_REQUIRE("replace with a White save", fp != NULL);
+        fwrite("new save", 1, 8, fp);
+        fclose(fp);
+        BW_CHECK_EQ("migration does not replace an existing White save",
+                    bw_save_migrate_legacy_white(), 0);
+        fp = fopen(path, "rb");
+        BW_REQUIRE("read White save", fp != NULL);
+        BW_CHECK_EQ("White's save remains", fread(white, 1, sizeof white, fp), 8);
+        fclose(fp);
+        BW_CHECK_EQ("existing White bytes are preserved", memcmp(white, "new save", 8), 0);
+        bw_set_save_dir(T_DIR);
+        bw_save_set_game(BW_SAVE_GAME_BLACK);
     }
 
     printf("a plain new game takes the next slot, past any count\n");

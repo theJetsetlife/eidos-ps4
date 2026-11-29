@@ -138,7 +138,10 @@ path now allocates DS screen
 buffers, installs a render hook, composes each frame through Eidos's existing
 software DS compositor, and sends both screens to the scanout buffers. Its
 CPU-side nearest-neighbour copy is explicitly a diagnostic view, not the
-production renderer. SDK-header syntax checks pass on the current Linux host;
+production renderer. The default both-screen presentation stacks the top
+screen over the bottom, centered in 1920x1080; each 720x540 screen keeps the
+DS's 4:3 aspect ratio. The touchpad click cycles top-only, bottom-only, and
+both. SDK-header syntax checks pass on the current Linux host;
 the Sony compiler cannot execute here, and hardware output remains unverified.
 
 The SDK-dependent input and video sources are grouped in the PS4-only

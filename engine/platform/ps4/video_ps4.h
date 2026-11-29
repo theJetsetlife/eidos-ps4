@@ -58,8 +58,8 @@ int eidos_ps4_video_draw_snapshot_flat(EidosPs4Video *video,
  * GPU textures and draw the compatibility view through GNMX. If the cursor
  * coordinates are inside the bottom screen, draw the stylus crosshair there.
  * Mode 0 shows the top screen full height, 1 the bottom screen full height,
- * and 2 both screens side by side. The single-screen modes are a native
- * presentation step; upstream one-screen UI recipes are not yet connected. */
+ * and 2 both screens vertically, top then bottom. Every screen keeps its
+ * 4:3 aspect ratio; upstream one-screen UI recipes are not yet connected. */
 int eidos_ps4_video_draw_ds_compatibility(EidosPs4Video *video,
                                           const void *top_rgba,
                                           const void *bottom_rgba,
