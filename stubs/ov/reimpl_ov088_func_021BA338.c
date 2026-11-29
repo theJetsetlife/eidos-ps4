@@ -170,12 +170,10 @@ int func_021BA338(char *p)
              * always one), so the game's "this deletes your save" never
              * comes for a save of the player's */
             if (bw_mod_title_settings_on() && !bw_mp_take_started_peek()) {
-                if (bw_slots_new_game()) {
-                    /* the new game goes to a free slot: no warning, as
-                     * the prompt's own path for a menu without Continue */
-                    *(u8 *)(p + 0x129) = 1;
-                    return func_021BC080(p, 1);
-                }
+                /* Zero means the current slot was already free. */
+                (void)bw_slots_new_game();
+                *(u8 *)(p + 0x129) = 1;
+                return func_021BC080(p, 1);
             }
             return func_021BC0AC(p, 8);
         case 2:

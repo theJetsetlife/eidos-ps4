@@ -233,10 +233,12 @@ static int state_select_row_native(StartMenuWork *work)
             return STARTMENU_BeginSelectAnim((char *)work, 7);
         case 1:
             if (bw_mod_title_settings_on() && !bw_mp_take_started_peek()) {
-                if (bw_slots_new_game()) {
-                    work->selectedRow = 1;
-                    return STARTMENU_BeginFadeIn((char *)work, 1);
-                }
+                /* Zero means the current slot was already free, not that
+                 * New Game failed. Both results have a valid destination;
+                 * only a nonzero result means the slot changed. */
+                (void)bw_slots_new_game();
+                work->selectedRow = 1;
+                return STARTMENU_BeginFadeIn((char *)work, 1);
             }
             return STARTMENU_BeginSelectAnim((char *)work, 8);
         case 2:
@@ -330,12 +332,11 @@ int STARTMENU_StateSelectRow(char *p)
              * always one), so the game's "this deletes your save" never
              * comes for a save of the player's */
             if (bw_mod_title_settings_on() && !bw_mp_take_started_peek()) {
-                if (bw_slots_new_game()) {
-                    /* the new game goes to a free slot: no warning, as
-                     * the prompt's own path for a menu without Continue */
-                    *(u8 *)(p + 0x129) = 1;
-                    return STARTMENU_BeginFadeIn(p, 1);
-                }
+                /* Zero means the current slot was already free; it is a
+                 * successful New Game destination just like a moved slot. */
+                (void)bw_slots_new_game();
+                *(u8 *)(p + 0x129) = 1;
+                return STARTMENU_BeginFadeIn(p, 1);
             }
             return STARTMENU_BeginSelectAnim(p, 8);
         case 2:
