@@ -2170,9 +2170,9 @@ def native_defined_locals(source: str, path: str) -> str:
 
     Release builds use -ftrivial-auto-var-init=zero, but that is a diagnostic
     safety net rather than valid C semantics. These shared subsystems contain
-    compiler-proven reads on paths without a language-level initializer. The
-    explicit zero matches existing native release behavior and survives other
-    optimization/toolchain configurations.
+    reads on paths without a language-level initializer. Give them defined
+    native values, preserving semantic sentinels where the control flow has
+    one.
     """
     normalized = path.replace("\\", "/")
     replacements = {
@@ -2187,6 +2187,12 @@ def native_defined_locals(source: str, path: str) -> str:
         "/src/game/ov093/btl_server_flow.c": (
             ("    int saved;\n    int ret;",
              "    int saved = 0;\n    int ret;"),
+            # targetSlot 6 means no position: preserve mon == NULL and make
+            # the state sentinel consumed by the item-command paths explicit.
+            ("  mon = 0;\n  initial = 0;\n  if (targetSlot != 6)",
+             "  mon = 0;\n  initial = 0;\n"
+             "  monId = 0;\n  condition = 0;\n  state = 6;\n"
+             "  if (targetSlot != 6)"),
         ),
     }
     for suffix, edits in replacements.items():

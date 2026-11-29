@@ -618,11 +618,30 @@ int main(void) {
         native = dsaddr.native_defined_locals(
             wireless, "/r/src/game/arm9/wm_system.c")
         self.assertIn("u16 state = 0", native)
-        battle = "    int saved;\n    int ret;\n"
+        battle = ("    int saved;\n    int ret;\n"
+                  "  mon = 0;\n  initial = 0;\n"
+                  "  if (targetSlot != 6) {\n  }\n")
         native = dsaddr.native_defined_locals(
             battle, "/r/src/game/ov093/btl_server_flow.c")
         self.assertIn("int saved = 0", native)
         self.assertEqual(dsaddr.native_defined_locals(sound, "/other.c"), sound)
+
+    def test_native_battle_item_no_position_uses_the_sentinel(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the pinned Aletheia source checkout")
+        path = os.path.join(
+            CFG.aletheia_root, "src/game/ov093/btl_server_flow.c")
+        with open(path, encoding="utf-8") as stream:
+            source = stream.read()
+        native = dsaddr.native_defined_locals(source, path)
+        self.assertIn(
+            "  mon = 0;\n  initial = 0;\n"
+            "  monId = 0;\n  condition = 0;\n  state = 6;\n"
+            "  if (targetSlot != 6)", native)
+        self.assertEqual(native.count("  state = 6;"), 1)
+        self.assertEqual(
+            dsaddr.native_defined_locals(source, "/other/btl_server_flow.c"),
+            source)
 
     def test_native_musical_camera_skips_missing_actor_target(self):
         if not CFG.aletheia_root:
