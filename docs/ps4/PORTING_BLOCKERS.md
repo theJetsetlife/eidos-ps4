@@ -112,6 +112,19 @@ list reflects unresolved product blockers; historical build facts are in
     `verify_fpkg`, and was copied to the requested Documents folder. It has not
     been installed or uploaded, and gameplay remains unvalidated. Further
     package generation is deferred until later user notice.
+12. **Unresolved overlay imports and optional UI hooks.** The 2026-11-29
+    full-boot `ovlink` report resolves field-script/menu entries through
+    cross-overlay trampolines; its 72-entry ARM9 needs inventory is not a list
+    of 72 missing menu hooks. Six stale `src/matched` pointer/callback
+    replacements correspond to implementations already in `src/game`; seven
+    current-tree title-settings/multiplayer-settings patches are intentionally
+    skipped in the `no_platform_ui` configuration. The generated panic stubs
+    are for TWL camera/DSP, AES/JPEG and wireless NWM services; source call
+    sites were identified, but their PS4 gates and user-facing behavior have
+    not been validated at runtime. The broader 72-name inventory also mixes
+    boot-defined symbols, trampolines, compile-time macros and unsupported
+    service imports. No successful runtime path is inferred from the full
+    link. Details and exact generated report path are in `ENGINEERING_LOG.md`.
 
 ## Development discipline
 

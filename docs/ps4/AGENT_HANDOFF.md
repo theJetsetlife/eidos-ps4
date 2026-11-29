@@ -121,6 +121,18 @@ release head before future release operations.
   missing `u16` alias. The full Orbis target now compiles and links. These
   commits do not establish that the broader menu crash reports are fixed,
   because no menu runtime or gameplay regression checks were run.
+- Hook audit on the current full-boot generated report found 13 stale
+  `reimpl_* replaces nothing` notes: six correspond to pointer/callback fixes
+  already present in active `src/game` units; seven are title settings and
+  multiplayer-settings hooks intentionally disabled by `no_platform_ui`.
+  Field-script/menu symbols such as `SCRIPT_SYS_CallEvent` and
+  `SCRCMD_WORK_AddMenuItem` have cross-overlay trampolines. The 72 entries in
+  `ovl_arm9_needs.txt` are not 72 missing menu hooks. The 43 generated panic
+  stubs cover TWL camera/DSP, AES/JPEG and wireless NWM services; their call
+  sites are in optional hardware overlays, but PS4 gate behavior and user
+  flows remain runtime-unverified. See the 2026-11-29 hook-audit entry in
+  `ENGINEERING_LOG.md`. No code change or runtime check was made for that
+  audit.
 - Current save fix: game identity is resolved from the known ROM
   SHA recorded in the extraction manifest and checked against `header.bin`;
   slot 1 selects `pokeblack.sav` or `pokewhite.sav`. A White run may copy the

@@ -3129,3 +3129,70 @@ order or completion status of every intervening story event; no credits were
 visible at the final sample. Use video timestamps and denser local crops when a
 specific transition or visual behavior needs comparison. It remains emulator
 reference material only, not evidence of Eidos gameplay.
+
+# Overlay hook and unresolved import audit (2026-11-29)
+
+Inspected the generated full-boot overlay report at
+`/tmp/eidos-native-default-full/ovl/boot/ovl_report.txt`, generated from the
+current `src/game` tree with `EIDOS_BOOT=ON`, `EIDOS_OVERLAYS=ALL`, and the
+clean Aletheia pin `995615a30f1b1d47109d435a7cb355983ec32e18`. The report
+contains 180 overlays, 972 translation units, 2,746 trampolines, and 246
+declared module slots; all declared slot rows are present. This is static
+link-graph evidence, not runtime reachability or gameplay acceptance.
+
+The report emits 13 `reimpl_* replaces nothing` notes. Six are old
+`src/matched` replacements whose fixes are already represented by the active
+`src/game` functions: `FLDMMDL_CallDrawInitProc` and
+`EVENT_BATTLE_CallAndInvert` in ov010; `FIELD_PLAYER_GetNowAttribute`,
+`EFFECT_ENCOUNT_CreateEffectObj`, and
+`FIELD_PLACE_NAME_RegisterClactPalette` in ov021; and
+`NAMEIN_GRAPHIC_InitInputField` in ov194. In particular, the active name-entry
+header uses a full `GfFont *` for host builds and retains `u16` only for
+MWERKS, so its old replacement is not a currently missing LP64 hook. The
+remaining seven ov088 replacement files describe optional title settings and
+multiplayer settings UI. Current-tree equivalents are maintained as
+`patch_ov088_*` patches; this build sets `no_platform_ui`, so `ovlink.py`
+intentionally skips patches referring to `eidos_settings_*`/`eidos_sui_*` in
+that configuration. This is deferred UI integration, not an active-game
+replacement silently falling out of the all-overlay graph. No change was
+made to these retained legacy sources during this audit.
+
+`ovl_arm9_needs.txt` labels 72 names as absent from overlay objects. This is an
+intermediate inventory, not 72 unresolved hooks: the report contains
+cross-overlay trampolines for the field-script/menu path, including
+`SCRIPT_SYS_CallEvent`, `SCRIPT_WORK_GetMsgBuffer`,
+`SCRCMD_WORK_AddMenuItem`, and message-window accessors. `ovl_arm9_stubs.c`
+contains 43 panic-stub definitions in this configuration. Boot-owned symbols
+and trampolines are omitted from that generated set. Symbol-table inspection
+of the linked ELF confirms `DC_FlushAll` and `PRINTSYS_AppendTag` are defined
+in the boot closure; the script/menu examples are routed by overlay
+trampolines. Thus the inventory's missing classification does not establish
+that these imports are absent at runtime.
+
+The 43 generated panic stubs group as AES/JPEG signing (3), camera capture
+(23), DSP shutter/G.711 audio (6), wireless NWM (8), plus
+`LOADER_DECRYPT_SyncCacheRange`, `PM_LANG_JA`, and
+`_start_AutoloadDoneCallback`. These include hardware-specific APIs and need
+feature reachability and failure-path review before alpha acceptance. There
+are evidence-based exceptions to treating the stub source as a live defect:
+`PM_LANG_JA` is a compile-time macro in `version.h`, not a called function;
+`ov230_sealed_calls.c` replaces sealed-body dispatch and five overlay startup
+initializers for the native port, so the DS cache-maintenance path is not the
+active implementation. In `ov172/camera_system.c`, camera/DSP calls are
+guarded by `OS_IsRunOnTwl()`; the return from that function on PS4 still needs
+confirmation, so the guard is not proof that these calls cannot run. AES/JPEG
+calls are confined to `ov172/jpegdec.c` and `jpegenc.c`; wireless NWM calls
+are in ov009. The old autoload callback name is used by
+`ov107/mb_fileinfo.c` as an address marker while patching downloaded ARM9 code,
+not called as a normal C callback; that overlay's PS4 reachability remains
+unresolved. The broader inventory also includes GFL network-error helpers,
+Japanese-language macro references, print-tag helpers, math, and script-work
+spellings; source definitions, compile-time macros, and trampolines resolve
+several of these. No camera, Wi-Fi, DSP, or related optional-feature path was
+run. Do not replace unresolved calls with success stubs or suppress panic
+behavior without establishing PS4 equivalents and failure semantics.
+
+No source, generated output, test, build, package, or hardware state changed
+for this audit. Next, trace each external-service call through its owner and
+feature gate; prioritize any reachable startup, field-event, battle, save, or
+ordinary menu call before labeling the import optional.
