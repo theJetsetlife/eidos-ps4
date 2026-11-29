@@ -22,6 +22,11 @@ class TitleMenuDispatch(unittest.TestCase):
         self.assertIn("a = MSGDATA_AllocString(MENU_F5C(p), 7);", CREATE_ROWS)
         self.assertNotIn("a = multiplayer_label();", CREATE_ROWS)
 
+    def test_relocator_gate_reads_native_unlock_pointer(self):
+        self.assertIn("#define MENU_UNLOCK(p) (((StartMenuWork *)(p))->unlockData)", CREATE_ROWS)
+        self.assertIn("MISC_GetSlotState(MENU_UNLOCK(p), 3)", CREATE_ROWS)
+        self.assertNotIn("MISC_GetSlotState(*(void **)((char *)p + 8), 3)", CREATE_ROWS)
+
     def test_proc_rows_do_not_enter_unlabelled_state_11(self):
         native = SELECT_ROWS.split("static int state_select_row_native", 1)[1]
         native = native.split("int STARTMENU_StateSelectRow", 1)[0]

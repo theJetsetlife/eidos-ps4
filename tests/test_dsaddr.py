@@ -214,6 +214,18 @@ class NativeTypes(unittest.TestCase):
         self.assertEqual(dsaddr._ds_fntables(
             argparse.Namespace(pointer_width=4, output=path), original, path), original)
 
+    def test_mystery_palette_resource_resolves_serialized_offset_on_lp64(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        path = os.path.join(CFG.aletheia_root, "src/game/ov121/mystery.c")
+        with open(path, encoding="utf-8") as stream:
+            original = stream.read()
+        native = dsaddr.native_mystery_palette_resource(original, path, 8)
+        self.assertIn("(char *)res + *(const u32 *)((const u8 *)res + 0x0c)", native)
+        self.assertNotIn("data=*(char * *)&((MysteryClactResource *)res)->data;", native)
+        self.assertEqual(dsaddr.native_mystery_palette_resource(original, path, 4), original)
+        self.assertEqual(dsaddr.native_mystery_palette_resource(original, "/other/mystery.c", 8), original)
+
     def _extract(self, source, pattern):
         found = re.search(pattern, source, re.MULTILINE | re.DOTALL)
         self.assertIsNotNone(found, pattern)

@@ -27,6 +27,7 @@
  */
 
 #include <stdint.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,6 +43,63 @@
 #include "port.h"
 #include "settings.h"
 #include "avatar.h"
+
+#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4
+/* Native view of ov088's StartMenuWork. Keep this record local to the
+ * renderer so the game's fixed-width typedef header cannot collide with
+ * the platform SDK's canonical scalar types. */
+typedef struct TitleNativeStartMenuWindow {
+    void *window;
+    uint8_t textPending;
+} TitleNativeStartMenuWindow;
+typedef struct TitleNativeStartMenuWork {
+    void *saveData, *playerData, *unlockData, *connectData, *eventWork;
+    void *vblankTask, *clactUnit;
+    void *rowActors[6];
+    int actorCharRes[3], actorPaletteRes[3], actorCellRes[3];
+    void *font, *msgBank, *wordSet, *stringBuf, *printSys, *printJob;
+    void *taskList, *msgBoxFrame;
+    uint32_t printAdvanceLatched;
+    void *yesNoMenu;
+    TitleNativeStartMenuWindow windows[14];
+    void *descWindow;
+    uint8_t descWindowOpen, padF5[3];
+    void *rowBuffers[8], *frameManager, *blinkPalAnm;
+    uint8_t rowIds[8], cursorIndex, selectedRow, subState, delay;
+    uint8_t connectResult, selectAnimPhase, selectAnimTimer;
+    int8_t cursorTileY;
+    int scrollPixels, scrollStep, scrollSpeed, state;
+    int nextStateAfterAnim, nextStateAfterFade;
+    uint32_t saveStatus, noticeIndex;
+} TitleNativeStartMenuWork;
+typedef char TitleMenuRowsLayoutCheck[
+    offsetof(TitleNativeStartMenuWork, rowIds) == 0x220 ? 1 : -1];
+typedef char TitleMenuStateLayoutCheck[
+    offsetof(TitleNativeStartMenuWork, state) == 0x23c ? 1 : -1];
+#define SM_GET_SAVE(w) (((const TitleNativeStartMenuWork *)(w))->saveData)
+#define SM_GET_PLAYER(w) (((const TitleNativeStartMenuWork *)(w))->playerData)
+#define SM_GET_UNLOCK(w) (((const TitleNativeStartMenuWork *)(w))->unlockData)
+#define SM_GET_EVENT(w) (((const TitleNativeStartMenuWork *)(w))->eventWork)
+#define SM_GET_STATE(w) (((const TitleNativeStartMenuWork *)(w))->state)
+#define SM_GET_ROW(w, i) (((const TitleNativeStartMenuWork *)(w))->rowIds[(i)])
+#define SM_GET_CURSOR(w) (((const TitleNativeStartMenuWork *)(w))->cursorIndex)
+#define SM_SET_CURSOR(w, v) (((TitleNativeStartMenuWork *)(w))->cursorIndex = (uint8_t)(v))
+#define SM_GET_MSG_WINDOW(w) (((const TitleNativeStartMenuWork *)(w))->windows[13].window)
+#define SM_GET_DESC_WINDOW(w) (((const TitleNativeStartMenuWork *)(w))->descWindow)
+#define SM_GET_YESNO_MENU(w) (((const TitleNativeStartMenuWork *)(w))->yesNoMenu)
+#else
+#define SM_GET_SAVE(w) (*(void *const *)((const char *)(w) + 0x00))
+#define SM_GET_PLAYER(w) (*(void *const *)((const char *)(w) + 0x04))
+#define SM_GET_UNLOCK(w) (*(void *const *)((const char *)(w) + 0x08))
+#define SM_GET_EVENT(w) (*(void *const *)((const char *)(w) + 0x10))
+#define SM_GET_STATE(w) (*(const int *)((const char *)(w) + 0x13c))
+#define SM_GET_ROW(w, i) (*((const u8 *)(w) + 0x120 + (i)))
+#define SM_GET_CURSOR(w) (*((const u8 *)(w) + 0x128))
+#define SM_SET_CURSOR(w, v) (*((u8 *)(w) + 0x128) = (u8)(v))
+#define SM_GET_MSG_WINDOW(w) (*(const void *const *)((const char *)(w) + 0xe8))
+#define SM_GET_DESC_WINDOW(w) (*(const void *const *)((const char *)(w) + 0xf0))
+#define SM_GET_YESNO_MENU(w) (*(const void *const *)((const char *)(w) + 0x7c))
+#endif
 
 #if defined(__GNUC__) || defined(__clang__)
 #define TT_WEAK __attribute__((weak))
@@ -106,14 +164,6 @@ typedef struct TtProc {
 #define TT_SCENE_MENU   2
 
 /* StartMenuWork (ov088/startmenu_types.h) */
-#define SM_SAVE         0x00    /* void *saveData                          */
-#define SM_PLAYER       0x04    /* void *playerData (MyStatus)             */
-#define SM_UNLOCK       0x08    /* void *unlockData (the MISC block)       */
-#define SM_EVENT        0x10    /* void *eventWork                         */
-#define SM_ROWS         0x120   /* u8 rowIds[8]                            */
-#define SM_CURSOR       0x128   /* u8 cursorIndex                          */
-#define SM_STATE        0x13C   /* int state                               */
-
 /* The menu's states (docs/unified-view-recipes.md section 15). */
 #define SM_STATE_SELECT 5
 #define SM_STATE_SCROLL 6
@@ -166,16 +216,6 @@ static int scene(TtProc **out)
         return TT_SCENE_MENU;
     }
     return TT_SCENE_NONE;
-}
-
-static u8 rd8(const void *base, u32 off)
-{
-    return *((const u8 *)base + off);
-}
-
-static void *rdp(const void *base, u32 off)
-{
-    return *(void *const *)((const char *)base + off);
 }
 
 /* ------------------------------------------------------------------ */
@@ -630,8 +670,8 @@ static void name_utf8(const u16 *src, char *out, int max)
 
 static void info_read(void *work)
 {
-    void *save = rdp(work, SM_SAVE), *player = rdp(work, SM_PLAYER);
-    void *misc = rdp(work, SM_UNLOCK), *ev = rdp(work, SM_EVENT);
+    void *save = SM_GET_SAVE(work), *player = SM_GET_PLAYER(work);
+    void *misc = SM_GET_UNLOCK(work), *ev = SM_GET_EVENT(work);
     SaveInfo *s = &g_info;
     const u16 *nm;
     void *t, *party;
@@ -3140,7 +3180,7 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
         backdrop(c, W, H, (int)in->frame);
         return;
     }
-    state = *(const int *)((const char *)work + SM_STATE);
+    state = SM_GET_STATE(work);
     all.x = 0;
     all.y = 0;
     all.w = W;
@@ -3175,9 +3215,9 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
          * (descWindow 0xF0) when it holds text, and the yes/no
          * (yesNoMenu 0x7C, a BmpMenu: items 0x00, selected 0x2D) as a list
          * in the same style */
-        const u8 *msgw = *(const u8 *const *)((const char *)work + 0xE8);
-        const u8 *desc = *(const u8 *const *)((const char *)work + 0xF0);
-        const u8 *yn = *(const u8 *const *)((const char *)work + 0x7C);
+        const u8 *msgw = (const u8 *)SM_GET_MSG_WINDOW(work);
+        const u8 *desc = (const u8 *)SM_GET_DESC_WINDOW(work);
+        const u8 *yn = (const u8 *)SM_GET_YESNO_MENU(work);
         int bw = H * 4 / 3 - 8, bx = (W - bw) / 2, by;
         int lift = 0;
 
@@ -3209,18 +3249,18 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
     backdrop(c, W, H, (int)in->frame);
 
     for (i = 0; i < 8; i++) {
-        int k = rd8(work, SM_ROWS + (u32)i);
+        int k = SM_GET_ROW(work, i);
 
         if (k == 8) {
             break;
         }
         kinds[n++] = k;
     }
-    cursor = rd8(work, SM_CURSOR);
+    cursor = SM_GET_CURSOR(work);
     hook = bw_mod_title_settings_on != NULL && bw_mod_title_settings_on();
     /* kind 7 is the port's SETTINGS row while the game's own use of it is off */
-    settings_row = hook && MISC_GetSlotState != NULL && rdp(work, SM_UNLOCK) != NULL &&
-                   !MISC_GetSlotState(rdp(work, SM_UNLOCK), 3);
+    settings_row = hook && MISC_GetSlotState != NULL && SM_GET_UNLOCK(work) != NULL &&
+                   !MISC_GetSlotState(SM_GET_UNLOCK(work), 3);
     for (i = 0; i < n; i++) {
         if (kinds[i] == 0) {
             card = i;
@@ -3286,7 +3326,7 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
             }
         }
         if (to >= 0 && to < n && to != cursor) {
-            *((u8 *)work + SM_CURSOR) = (u8)to;
+            SM_SET_CURSOR(work, to);
             cursor = to;
             eidos_ui_sound(0x548);  /* the menu's cursor sound */
         }
@@ -3313,7 +3353,7 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
                                                                          : (card == 0 ? 1 : 0);
             }
             if (to >= 0 && to < n && to != cursor) {
-                *((u8 *)work + SM_CURSOR) = (u8)to;
+                SM_SET_CURSOR(work, to);
                 cursor = to;
                 eidos_ui_sound(0x548);  /* the menu's cursor sound */
             }
@@ -3332,7 +3372,7 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
                 int to = cursor + (up ? -1 : 1);
 
                 if (to != card && to >= 0 && to < n) {
-                    *((u8 *)work + SM_CURSOR) = (u8)to;
+                    SM_SET_CURSOR(work, to);
                     cursor = to;
                     eidos_ui_sound(0x548);
                 }
@@ -3543,7 +3583,7 @@ static void menu_run(EidosUiCtx *c, EidosUiView *view, const EidosUiFrame *in)
                 /* the cursor goes straight to the row, as the keys above do:
                  * a press per row would play the cursor sound for each row
                  * passed */
-                *((u8 *)work + SM_CURSOR) = (u8)g_target;
+                SM_SET_CURSOR(work, g_target);
                 if (g_act < 0) {
                     eidos_ui_sound(0x548);  /* the wheel's one step */
                 }

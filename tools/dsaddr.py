@@ -1890,6 +1890,16 @@ def native_game_allocations(source: str, path: str) -> str:
     return source
 
 
+def native_mystery_palette_resource(source: str, path: str, pointer_width: int) -> str:
+    """Resolve Mystery Gift's NCLR payload without widening its DS record."""
+    normalized = path.replace("\\", "/")
+    if pointer_width <= 4 or not normalized.endswith("/src/game/ov121/mystery.c"):
+        return source
+    return _need(source,
+        "    data=*(char * *)&((MysteryClactResource *)res)->data;",
+        "    data = (char *)res + *(const u32 *)((const u8 *)res + 0x0c);")
+
+
 def native_nns_cell_draw(source: str, path: str, pointer_width: int) -> str:
     """Read live NNS cell animations through their native LP64 type.
 
@@ -3055,6 +3065,7 @@ def main(argv=None) -> int:
     name = a.name or os.path.abspath(src_path)
     source = _read(src_path)
     source = native_game_allocations(source, src_path)
+    source = native_mystery_palette_resource(source, src_path, a.pointer_width)
     source = native_nns_cell_draw(source, src_path, a.pointer_width)
     source = native_nns_renderer_views(source, src_path, a.pointer_width)
     source = native_particle_callback_view(source, src_path, a.pointer_width)

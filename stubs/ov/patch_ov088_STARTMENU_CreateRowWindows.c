@@ -86,6 +86,7 @@ typedef unsigned int u32;
 #include "startmenu_types.h"
 #define MENU_F00(p) (((StartMenuWork *)(p))->saveData)
 #define MENU_F04(p) (((StartMenuWork *)(p))->playerData)
+#define MENU_UNLOCK(p) (((StartMenuWork *)(p))->unlockData)
 #define MENU_F10(p) (((StartMenuWork *)(p))->eventWork)
 #define MENU_F58(p) (((StartMenuWork *)(p))->font)
 #define MENU_F5C(p) (((StartMenuWork *)(p))->msgBank)
@@ -97,6 +98,7 @@ typedef unsigned int u32;
 #else
 #define MENU_F00(p) ((p)->f00)
 #define MENU_F04(p) ((p)->f04)
+#define MENU_UNLOCK(p) (*(void **)((char *)(p) + 8))
 #define MENU_F10(p) ((p)->f10)
 #define MENU_F58(p) ((p)->f58)
 #define MENU_F5C(p) ((p)->f5c)
@@ -425,7 +427,7 @@ void STARTMENU_CreateRowWindows(struct Menu *p)
     MENU_SLOT_ON(p, 11) = 1;
     STRBUF_Delete(a);
 
-    if (bw_mod_title_settings_on() && !MISC_GetSlotState(*(void **)((char *)p + 8), 3))
+    if (bw_mod_title_settings_on() && !MISC_GetSlotState(MENU_UNLOCK(p), 3))
         a = settings_label();
     else
         a = MSGDATA_AllocString(MENU_F5C(p), 6);
