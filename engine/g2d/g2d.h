@@ -1098,6 +1098,8 @@ int g2d_hw_render_dsmem_adaptive_ex(u32 scale, const u8 *rgba3d, u8 *top,
 /* The main engine's graphics screen (the capture's source A) at DS size,
  * RGBA8, whatever the display mode; rgba3d NULL turns the 3D layer off. */
 int g2d_hw_main_graphics_dsmem(const u8 *rgba3d, u8 *out);
+int g2d_hw_main_bgs_dsmem(int sx, int sy, u8 *out);
+int g2d_hw_objs_at_dsmem(int screen, int dx, int dy, u8 *out);
 
 /* Whether the main engine's last compose alpha blended a 2D pixel over
  * the 3D layer (G2dFrameDesc.blend_over_3d): when it did not, a compose of

@@ -74,6 +74,7 @@
  */
 
 #include <string.h>
+#include <stddef.h>
 
 #include "../sdk/types.h"
 #include "../sdk/mod_script.h"
@@ -117,7 +118,7 @@ typedef struct BwPortScriptVmParams {
     u32                      cmd_count;
 } BwPortScriptVmParams;
 
-typedef struct BwPortScriptVm {
+struct BwPortScriptVm {
     BwPortScriptVmParams params;
     u8                   depth;
     u8                   state;
@@ -125,13 +126,20 @@ typedef struct BwPortScriptVm {
     u8                   pad_0f;
     BwPortScriptWaitFn   wait;
     u8                  *pc;
-    u32                 *stack;
+    uintptr_t           *stack;
     u32                 *ring;
     void                *user;
     BwPortScriptHookFn   hook;
     void                *hook_arg;
     void                *data;
-} BwPortScriptVm;
+};
+
+#if UINTPTR_MAX > UINT32_MAX
+_Static_assert(offsetof(BwPortScriptVm, stack) == 48,
+               "LP64 script VM stack pointer offset");
+_Static_assert(sizeof(((BwPortScriptVm *)0)->stack[0]) == sizeof(uintptr_t),
+               "LP64 script VM return addresses must retain pointer width");
+#endif
 
 /* A DS-backed table retains four-byte words even when the VM is native. */
 static BwPortScriptCmdFn bw_vm_command(const BwPortScriptVm *vm, u32 op)

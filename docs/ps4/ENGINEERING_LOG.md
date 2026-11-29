@@ -1,5 +1,36 @@
 # PS4 engineering log
 
+## 2026-11-29 — Audit the native script VM boundaries
+
+The pinned Aletheia source contains four bytecode runtimes in the supported
+game closure: the ARM9 VM used by field/game scripts (`ov010`), the battle
+move-effect VM (`ov094`), trainer AI (`ov096`), and Pokéstar Studios acting
+scripts (`ov132`, reusing the ARM9 VM). These are reconstructed C
+interpreters; the PS4 target does not emulate the DS CPU. Existing port work
+already resolves fixed-width DS command-table entries for the field and
+battle VMs, decodes the battle/AI VM parameter tables from DS words, corrects
+trainer-AI signed relative jumps, and adapts the Pokéstar pointer-array
+consumers in `tools/dsaddr.py`.
+
+The shared VM has a native return-address stack: pinned
+`src/game/arm9/script_vm_types.h` declares `uptr *stack`, and `VM_Create`
+allocates `stackCap * sizeof(uptr)` bytes on LP64. The port-owned view in
+`stubs/reimpl_vm_control.c` declared this member as `u32 *`, which disagreed
+with the interpreter ABI. Corrected that view to `uintptr_t *` and added
+LP64 assertions for the stack pointer offset and element width. This file's
+dispatch does not itself dereference the stack, so the change corrects the
+boundary contract; it does not by itself prove nested script calls or returns
+safe. Object compilation is still pending.
+
+This inventory is not a full VM acceptance audit. Per-opcode argument bounds,
+script-resource ownership, callback signatures/lifetimes, nested calls,
+VM teardown under cancellation, and natural field/battle transitions still
+need representative source-derived and runtime evidence. The existing LP64
+scanner also marks unrelated Pokéstar and gameplay pointer candidates; do not
+promote them to defects without checking their typed source declarations,
+generated output, and compiler layouts. Graphics and audio are separate game
+engines and retain the incomplete status recorded in the blockers section.
+
 ## 2026-11-29 — Make native GNMX the PS4 renderer default
 
 In response to the product direction that compatibility rendering is a
@@ -3062,3 +3093,16 @@ overworld scenes. There are no chapter markers; the sampled last frame shows
 an overworld interior, so these samples do not independently verify credits or
 completion. Use it to compare campaign flow and expected screens only. No video
 was copied into the repository.
+
+At the user's direction, sampled the entire recording at 15-minute intervals
+and made a temporary contact sheet at
+`/tmp/eidos-full-playthrough-reference/contact-sheet.jpg`; the source video
+hash is unchanged. Those samples show the title and early overworld at the
+start, ordinary and multi-Pokemon battle views, party/storage and other menus,
+interior and cave sequences, late-game battle scenes, an Elite Four encounter,
+a save screen near 12 hours 45 minutes, and an interior again at the final
+sample (13 hours 15 minutes). The coarse interval cannot establish the exact
+order or completion status of every intervening story event; no credits were
+visible at the final sample. Use video timestamps and denser local crops when a
+specific transition or visual behavior needs comparison. It remains emulator
+reference material only, not evidence of Eidos gameplay.

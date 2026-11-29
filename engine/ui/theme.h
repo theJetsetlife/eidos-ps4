@@ -200,6 +200,24 @@ typedef struct UiMoveInfo {
     int pp, maxpp;
 } UiMoveInfo;
 
+typedef struct UiHofMon {
+    const char *title, *name, *level;
+    int type1, type2;
+    int species, form, shiny;
+    u32 frame;
+    int k, w;
+    int p_title, p_name, p_mon;
+    int jx[3], jy[3];
+    int part;
+} UiHofMon;
+typedef struct UiHofChampion {
+    const char *title;
+    const char *name, *id, *time;
+    int p_bands;
+    int show_title, show_info;
+    int top, foot;
+} UiHofChampion;
+
 typedef struct UiThemeOps {
     const char *id;         /* settings.ini's value, lower case, no spaces */
     const char *name;       /* shown in Settings                            */
@@ -371,6 +389,9 @@ typedef struct UiThemeOps {
     int (*item_row)(EidosUiCtx *c, int x, int y, int w, const UiImage *icon, const char *name, int count, int selected);
     void (*dex_row)(EidosUiCtx *c, int x, int y, int w, int number, const char *name, int state, int selected);
     void (*info_row)(EidosUiCtx *c, int x, int y, int w, const char *label, const char *value);
+    /* The Hall of Fame. NULL uses the Kosmos drawing in recipe_menus.c. */
+    void (*hof_mon)(EidosUiCtx *c, const UiHofMon *m);
+    void (*hof_champion)(EidosUiCtx *c, UiHofChampion *m, int measure);
 } UiThemeOps;
 
 /* The default pieces (eidos's look); a theme may call them. */

@@ -134,6 +134,7 @@ struct EidosPlatform {
     double            rs_pos;
     s16               rs_hist[4][2];
     const struct G2dGpuFrame *gpu2d_frame[2]; /* the GPU composes the screen at the present */
+    int screen3d;
 };
 
 /* ------------------------------------------------------------------ */
@@ -594,6 +595,11 @@ static int world_active(const EidosPlatform *p)
 {
     return p != NULL && p->layout == EIDOS_LAYOUT_ONE && p->gl != NULL &&
            eidos_gpu_has3d(p->gl) && p->ui_view.mode == EIDOS_VIEW_WORLD;
+}
+
+static int world_screen(const EidosPlatform *p)
+{
+    return p->ui_view.follow_3d ? (p->screen3d & 1) : p->ui_view.world_screen;
 }
 
 static void read_stylus(EidosPlatform *p)
@@ -1380,7 +1386,7 @@ static void render(EidosPlatform *p)
             ds.y = wg.ds.y;
             ds.w = wg.ds.w;
             ds.h = wg.ds.h;
-            eidos_gpu_one_set(p->gl, 1, world_active(p), p->ui_view.world_screen,
+            eidos_gpu_one_set(p->gl, 1, world_active(p), world_screen(p),
                              &ds, p->ui_view.hide_2d, p->ui_view.blur,
                              (p->ui_view.no_fade ? 1 : 0) | (p->ui_view.hold_world ? 2 : 0) |
                              (p->ui_view.keep_world ? 4 : 0) |
@@ -2379,7 +2385,8 @@ static int render_3d_for(EidosPlatform *p, int screen, const struct G3dSnapshot 
     rh = (int)SCREEN_H * n;
     /* The world view: this screen's 3D is rendered at the window's
      * shape and size, one to one with what is shown. */
-    if (world_active(p) && screen == p->ui_view.world_screen) {
+    p->screen3d = screen;
+    if (world_active(p) && screen == world_screen(p)) {
         int ow, oh;
 
         world_size(p, &ow, &oh);
@@ -2535,7 +2542,7 @@ int eidos_platform_world_active(const EidosPlatform *p)
 
 int eidos_platform_world_2d_hidden(const EidosPlatform *p, int screen)
 {
-    return world_active(p) && p->ui_view.hide_2d != 0 && screen == p->ui_view.world_screen;
+    return world_active(p) && p->ui_view.hide_2d != 0 && (p->ui_view.follow_3d || screen == p->ui_view.world_screen);
 }
 
 void eidos_platform_view_scale(const EidosPlatform *p, s32 *kx, s32 *ky)
