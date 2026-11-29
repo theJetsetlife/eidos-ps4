@@ -25,10 +25,9 @@
 #   - without overlays compiled in (no KNOWN_STOP), it stops at the overlay
 #     layer's own boundary: "PANIC in FS_LoadOverlay ... overlay N (...) is
 #     not in this build".
-# With 8-byte pointers (-DLP64=1), the current host build may run only its
-# explicit unrelocated diagnostic mode. That is not pointer-relocation or
-# gameplay validation; it checks that the diagnostic reaches its known
-# frame/overlay milestone while retaining the data-layer warning.
+# With 8-byte pointers (-DLP64=1), the host runs its unrelocated diagnostic
+# mode. That is not pointer-relocation or gameplay validation; it checks that
+# the diagnostic reaches its frame/overlay milestone.
 # PRESS supplies scripted DS input. The LP64 diagnostic path below checks
 # only that the run reaches its expected frame/overlay milestone; it is not
 # evidence that the game consumed the input or advanced to a new scene.
@@ -46,8 +45,8 @@ endif()
 if(NOT DEFINED WATCHDOG)
     set(WATCHDOG 60)
 endif()
-if(NOT EXISTS "${DATA}/a" OR NOT EXISTS "${DATA}/../arm9_dec.bin")
-    message("SKIPPED: no game data at ${DATA} (or no arm9_dec.bin beside it)")
+include("${CMAKE_CURRENT_LIST_DIR}/boot_data.cmake")
+if(NOT boot_has_data)
     return()
 endif()
 set(window_arg)
@@ -57,20 +56,34 @@ endif()
 if(DEFINED PRESS AND NOT "${PRESS}" STREQUAL "")
     list(APPEND window_arg --press ${PRESS})
 endif()
+# The boot can tidy or migrate the save folder before its first frame.
+# Give concurrent windowed and headless runs separate application data.
+string(RANDOM LENGTH 16 run_id)
+set(run_home "${CMAKE_CURRENT_BINARY_DIR}/boot-test-${run_id}")
+file(MAKE_DIRECTORY "${run_home}/saves")
+set(ENV{EIDOS_HOME} "${run_home}")
+set(ENV{EIDOS_USER_DIR} "${run_home}")
+set(ENV{BW_SAVE_DIR} "${run_home}/saves")
+set(ENV{EIDOS_SETTINGS} "${run_home}/settings.ini")
+set(ENV{EIDOS_MODS_DIR} "${run_home}/mods")
 execute_process(COMMAND "${BOOT}" --data-root "${DATA}" --frames ${FRAMES}
                         --watchdog ${WATCHDOG} ${window_arg}
     RESULT_VARIABLE rc
     OUTPUT_VARIABLE out
     ERROR_VARIABLE err
     TIMEOUT 600)
+file(REMOVE_RECURSE "${run_home}")
 set(all "${out}${err}")
+if("${rc}" MATCHES "[Tt]imeout")
+    message(FATAL_ERROR "the boot timed out: ${rc}\n${all}")
+endif()
+if(all MATCHES "(CRASH:|WATCHDOG:|AddressSanitizer|UndefinedBehaviorSanitizer|runtime error:)")
+    message(FATAL_ERROR "the boot reported a fault (exit ${rc}):\n${all}")
+endif()
 if(LP64)
-    if(all MATCHES "the boot needs an ILP32 build")
-        message(STATUS "the LP64 boot refused as designed")
-        return()
-    endif()
-    if(rc EQUAL 0
-       AND all MATCHES "DS address space on movable host blocks"
+    if("${rc}" STREQUAL "0"
+       AND NOT all MATCHES "(CRASH:|PANIC|WATCHDOG:|AddressSanitizer)"
+       AND all MATCHES "DS address space (on movable host blocks|identity-mapped)"
        AND all MATCHES "eidos_boot: ran after ${FRAMES} frames")
         if(DEFINED RESIDENT AND NOT "${RESIDENT}" STREQUAL "")
             string(REGEX MATCH "resident overlays:([ 0-9]*)" _res "${all}")
@@ -86,14 +99,15 @@ if(LP64)
                        "pointer relocation remains unavailable")
         return()
     endif()
-    message(FATAL_ERROR "the LP64 boot did not refuse cleanly (exit ${rc}):\n${all}")
+    message(FATAL_ERROR "the LP64 diagnostic did not reach its milestone (exit ${rc}):\n${all}")
 endif()
 
 string(REGEX MATCH "resident overlays:([ 0-9]*)" _res "${all}")
 set(resident "${CMAKE_MATCH_1}")
 string(STRIP "${resident}" resident)
 
-if(rc EQUAL 0 AND all MATCHES "eidos_boot: ran after ${FRAMES} frames")
+if("${rc}" STREQUAL "0" AND all MATCHES "eidos_boot: ran after ${FRAMES} frames"
+   AND NOT all MATCHES "(CRASH:|PANIC|WATCHDOG:|AddressSanitizer)")
     if(DEFINED RESIDENT AND NOT "${RESIDENT}" STREQUAL ""
        AND NOT "${resident}" STREQUAL "${RESIDENT}")
         message(FATAL_ERROR "the boot ran ${FRAMES} frames, but the resident "
@@ -103,7 +117,8 @@ if(rc EQUAL 0 AND all MATCHES "eidos_boot: ran after ${FRAMES} frames")
     return()
 endif()
 
-if(NOT "${KNOWN_STOP}" STREQUAL "" AND all MATCHES "${KNOWN_STOP}")
+if(NOT "${rc}" STREQUAL "0" AND NOT "${KNOWN_STOP}" STREQUAL ""
+   AND all MATCHES "${KNOWN_STOP}")
     string(REGEX MATCH "stopped at frame ([0-9]+)" _at "${all}")
     set(at "${CMAKE_MATCH_1}")
     if("${at}" STREQUAL "")
@@ -118,7 +133,7 @@ if(NOT "${KNOWN_STOP}" STREQUAL "" AND all MATCHES "${KNOWN_STOP}")
     return()
 endif()
 
-if("${KNOWN_STOP}" STREQUAL ""
+if(NOT "${rc}" STREQUAL "0" AND "${KNOWN_STOP}" STREQUAL ""
    AND all MATCHES "PANIC in FS_LoadOverlay at 0x[0-9A-F]+: overlay [0-9]+ \\([^)]*\\) is not in this build")
     string(REGEX MATCH "overlay [0-9]+ \\([^)]*\\) is not in this build" stop "${all}")
     message(STATUS "the boot stopped at the overlay boundary: ${stop}")

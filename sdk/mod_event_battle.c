@@ -70,6 +70,7 @@
 #include "mod_state.h"
 #include "mod_slot.h"
 #include "mod_manifest.h"
+#include "trainer_mons.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -418,7 +419,12 @@ typedef struct BwPortSetup {
     BwPortFieldSituation  field;        /* 0x008 */
     u16                   bgmBattle;    /* 0x018 */
     u16                   bgmWin;       /* 0x01A */
-    u32                   netHandle;    /* 0x01C */
+    void                 *netHandle;    /* 0x01C: GFLNetHandle* in the game's
+                                         * BattleSetupParam -- a pointer, so it
+                                         * must be pointer-width here too, or on
+                                         * LP64 every field after it (party,
+                                         * trainerData, ...) shifts 8 bytes and
+                                         * trainerData[] reads garbage. */
     u8                    commPos;      /* 0x020 */
     u8                    netId;        /* 0x021 */
     u8                    multiMode;    /* 0x022 */
@@ -430,7 +436,8 @@ typedef struct BwPortSetup {
     void                 *gameData;     /* 0x058 */
     void                 *config;       /* 0x05C */
     void                 *myItem;       /* 0x060 */
-    u32                   mapMatrix;    /* 0x064 */
+    void                 *mapMatrix;    /* 0x064: BagCursor* in the game's
+                                         * struct -- pointer-width, as above. */
     void                 *zukanWork;    /* 0x068 */
     void                 *trainerRecord;/* 0x06C */
     void                 *pmsWork;      /* 0x070 */
@@ -476,7 +483,7 @@ BW_PORT_STATIC_ASSERT(setup_result, sizeof(void *) != 4 ||
 BW_PORT_STATIC_ASSERT(setup_turn_count, sizeof(void *) != 4 ||
                       offsetof(BwPortSetup, turnCount) == 0x0B6u);
 BW_PORT_STATIC_ASSERT(setup_size, sizeof(BwPortSetup) ==
-                      (sizeof(void *) == 4 ? 0x0B8u : 0x110u));
+                      (sizeof(void *) == 4 ? 0x0B8u : 0x118u));
 /*
  * The field situation and the trainer data hold no pointer of their own
  * (the trainer data's name is one), so the situation's layout is the
@@ -860,9 +867,11 @@ static void fill_setup_trainer_ids(u16 *out, const BwPortSetup *setup)
     if (setup == NULL) {
         return;
     }
+    /* the opposing trainers are clients 1 and 3 (client 2 is the player's
+     * partner: BTL_SETUP_SetupTrainerTag and SetupTrainerMulti) */
     for (i = 0u; i < 2u; i++) {
         const BwPortTrainerData *trainer =
-            (const BwPortTrainerData *)setup->trainerData[i + 1u];
+            (const BwPortTrainerData *)setup->trainerData[1u + 2u * i];
 
         if (trainer != NULL) {
             out[i] = trainer->trainerId;
@@ -1352,6 +1361,33 @@ static void fire_trainer_mons(const BwPortSetup *setup)
     }
 }
 
+/*
+ * The mods' per-member numbers (eidos/tables/trainer_mons.txt,
+ * sdk/trainer_mons.h) for each trainer the setup holds a party of: the
+ * opponents (clients 1 and 3) and a partner (client 2, a multi battle).
+ * Before battle.trainer_mon, so a code mod sees the table's numbers.
+ */
+static void apply_trainer_table(BwPortSetup *setup)
+{
+    u32 client, i, count;
+
+    if (setup == NULL || setup->competitor == 0u || POKEPARTY_GetCount == NULL || POKEPARTY_GetMember == NULL) {
+        return;
+    }
+    for (client = 1u; client < 4u; client++) {
+        const BwPortTrainerData *trainer = (const BwPortTrainerData *)setup->trainerData[client];
+        struct Party *party = (struct Party *)setup->party[client];
+
+        if (trainer == NULL || party == NULL) {
+            continue;
+        }
+        count = POKEPARTY_GetCount(party);
+        for (i = 0u; i < count && i < 6u; i++) {
+            (void)bw_trmons_apply(trainer->trainerId, i, POKEPARTY_GetMember(party, i));
+        }
+    }
+}
+
 static void apply_battle_setup(const BwEventPayload *in, BwPortSetup *setup)
 {
     if (setup == NULL) {
@@ -1378,6 +1414,7 @@ static void apply_battle_setup(const BwEventPayload *in, BwPortSetup *setup)
         break;   /* the multi battle is not applied */
     }
     apply_level_adjust(setup, in->battle_start.level_adjust);
+    apply_trainer_table(setup);
     fire_trainer_mons(setup);
 }
 

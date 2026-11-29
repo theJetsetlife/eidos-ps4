@@ -943,7 +943,11 @@ def word_cast(t, expr):
     """`(t)expr` for a word `expr`; a WordAggregate is rebuilt from its
     bits (C has no cast to a struct or union)."""
     if isinstance(t, WordAggregate):
-        return "bw_word_%s_of((unsigned int)(%s))" % (t.name, expr)
+        # A shared overlay window may expose this word through a pointer-typed
+        # trampoline. Convert through uintptr_t first: both ABIs carry it in
+        # an integer register, and the final narrowing deliberately recovers
+        # the DS register's low 32 bits without an LP64 pointer-size warning.
+        return "bw_word_%s_of((unsigned int)(uintptr_t)(%s))" % (t.name, expr)
     return "(%s)%s" % (t, expr)
 
 
@@ -2238,6 +2242,8 @@ class Link:
                         and self.al.in_any_window(addr):
                     if code:
                         self.tramps.setdefault(n, addr & ~1)
+                        if n in closure.OVERLAY_HOST_RESERVED:
+                            st.renames[n] = closure.OVERLAY_HOST_RESERVED[n]
                         if n in implicit:
                             u.protos[n] = "int"
                     else:
@@ -3331,8 +3337,9 @@ def write_dispatch(link, path, set_name):
 
         body.append("/* %s at 0x%08X: %s */" % (
             name, addr, ", ".join("ov%03d" % c for c in cands) or "no overlay"))
-        body.append("%s;" % proto(ret, name, params))
-        body.append(proto(ret, name, params))
+        symbol = closure.OVERLAY_HOST_RESERVED.get(name, name)
+        body.append("%s;" % proto(ret, symbol, params))
+        body.append(proto(ret, symbol, params))
         body.append("{")
         if ev:
             body.append("    BwEventCall    call = %s;" % event_call_init(params))

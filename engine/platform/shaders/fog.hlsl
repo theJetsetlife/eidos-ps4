@@ -6,11 +6,22 @@
 // clear-plane pixel of alpha 0 blends from the clear colour.  The vertex
 // shader is edge.hlsl's.
 
+#ifdef EIDOS_PSSL
+#define SV_Position S_POSITION
+#define SV_Target0 S_TARGET_OUTPUT0
+#endif
+
 struct VSOut
 {
     float4 pos : SV_Position;
 };
 
+#ifdef EIDOS_PSSL
+Texture2D<float4> col : register(t0); SamplerState smp0 : register(s0);
+Texture2D<float> idt : register(t1); SamplerState smp1 : register(s1);
+Texture2D<float> dep : register(t2); SamplerState smp2 : register(s2);
+ConstantBuffer FragmentUniforms : register(b0)
+#else
 [[vk::combinedImageSampler]] Texture2D<float4> col : register(t0, space2);
 [[vk::combinedImageSampler]] SamplerState smp0 : register(s0, space2);
 [[vk::combinedImageSampler]] Texture2D<float> idt : register(t1, space2);
@@ -19,6 +30,7 @@ struct VSOut
 [[vk::combinedImageSampler]] SamplerState smp2 : register(s2, space2);
 
 cbuffer FragmentUniforms : register(b0, space3)
+#endif
 {
     float4 fogc;        // FOG_COLOR, alpha in .a
     float4 p0;          // offset, step, alpha only (0 or 1)

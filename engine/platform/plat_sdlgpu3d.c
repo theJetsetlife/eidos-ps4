@@ -40,6 +40,7 @@
 #include "bmap_leaf.h"
 #include "bmap_place.h"
 #include "g3d.h"
+#include "gpu_uniforms.h"
 #include "hw3d.h"
 #include "prof.h"
 #include "plat_thread.h"
@@ -73,16 +74,7 @@ static u8 c5to8(u32 v)
 }
 
 /* The uniforms, laid out as the shaders' cbuffers (16-byte rows). */
-typedef struct G3dUniforms {
-    int a[4];           /* mode, alpha5, textured, pass */
-    int b[4];           /* texture w, h, alpha ref, ID  */
-    int wrap[4];
-    int c[4];           /* toon, highlight, front, back */
-    int d[4];           /* w-buffer                     */
-    float e[4];         /* a sprite's depth (0: its own) */
-    float toon[32][4];
-    float sfog[4];      /* a battle sprite under the map's fog (Extras > Weather haze): the colour, and how much */
-} G3dUniforms;
+typedef G3dGpuUniforms G3dUniforms;
 
 typedef struct EdgeUniforms {
     int p0[4];          /* step, variant, clear ID */
@@ -983,38 +975,14 @@ static void vnorm(float *v)
  * view scale (plat_gl3d.c backdrop_matrix). */
 static void bd_matrix(const G3dBackdrop *b, float r[4][4])
 {
-    float f[3], rt[3], u[3], t, m0, m5, a, c, ex, ey, ef, kx, ky;
+    float kx, ky;
     fx32 kxf, kyf;
-    int i;
 
     g3d_mtx_view_scale(&kxf, &kyf);
     kx = (float)kxf / 4096.0f;
     ky = (float)kyf / 4096.0f;
-    for (i = 0; i < 3; i++) {
-        f[i] = b->target[i] - b->eye[i];
-    }
-    vnorm(f);
-    vcross(f, b->up, rt);
-    vnorm(rt);
-    vcross(rt, f, u);
-    t = b->fovy_sin / b->fovy_cos;
-    m5 = 1.0f / t;
-    m0 = m5 / b->aspect;
-    a = -(b->zfar + b->znear) / (b->zfar - b->znear);
-    c = -2.0f * b->zfar * b->znear / (b->zfar - b->znear);
-    ex = vdot(rt, b->eye);
-    ey = vdot(u, b->eye);
-    ef = vdot(f, b->eye);
-    for (i = 0; i < 3; i++) {
-        r[0][i] = m0 * kx * rt[i];
-        r[1][i] = m5 * ky * u[i];
-        r[2][i] = -a * f[i];
-        r[3][i] = f[i];
-    }
-    r[0][3] = -m0 * kx * ex;
-    r[1][3] = -m5 * ky * ey;
-    r[2][3] = a * ef + c;
-    r[3][3] = -ef;
+    bmap_battle_view_matrix(b->eye, b->target, b->up, b->fovy_sin, b->fovy_cos,
+                            b->aspect, b->znear, b->zfar, kx, ky, r);
 }
 
 /* The see-through pieces far to near from this camera, as one index buffer

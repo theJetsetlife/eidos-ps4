@@ -424,11 +424,11 @@ the hardware does. The game uses it: `0x80330010`/`0x80320010`
 (`func_0204EAD4`, `func_0204EB68`: the main screen captured into bank D or
 C and shown on the sub engine as a direct-colour bitmap BG, the two-screen
 3D arrangement) and `0x81330010` (`func_021C2784`: the 3D frame alone);
-ov203 sets every field from data. Still reported through
-`G2D_HW_UNSUP_*` flags rather than drawn wrong, deliberately, because the
-matched code sets none of them as a constant: BG mode 6's large bitmap,
-mode 7, main memory display and capture from main memory (no DMA feeds the
-display FIFO), and bitmap OBJs.
+ov203 sets every field from data. The double 3D display also reads a capture
+through twelve 64×64 direct-colour OBJ sprites on the sub engine. A screen
+using opaque bitmap OBJs goes through the CPU compositor. The unsupported
+flags cover affine bitmap OBJs, partially transparent bitmap OBJ blending,
+BG modes 6 and 7, main memory display, and capture from main memory.
 
 **The tests**, `tests/test_hwcompose.c`, reset the port's own address
 space (`sdk/dsmem.c`) and write registers, palette, OAM and VRAM byte by

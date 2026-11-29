@@ -1,5 +1,53 @@
 # PS4 port architecture
 
+## Current renderer status (2026-11-28)
+
+The paragraphs below describe the compatibility architecture and design intent;
+they are not a claim that production rendering is complete. At `release`
+`fb1ebe342e60dfbd560e4857e61bc5277e666649`, an opt-in experimental path can
+record supported game 3D snapshots and compose them through the upstream GPU
+2D layer shader. Eligible frames can defer CPU 3D rasterization and main-screen
+2D composition, retaining CPU reconstruction/reference output for fallback;
+valid scene-less battle backdrops also defer and render their sky-color clear
+on the native path, with matching CPU reconstruction;
+the secondary screen still uses CPU composition. The per-frame CPU-skip state
+is cleared after output. Unsupported features, capture, missing resources,
+recording/composition errors, and mapped battle backdrops remain on fallback.
+
+This is not evidence of physical GPU activation or correctness. The latest
+user-provided hardware profile, from a different Eidos revision and dirty
+Aletheia dependency, reported zero native recording counters and zero VRAM.
+No current pinned-build hardware result is available. Keep software output and
+fallback until native pixels and resource behavior are validated. Measure
+requested and selected paths, categorized fallbacks, resource allocation and
+residency, accepted submissions, GPU execution, synchronization, and actual
+presentation separately. CPU raster/composition time reduction alone does not
+prove a displayed-FPS improvement.
+
+Battle map/backdrop rendering is not connected to this path: PS4 preflight
+still rejects snapshots with non-null `backdrop.scene`. The sky-only case is
+supported. Do not remove the mapped-scene guard while map passes, textures,
+fog, sprite depth/cover, front pass, translucency, leaves, ordering, and
+lifetimes are absent. The user-reported battle initialization failure is a
+separate unresolved behavior until traced to an actual violated invariant; do
+not assume it is itself a 3D rendering defect.
+
+The shared battle camera/projection matrix now lives in
+`engine/world/bmap.h::bmap_battle_view_matrix`; the OpenGL and SDL GPU desktop
+backends use it. `test_bmap_matrix` checks the full transform without game
+data. This prevents desktop backend drift and provides a reusable matrix
+primitive; it does not constitute PS4 backdrop rendering or battle support.
+
+The correct next method is shared-subsystem and evidence driven: verify exact
+Eidos/Aletheia revisions and build provenance; trace an observed failure to its
+shared contract; check upstream behavior; establish the defect with source,
+compiler, real-resource, or focused runtime evidence; fix one coherent defect
+class; validate affected consumers and fallback; then record the evidence.
+LP64 object representation, ownership and allocation correctness must be
+considered together with native 2D/3D state and GPU resources. Do not make a
+package or replay gameplay to check a source correction before the whole audit
+is complete. See [agent handoff](CLAUDE_HANDOFF.md) for constraints and state.
+
 The PS4 target keeps Eidos's existing three functional layers:
 
 1. Aletheia game C compiled directly to native Orbis x86-64.
@@ -74,13 +122,18 @@ Vita behavior must remain unchanged when the PS4 toolchain is not selected.
 `engine/platform/ps4/video_ps4.cpp` owns a reusable 16:9 VideoOut scanout
 surface: it allocates and registers double buffers, waits before returning a
 CPU-writable back buffer, submits paced flips, and releases resources in
-reverse order. The standalone `tests/ps4/minimal` target records a GNMX
-fullscreen-quad draw with an embedded PSSL color-bar shader into the GNM
-targets before flipping. The official SDK built and linked this diagnostic.
-The game boot path composes both DS engines through Eidos's existing software
-DS compositor, uploads each frame to GNM textures and draws the compatibility
-view through its PSSL pixel shader. The compatibility view still needs the
-unified scene recipes. Hardware scanout and frame pacing remain unverified.
+reverse order. The standalone `tests/ps4/minimal` target links an official
+GNMX vertex/pixel shader path that draws a flat-color triangle using the PS4
+snapshot vertex format into the 1920×1080 scanout target. The official SDK
+build compiles and links this diagnostic plus all seven offline PSSL programs;
+it has not been run on hardware. This diagnostic draw does not implement the
+game's polygon state, depth, textures, or composition. The game's PS4-only boot
+path now allocates DS screen
+buffers, installs a render hook, composes each frame through Eidos's existing
+software DS compositor, and sends both screens to the scanout buffers. Its
+CPU-side nearest-neighbour copy is explicitly a diagnostic view, not the
+production renderer. SDK-header syntax checks pass on the current Linux host;
+the Sony compiler cannot execute here, and hardware output remains unverified.
 
 The SDK-dependent input and video sources are grouped in the PS4-only
 `eidos_platform_ps4` static target. The minimal diagnostic links this target

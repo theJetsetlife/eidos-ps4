@@ -319,10 +319,9 @@ if(NOT EIDOS_HEAP_MATCHED)
         # walks on host blocks (the LP64 heap floor)
         src/matched/arm9/func_02060A08.c
         src/matched/arm9/func_02060ABC.c
-        # stubs/stub_02060E6C.c, stub_02060E94.c: the free-space queries,
-        # which the LP64 floor has no expanded heap to answer
-        src/matched/arm9/func_02060E6C.c
-        src/matched/arm9/func_02060E94.c)
+        # The typed arena queries remain compiled: encounter transitions
+        # and allocation diagnostics inspect the native arena's free list.
+        )
 endif()
 
 # Aletheia has since matched functions this port previously stood in for.  The
@@ -486,6 +485,16 @@ file(WRITE ${EIDOS_BOOT_DIR}/shim_replaced.txt "${_boot_excl}\n")
 # are passed separately (they are subtracted from the closure).
 set(_boot_shims ${BW_SDK_SOURCES} ${BW_STUB_SOURCES})
 list(REMOVE_ITEM _boot_shims ${BW_OVERLAY_TABLE})
+# These historical-name wrappers forward weakly to the canonical query, and
+# are retained in the library for tools without a full game closure. They
+# are aliases, not replacements: counting their DS addresses as shims would
+# cut the canonical bodies the game boot must provide.
+if(NOT EIDOS_HEAP_MATCHED AND EIDOS_SOURCE_TREE STREQUAL "game")
+    list(REMOVE_ITEM _boot_shims
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs/stub_02060E6C.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs/stub_02060E94.c)
+endif()
+
 string(REPLACE ";" "\n" _boot_shim_txt "${_boot_shims}")
 file(WRITE ${EIDOS_BOOT_DIR}/shim_sources.txt "${_boot_shim_txt}\n")
 # The generator also sees what the compiled overlays define outside them
@@ -801,6 +810,9 @@ else()
         list(APPEND _boot_matched_opts
             -Wno-builtin-declaration-mismatch)
     endif()
+    if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+        list(APPEND _boot_matched_opts -Werror=varargs)
+    endif()
     # With 8-byte pointers, GCC flags every cast between a pointer and a
     # 32-bit integer: 532 sites in the boot's matched files, the
     # pointer-width question docs/pointer-width.md measures (signal C).  They
@@ -826,6 +838,8 @@ if(NOT MSVC AND NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
 endif()
 
 target_sources(eidos_boot PRIVATE $<TARGET_OBJECTS:eidos_boot_game>)
+
+
 target_compile_definitions(eidos_boot PRIVATE EIDOS_BOOT=1)
 # A window for `eidos_boot --window` where the SDL platform layer is built.
 if(TARGET eidos_platform)
@@ -840,11 +854,46 @@ if(PS4)
         SceNet_stub_weak)
     eidos_ps4_link_platform(eidos_boot)
     set_target_properties(eidos_boot PROPERTIES SUFFIX ".elf")
+
+    # Refresh on each build so a commit or dirty-tree change after CMake
+    # configuration cannot leave stale source provenance in the executable.
+    set(_eidos_prov_c "${CMAKE_CURRENT_BINARY_DIR}/ps4-build-provenance.c")
+    add_custom_target(eidos_ps4_build_provenance
+        COMMAND "${CMAKE_COMMAND}" "-DALETHEIA_ROOT=${ALETHEIA_ROOT}"
+            -DPS4=ON
+            "-DEIDOS_PS4_ALLOW_UNVERIFIED_ALETHEIA=${EIDOS_PS4_ALLOW_UNVERIFIED_ALETHEIA}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/aletheia_pin.cmake"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/ps4/build_provenance.py"
+            --manifest "${EIDOS_PS4_SHADER_MANIFEST}" --out "${_eidos_prov_c}"
+            --eidos-root "${CMAKE_CURRENT_SOURCE_DIR}"
+            --aletheia-root "${ALETHEIA_ROOT}"
+            --sdk-root "${ORBIS_SDK_ROOT}" --build-type "${CMAKE_BUILD_TYPE}"
+            --release "$<BOOL:${EIDOS_RELEASE}>"
+        BYPRODUCTS "${_eidos_prov_c}"
+        VERBATIM)
+    add_dependencies(eidos_ps4_build_provenance eidos_ps4_shaders)
+    set_source_files_properties("${_eidos_prov_c}" PROPERTIES GENERATED TRUE)
+    target_sources(eidos_boot PRIVATE "${_eidos_prov_c}")
+    add_dependencies(eidos_boot eidos_ps4_shaders eidos_ps4_build_provenance)
+
+    # The installable game FPKG (tools/ps4/make_game_pkg.sh):
+    #   cmake --build <dir> --target eidos_ps4_release_fpkg
+    # Output: <dir>/pkg/release/IV0000-EIDP90002_00-EIDOSGAME0000001.pkg
+    # Update: -DEIDOS_PS4_PKG_VERSION=01.01 (same Title ID, newer version).
+    find_program(EIDOS_BASH bash)
+    set(EIDOS_PS4_PKG_VERSION "01.00" CACHE STRING "Game package version (NN.NN)")
+    add_custom_target(eidos_ps4_release_fpkg
+        COMMAND ${CMAKE_COMMAND} -E env SCE_ORBIS_SDK_DIR=${ORBIS_SDK_ROOT}
+            ${EIDOS_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tools/ps4/make_game_pkg.sh
+            --elf $<TARGET_FILE:eidos_boot> --version ${EIDOS_PS4_PKG_VERSION}
+            --out ${CMAKE_BINARY_DIR}/pkg/release
+        DEPENDS eidos_boot
+        VERBATIM USES_TERMINAL)
 endif()
 
 # The boot, run headless for a number of frames, judged by where it stops
 # (tests/boot_run.cmake).  Skipped without the player's game data.  With
-# 8-byte pointers it checks the clean refusal instead.
+# 8-byte pointers it checks an unrelocated diagnostic run instead.
 if(CMAKE_SIZEOF_VOID_P EQUAL 4)
     set(_boot_lp64 0)
 else()
@@ -875,18 +924,66 @@ add_test(NAME test_boot_run
             -DLP64=${_boot_lp64} "-DKNOWN_STOP=${_boot_known_stop}"
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/boot_run.cmake)
 set_tests_properties(test_boot_run PROPERTIES
-    SKIP_REGULAR_EXPRESSION "SKIPPED:" TIMEOUT 900)
+    SKIP_REGULAR_EXPRESSION "${EIDOS_BOOT_SKIP_REGEX}" TIMEOUT 900)
+# Scripted scenarios through the real game, each a regression guard for a path
+# found failing (tests/boot_scenario.cmake).  Native pointers only: they run
+# the game's own code at 8-byte pointers, and skip without the game data.
+if(_boot_lp64 AND NOT "${_eidos_ovls}" STREQUAL "")
+    # A trainer battle driven by the automatic player for 8000 frames. The
+    # test checks survival and overlay residency, not battle completion or
+    # return to the overworld. Held it to: the ability, field, position and side handler
+    # registries (read as DS words), the trainer AI's script jumps (signed
+    # offsets), and the battle core's layout against the game's own
+    # (sceneUnit), which faulted at the first battle start, the first AI
+    # decision and the first message in turn.
+    add_test(NAME test_boot_battle_trainer
+        COMMAND ${CMAKE_COMMAND} -DBOOT=$<TARGET_FILE:eidos_boot>
+                -DDATA=${BW_DATA_ROOT_ABS} -DNAME=battle_trainer -DFRAMES=8000
+                "-DENV=EIDOS_BATTLE_ONLY=1;EIDOS_DEBUG_BATTLE=trainer 18;EIDOS_DEBUG_PARTY=498,501;EIDOS_DEBUG_AUTO_PLAYER=2"
+                -DRESIDENT_HAS=93
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/boot_scenario.cmake)
+    # A new-game input script with the field overlay resident at the end.
+    # This alone does not prove the bedroom, naming, or input behavior.
+    add_test(NAME test_boot_new_game_intro
+        COMMAND ${CMAKE_COMMAND} -DBOOT=$<TARGET_FILE:eidos_boot>
+                -DDATA=${BW_DATA_ROOT_ABS} -DNAME=new_game_intro -DFRAMES=9500
+                -DPRESS_FROM=400 -DPRESS_TO=9000 -DPRESS_EVERY=30 -DPRESS_KEY=A
+                -DRESIDENT_HAS=21
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/boot_scenario.cmake)
+    set_tests_properties(test_boot_battle_trainer test_boot_new_game_intro PROPERTIES
+        SKIP_REGULAR_EXPRESSION "${EIDOS_BOOT_SKIP_REGEX}" TIMEOUT 1500)
+    # English White: assert visible selection/text cursor movement and the
+    # glyphs produced by scripted input, using the game's own naming screen.
+    # The scenario skips for absent or different game data.
+    if(EIDOS_BOOT_ALL_GAME AND _eidos_ovls STREQUAL "ALL" AND NOT CMAKE_CROSSCOMPILING)
+        add_test(NAME test_boot_name_cursor
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/boot_name_cursor.py
+                    --boot $<TARGET_FILE:eidos_boot> --data ${BW_DATA_ROOT_ABS})
+        set_tests_properties(test_boot_name_cursor PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+    endif()
+    # Check for sustained output after 30 seconds, not just isolated peaks.
+    # This cannot identify music or establish that its notes are correct.
+    add_test(NAME test_boot_intro_audio
+        COMMAND ${CMAKE_COMMAND} -DBOOT=$<TARGET_FILE:eidos_boot>
+                -DDATA=${BW_DATA_ROOT_ABS} -DNAME=intro_audio -DFRAMES=5400
+                -DPRESS_FROM=400 -DPRESS_TO=5000 -DPRESS_EVERY=30 -DPRESS_KEY=A
+                -DAUDIO_AFTER=30 -DAUDIO_MIN_RMS=1000 -DAUDIO_MIN_DURATION=80
+                -DPYTHON=${Python3_EXECUTABLE}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/boot_scenario.cmake)
+    set_tests_properties(test_boot_intro_audio PROPERTIES
+        SKIP_REGULAR_EXPRESSION "${EIDOS_BOOT_SKIP_REGEX}" TIMEOUT 1500)
+endif()
 # The same run with --window, through SDL's dummy video and audio drivers:
 # the window, its pump and the audio queue live on the frame thread, and a
 # run that stalls there (it froze a real window once) fails on the
 # watchdog.  300 frames is past the first screens, at the paced 60 Hz.
-if(TARGET eidos_platform AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+if(TARGET eidos_platform)
     add_test(NAME test_boot_window
         COMMAND ${CMAKE_COMMAND} -DBOOT=$<TARGET_FILE:eidos_boot>
                 -DDATA=${BW_DATA_ROOT_ABS} -DFRAMES=300 -DWATCHDOG=20 -DWINDOW=1
-                -DLP64=0 "-DKNOWN_STOP=${_boot_known_stop}"
+                -DLP64=${_boot_lp64} "-DKNOWN_STOP=${_boot_known_stop}"
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/boot_run.cmake)
     set_tests_properties(test_boot_window PROPERTIES
-        SKIP_REGULAR_EXPRESSION "SKIPPED:" TIMEOUT 300
-        ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
+        SKIP_REGULAR_EXPRESSION "${EIDOS_BOOT_SKIP_REGEX}" TIMEOUT 300
+        ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;EIDOS_WINDOW_HIDDEN=1")
 endif()

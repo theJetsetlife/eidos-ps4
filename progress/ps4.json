@@ -1,0 +1,315 @@
+{
+  "date": "2026-11-28",
+  "eidos_upstream": "6d8a7a95c4c199828ae059dba51f882fa8388703",
+  "aletheia": "995615a30f1b1d47109d435a7cb355983ec32e18",
+  "milestones": [
+    {
+      "id": "sync",
+      "subsystem": "upstream",
+      "acceptance": "Both upstream base commits are ancestors of the integration branches",
+      "status": "verified-local",
+      "commit": "15ad0e8",
+      "evidence": "Upstream Eidos HEAD 6d8a7a95 verified; Aletheia pin 995615a30f includes the required ea39ea3a baseline.",
+      "remaining": "Local dependency commits still require publication for clean clones."
+    },
+    {
+      "id": "lp64",
+      "subsystem": "compatibility",
+      "acceptance": "Classify generated-source candidates against ABI and runtime evidence",
+      "status": "scanned",
+      "commit": "e3e92dd",
+      "evidence": "15 stride candidates across 12 files; 47 DS-bound calls across 33 tables, of which 35 member calls; C10 tracks sound sidecar fault",
+      "remaining": "Review candidates individually"
+    },
+    {
+      "id": "field",
+      "subsystem": "overworld",
+      "acceptance": "Traverse two connected locations through normal input",
+      "status": "hardware-partial",
+      "commit": "dae8b02",
+      "evidence": "User reached the opening bedroom on PS4 Slim, firmware 13.52.",
+      "remaining": "Connected-location traversal and later progression remain unverified."
+    },
+    {
+      "id": "battle",
+      "subsystem": "battle",
+      "acceptance": "Complete trainer and wild encounters, return to field, repeat",
+      "status": "host-partial",
+      "commit": "b42be6c",
+      "evidence": "Optimized trainer 18 replay passes 8000 frames after native cry output-pointer correction. User reports console encounter-flicker crash; log ends at frame 5302 in sub_02060E6C panic.",
+      "remaining": "Reproduce normal encounter transition; distinguish heap-query exclusion from allocation failure; validate normal battle completion, return and repetition."
+    },
+    {
+      "id": "menus",
+      "subsystem": "menus",
+      "acceptance": "Title, field and battle menus respond to controller",
+      "status": "hardware-partial",
+      "commit": "b42be6c",
+      "evidence": "User reports absent keyboard and settings selection feedback. Name entry hides game arrow cursors in touch mode; port marker now covers contact.",
+      "remaining": "Verify marker and diagnose settings palette-based selection rendering."
+    },
+    {
+      "id": "ui",
+      "subsystem": "upstream presentation",
+      "acceptance": "Render upstream widescreen battle recipe on PS4",
+      "status": "unverified",
+      "commit": null,
+      "evidence": "Upstream recipes merged; PS4 uses DS composite",
+      "remaining": "Native rendering backend parity"
+    },
+    {
+      "id": "shaders",
+      "subsystem": "offline shaders",
+      "acceptance": "Compile and index every program currently bound by the PS4 backend",
+      "status": "verified-build",
+      "commit": "76efb0f",
+      "evidence": "Official SDK builds and embeds 11 PSSL programs, including shared upstream 3D polygon and 2D layer shaders. The optimized game ELF links; the combined native path is experimental and opt-in.",
+      "remaining": "Validate PSSL output and bindings on hardware; implement missing fog, edge marking, shadows, enhanced backdrops and remaining presentation shaders."
+    },
+    {
+      "id": "graphics",
+      "subsystem": "graphics",
+      "acceptance": "Present native game layers at 1920x1080",
+      "status": "partial",
+      "commit": "76efb0f",
+      "evidence": "The experimental --ps4-native-3d path records game G3dSnapshot polygons to native GNMX targets and composes the main screen with the upstream 2D layer shader. CPU rasterization and CPU capture remain active; unsupported features fall back to CPU presentation. Host Vulkan GPU 2D and CPU pixels agree across four synthetic scenes; official SDK compilation and ELF linking pass.",
+      "remaining": "Validate actual PS4 pixels and command/resource lifetime, support missing 3D effects and remastered presentation, optimize CPU and GPU work, and measure displayed cadence on physical hardware."
+    },
+    {
+      "id": "pad",
+      "subsystem": "input",
+      "acceptance": "Drive overworld, dialogue, battle and USB selection on console",
+      "status": "hardware-partial",
+      "commit": "b42be6c",
+      "evidence": "Controller reaches opening gameplay; shared touch coordinate conversion and visible touch marker pass host bounds tests.",
+      "remaining": "Verify new marker on console; keyboard alignment and missing selection graphics remain reported defects."
+    },
+    {
+      "id": "audio",
+      "subsystem": "audio",
+      "acceptance": "Music and effects survive scene and battle transitions",
+      "status": "hardware-partial",
+      "commit": "fee5dd2",
+      "evidence": "User heard opening music on Slim; optimized host intro audio scenario passes.",
+      "remaining": "Battle transitions, prolonged playback and underrun measurements."
+    },
+    {
+      "id": "storage",
+      "subsystem": "storage",
+      "acceptance": "Mount both per-user directories across restarts",
+      "status": "hardware-partial",
+      "commit": "18eddf7",
+      "evidence": "Latest 26,894-byte FTP EIDOS_LOG.txt (SHA-256 9044e97dde8bfb6c4594473ca023f49d1e54d1669c8fb3565151bd04f369d4c1) contains two runs. Both show sceSaveDataMount2 0x809f000f and fallback to /data/eidos; the newer run reports fsync(errno 9) for tidy temp files and pokeblack.sav.tmp. SDK 12.508 defines 0x809f000f as SCE_SAVE_DATA_ERROR_BROKEN. Source now uses Sony sceLibcGetFD(FILE *) for Orbis before fsync; optimized official SDK ELF build succeeds and the object imports sceLibcGetFD. Hardware confirmation and durable reload remain unverified. Log has no build provenance.",
+      "remaining": "Validate the Sony descriptor accessor on console; diagnose the broken existing SaveData without deleting or overwriting it; verify isolated save/reload while preserving user saves."
+    },
+    {
+      "id": "usb",
+      "subsystem": "ROM install",
+      "acceptance": "Choose a user ROM from USB and relaunch from installed data",
+      "status": "blocked-hardware",
+      "commit": "18eddf7",
+      "evidence": "Console sandbox cannot access mounted USB volumes; internal ROM import works.",
+      "remaining": "USB selection remains a product requirement without a verified supported access route."
+    },
+    {
+      "id": "save",
+      "subsystem": "saves",
+      "acceptance": "Write, restart and load each game independently",
+      "status": "unverified",
+      "commit": "9cbb01b",
+      "evidence": "Host tests cover save adapters; hardware log reports file-sync errno 9 and no verified reload. The log identifies IRAO/White map while writing pokeblack.sav.tmp; mapping semantics remain under review.",
+      "remaining": "Trace game identity to save path and descriptor ownership, fix the sync failure at its contract boundary, then verify isolated save/reload without modifying primary saves."
+    },
+    {
+      "id": "console",
+      "subsystem": "hardware",
+      "acceptance": "Install and play on base, Slim and Pro",
+      "status": "hardware-partial",
+      "commit": "dae8b02",
+      "evidence": "~/Documents/EIDOS_LOG.txt records ROM import for cartridge IRAO, English layout with White map, VideoOut/AudioOut initialization, and startup through the game loop. The file mixes multiple starts, ends after background execution, and contains no source revision or package hash; exact tested binary is unknown.",
+      "remaining": "Install a provenance-stamped candidate; validate menus, interaction, battles and saves on hardware. Base PS4 and Pro remain untested."
+    },
+    {
+      "id": "perf",
+      "subsystem": "performance",
+      "acceptance": "Measure resolution and frame times on each console model",
+      "status": "measured-baseline",
+      "commit": "37c213a",
+      "evidence": "Latest unpinned hardware log reports 600-frame wall averages 19.90, 20.79, 16.65, 16.65, 19.37, 18.32 ms; raster average peaks at 10.10 ms and max at 17.83 ms; main 2D averages 5.87\u20137.22 ms. G3D/GL draw/upload/render fields are zero. Engine frame count is not displayed-FPS evidence.",
+      "remaining": "Add build provenance and instrument actual GPU submission/presentation; compare equivalent scenes on the same identified package and console model."
+    },
+    {
+      "id": "host-runtime",
+      "subsystem": "host runtime",
+      "status": "verified-partial",
+      "evidence": "Optimized intro, intro audio and 8000-frame trainer replay pass; trainer scenario checks frame limit and overlay residency.",
+      "remaining": "Normal encounters, expected battle outcomes, return and campaign progression remain distinct gates.",
+      "commit": "b42be6c"
+    },
+    {
+      "id": "regressions",
+      "subsystem": "all-overlay host regression",
+      "status": "verified-partial",
+      "evidence": "Initial 129-test suite: 121 passed, 3 failed, 3 skipped, 2 disabled. Both sandbox-dependent failures passed outside sandbox; corrected trainer replay passed. New touch test plus PS4 source rules/audio lifecycle pass; all 15 LP64 path rules pass and old generator fails new cry regression.",
+      "commit": "b42be6c",
+      "remaining": "Three external-input skips and two disabled tests remain unexercised; new console encounter crash under investigation."
+    },
+    {
+      "id": "orbis-build",
+      "subsystem": "official SDK",
+      "status": "verified-build",
+      "evidence": "Optimized official Orbis build linked after the item-menu generator correction; ELF SHA-256 b77516a0946c28d1ed4922fb172885de051a68e0fa81c93dfa71984e600884a9.",
+      "commit": "189edef",
+      "remaining": "Rebuild from the clean release source checkout after the next code batch; physical execution remains unverified."
+    },
+    {
+      "id": "package",
+      "subsystem": "native packaging",
+      "status": "reproducible-build",
+      "evidence": "Two independent GoldHEN FPKGs from the optimized ELF compare byte-for-byte (23,920,640 bytes; SHA-256 1a4bda971a3537465c703ab5a7ca7f78a0a6b2e2799dabd5b63b105180220341); both passed 29 pkg_validate checks and verify_fpkg.",
+      "commit": "189edef",
+      "remaining": "Physical installation and end-to-end gameplay validation on the identified build."
+    },
+    {
+      "id": "musical-camera-control-flow",
+      "subsystem": "overlay uninitialized-state correction",
+      "status": "verified-build",
+      "evidence": "Generated ov132/sta_acting.c passes official Orbis compile with -Werror=sometimes-uninitialized and -ftrivial-auto-var-init=uninitialized. Full test_dsaddr corpus: 84 tests, 1 skipped. Full optimized Orbis target linked; ELF SHA-256 403473cfc77ddfc179ad27551eeba2ef267c7f2b2b97c18b837afdfb8c10c9ff. Two fixed-epoch FPKGs are byte-identical (SHA-256 e35fd6d1463b1c73ae53a235b3514d1bd7c11365120094f56f8e63ce5b512d96); both pass 29 pkg_validate checks and verify_fpkg.",
+      "remaining": "Musical camera interaction and all console runtime behavior remain unverified; review ov110 PMSIV_WORDWIN_GetThumbRow next."
+    },
+    {
+      "id": "wordwin-thumb-row-control-flow",
+      "subsystem": "overlay uninitialized-state correction",
+      "status": "verified-build",
+      "evidence": "Traced thumb y to [18,149] setters and n to the u16 maxTopRow domain; generated ov110/pmsiv_wordwin.c passes official Orbis compile with -Werror=sometimes-uninitialized and -ftrivial-auto-var-init=uninitialized. Full test_dsaddr corpus: 85 tests, 1 skipped. Full optimized Orbis target linked; ELF SHA-256 d54d7abd683f6dcea7fb6e406afb294870402ed3fa1173f4a128033775a31ecb. Two fixed-epoch FPKGs compare byte-for-byte (SHA-256 3d7cbe7d7820cd97ecbe41fbeb6a8b973338caecc89e7a8d7f855cc656a8e27f); both pass 29 pkg_validate checks and verify_fpkg.",
+      "remaining": "Physical word-window interaction remains unverified; review the ov175 wireless mode warning next."
+    },
+    {
+      "id": "wireless-report-mode-guard",
+      "subsystem": "network report control flow",
+      "status": "verified-build",
+      "evidence": "Invalid peer record kinds now return failure after the existing panic in both report paths. Strict official Orbis compile passes with -Werror=sometimes-uninitialized and -ftrivial-auto-var-init=uninitialized. Full test_dsaddr: 86 passed, 1 skipped. Full Orbis ELF linked. Two fixed-epoch FPKGs match (SHA-256 dcc8f1e193ef6c2f6b172f275c1fbcee01ad6d2d06cda927552aaebfb4400c1a), each passes 29 pkg_validate checks and verify_fpkg.",
+      "remaining": "Live wireless report behavior is untested."
+    },
+    {
+      "id": "runtime-build-provenance",
+      "subsystem": "build provenance",
+      "status": "hardware-validation-candidate",
+      "evidence": "Clean official optimized Orbis ELF embeds Eidos 422b313 and clean Aletheia 995615a30f; SDK 12.508.041; renderer GNMX-DS-composite with CPU G3D rasterization; seven-shader manifest SHA-256 265ba4b8bd1c26233c955489f4d673fd2d995aa9dab2ee9b6054000e9f99e31d. ELF SHA-256 fbe2c238b36c2167a71f1972277a04e8aba9755953d5707442667499c660292c. GoldHEN FPKG is 23,920,640 bytes, SHA-256 c5bc2fb9e2a7c8a2b33c00993c9496862adc44f4a46abe3f07a36345f29b42e2; 29 pkg_validate checks and verify_fpkg passed. Uploaded to /data/eidos/Eidos-PS4-01.00-422b313.pkg; FTP readback matches byte-for-byte and checksum.",
+      "remaining": "Install and verify this exact package on physical PS4 hardware; collect the new EIDOS_LOG.txt and report gameplay, rendering, storage, and frame pacing. This remains an experimental hardware-validation candidate, not a playable alpha.",
+      "commit": "422b313"
+    },
+    {
+      "id": "live-g3d-snapshot-overlay",
+      "subsystem": "native GPU geometry diagnostic",
+      "status": "hardware-validation-candidate",
+      "commit": "229a6a7",
+      "evidence": "Opt-in --g3d-snapshot-flat captures G3dSnapshot, converts up to 32,768 vertices, and submits flat-color triangles after DS compatibility composition while CPU rasterization remains active. Official optimized Orbis build linked. Clean ELF SHA-256 7258a9defd9e48fad8862ab761cda5557616d07543836f186e27aaf4d63bc7d4. GoldHEN FPKG: 23,920,640 bytes, SHA-256 5bcd23180013bd92a54275e39244c6cd833f7e67604e0b8a9726a4564220ef2b; 29 pkg_validate checks and verify_fpkg passed. Uploaded to /data/eidos/Eidos-PS4-01.00-229a6a7-snapshot-diagnostic.pkg and read back byte-for-byte (SHA-256 5bcd23180013bd92a54275e39244c6cd833f7e67604e0b8a9726a4564220ef2b). The latest 12,938-byte console log runs through frame 10,800 but lacks provenance and the snapshot-option log line, so it is not evidence for this package. Later FTP log download is 21,070 bytes (SHA-256 f376806bff7f073561b69c708c181a8127636f4b29bff1796eecb838b91fe4ac), with two runs and no provenance/snapshot-option line. Its newer run has a 62.25 ms/frame wall interval and 19,976.81 ms game-counter maximum at frame 6000, a severe-stall/timer-anomaly lead; it cannot be attributed to this FPKG.",
+      "remaining": "Klogger TCP connection to FTP host 10.0.0.9:3232 timed out; await the logger host address if different. Identify which binary produced the new run. Install the uploaded FPKG and verify provenance plus snapshot vertex/polygon diagnostics and a visual capture. Production graphics and gameplay acceptance remain incomplete."
+    }
+  ],
+  "campaign": [
+    {
+      "checkpoint": "new game",
+      "natural": "unverified-on-integrated-build",
+      "debug_assisted": "unverified-on-integrated-build"
+    },
+    {
+      "checkpoint": "introduction",
+      "natural": "unverified-on-integrated-build",
+      "debug_assisted": "unverified-on-integrated-build"
+    },
+    {
+      "checkpoint": "starter selection",
+      "natural": "unverified-on-integrated-build",
+      "debug_assisted": "unverified-on-integrated-build"
+    },
+    {
+      "checkpoint": "rival battles",
+      "natural": "unverified-on-integrated-build",
+      "debug_assisted": "unverified-on-integrated-build"
+    },
+    {
+      "checkpoint": "early routes",
+      "natural": "unverified-on-integrated-build",
+      "debug_assisted": "unverified-on-integrated-build"
+    },
+    {
+      "checkpoint": "towns and buildings",
+      "natural": "unverified-on-integrated-build",
+      "debug_assisted": "unverified-on-integrated-build"
+    },
+    {
+      "checkpoint": "required dialogue",
+      "natural": "unverified-on-integrated-build",
+      "debug_assisted": "unverified-on-integrated-build"
+    },
+    {
+      "checkpoint": "gyms",
+      "natural": "unverified-on-integrated-build",
+      "debug_assisted": "unverified-on-integrated-build"
+    },
+    {
+      "checkpoint": "Team Plasma encounters",
+      "natural": "unverified-on-integrated-build",
+      "debug_assisted": "unverified-on-integrated-build"
+    },
+    {
+      "checkpoint": "required scripted events",
+      "natural": "unverified-on-integrated-build",
+      "debug_assisted": "unverified-on-integrated-build"
+    },
+    {
+      "checkpoint": "late-game locations",
+      "natural": "unverified-on-integrated-build",
+      "debug_assisted": "unverified-on-integrated-build"
+    },
+    {
+      "checkpoint": "Elite Four",
+      "natural": "unverified-on-integrated-build",
+      "debug_assisted": "unverified-on-integrated-build"
+    },
+    {
+      "checkpoint": "final story",
+      "natural": "unverified-on-integrated-build",
+      "debug_assisted": "unverified-on-integrated-build"
+    },
+    {
+      "checkpoint": "credits",
+      "natural": "unverified-on-integrated-build",
+      "debug_assisted": "unverified-on-integrated-build"
+    },
+    {
+      "checkpoint": "postgame",
+      "natural": "unverified-on-integrated-build",
+      "debug_assisted": "unverified-on-integrated-build"
+    }
+  ],
+  "renderer_investigation": {
+    "date": "2026-11-28",
+    "question": "What is the smallest production path for native PS4 drawing of G3dSnapshot data while preserving the current CPU fallback and DS composition semantics?",
+    "scope": [
+      "engine/g3d/hw3d.h and engine/g3d/hw3d.c snapshot contract",
+      "engine/platform/plat_gl3d.c and engine/platform/plat_sdlgpu3d.c feature and fallback behavior",
+      "demo/eidos_boot.c PS4 and generic GPU frame paths",
+      "engine/platform/ps4/video_ps4.cpp GNMX resources and command submission"
+    ],
+    "evidence": [
+      "G3dSnapshot owns transformed clip-space vertices, indices, polygons, decoded texture copies, and DS render state.",
+      "GL and SDL GPU backends consume G3dSnapshot and report supported frame features through g3d_hw_gpu_features; unsupported frames retain CPU rasterization.",
+      "The PS4 boot path does not create EidosPlatform: boot_render_ps4 calls g2d_hw_render_dsmem and draws the resulting 256x192 DS images through a final GNMX compatibility pass.",
+      "The official SDK sample archive includes GNMX vertex-buffer, vertex-shader, depth-target, indexed-draw, and submit examples; the current PS4 backend only binds pixel shaders for fullscreen compatibility passes."
+    ],
+    "decision": "Keep the PS4 frame path and CPU rasterizer intact while prototyping a dedicated GNMX snapshot adapter. Do not advertise snapshot features as GPU-supported or enable raster skipping until feature coverage and fallback boundaries are proven.",
+    "implemented_slice": "Added checked triangle/quad-fan conversion from G3dSnapshot clip-space fixed-point vertices and RGB bytes into a linear float vertex stream in engine/platform/ps4/snapshot_vertices_ps4.c. The helper rejects malformed indices/counts and insufficient capacity before writing. It is compiled into the PS4 platform target and covered by a host CTest regression. Added two official PSSL shader sources for the converted flat-color vertex format, registered offline compilation and embedding, and added shader-blob accessors. They are prototypes and are not yet bound to GNMX. Added GNMX vertex shader parsing/relocation, fetch shader and input-offset setup, interleaved vertex-buffer binding, and a flat triangle-list scanout draw. The standalone minimal diagnostic now exercises it; the game path remains unchanged.",
+    "validation": "Strict host C99 test passes; CMake configured the full 427-unit boot and 976-source overlay graph and built test_ps4_snapshot_vertices (1/1 passed); official Orbis clang compiled the new helper with -Wall -Wextra -Werror. Official PSSL compiler generated 404-byte VS and 312-byte PS; an isolated seven-program manifest verified source/binary hashes and sizes; Orbis C++ compiled shader_blobs_ps4.cpp with generated headers. Official CMake built eidos_platform_ps4 and linked eidos_ps4_minimal.elf with all seven PSSL programs. ELF SHA-256 ab2199325c28b3d77532d9daf25ab9218aa6b440d2b7e39a33bba80aad4a45d7. Seven manifest source/binary hashes and sizes match. No hardware capture.",
+    "missing_evidence": [
+      "Physical-console execution and image capture of the diagnostic triangle.",
+      "Game boot path connection to actual G3dSnapshot frames.",
+      "Texture/material/depth/blend semantics, explicit capability classifier, and CPU fallback behavior for partially supported frames."
+    ],
+    "next_experiment": "After a physical capture confirms the diagnostic pipeline, connect a bounded set of real snapshot primitives behind an explicit diagnostic switch, and compare their raster output against the CPU renderer before enabling any GPU feature flags.",
+    "effort_budget": "One bounded implementation checkpoint; stop after the isolated target build and conversion evidence, or record the exact SDK/API blocker and next discriminating check.",
+    "stopping_condition": "Do not enable g3d_hw_skip_raster or claim production renderer coverage without physical image evidence, semantic differential checks, feature classification, and a whole-frame fallback for unsupported content."
+  }
+}

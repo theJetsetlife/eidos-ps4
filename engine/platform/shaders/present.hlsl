@@ -7,7 +7,14 @@
 // fragment shader's textures in space2, its uniforms in space3.  A texture
 // and its sampler share a binding (combined, as SDL's Vulkan path expects).
 
+#ifdef EIDOS_PSSL
+#define SV_Position S_POSITION
+#define SV_Target0 S_TARGET_OUTPUT0
+#define SV_VertexID S_VERTEX_ID
+ConstantBuffer VertexUniforms : register(b0)
+#else
 cbuffer VertexUniforms : register(b0, space1)
+#endif
 {
     float4 rect;            // x0, y0, x1, y1 in NDC
 };
@@ -27,10 +34,16 @@ VSOut vs_main(uint id : SV_VertexID)
     return o;
 }
 
+#ifdef EIDOS_PSSL
+Texture2D<float4> tex : register(t0);
+SamplerState smp : register(s0);
+ConstantBuffer FragmentUniforms : register(b0)
+#else
 [[vk::combinedImageSampler]] Texture2D<float4> tex : register(t0, space2);
 [[vk::combinedImageSampler]] SamplerState smp : register(s0, space2);
 
 cbuffer FragmentUniforms : register(b0, space3)
+#endif
 {
     float2 texsize;
     float2 dstsize;

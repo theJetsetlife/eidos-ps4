@@ -1,15 +1,21 @@
 # PS4 SDK environment
 
-Status date: 2026-11-24.
+Status date: 2026-11-28.
 
 ## Audited installation
 
 - SDK release: 12.508.041 (`SCE_ORBIS_SDK_VERSION` `0x12508041`).
 - Expected environment variable: `SCE_ORBIS_SDK_DIR`.
-- Current shell: the variable is not set.
+- Current interactive shell: the variable may be unset; set it for each
+  configure or build command that can trigger CMake regeneration.
 - Host: x86-64 Linux.
 - Installed SDK host tools: Windows x86-64 PE executables.
-- The installed Proton Wine binary can run the Windows SDK tools through build-host wrappers.
+- The installed SDK host tools are Windows PE executables. In the current
+  workspace, `/tmp/eidos-build-tools/bin` and the SDK host wrappers provide a
+  Proton-based route to invoke the official compiler tools from Linux. The
+  official `orbis-wave-psslc.exe` has successfully compiled PSSL shaders here.
+  This is a build-host arrangement; it does not add a compatibility runtime
+  to the Orbis application.
 - Target tree: present (headers, common graphics headers, libraries, modules,
   SDK implementation sources, and a limited installed sample set).
 - The user-provided SDK distribution archive also contains the official
@@ -21,31 +27,10 @@ Status date: 2026-11-24.
 - The official Publishing Tools 4.12 command was extracted from the
   supplied Windows MSI and its command list was verified through Proton.
 
-The SDK build also supports its standard Windows host. Both build routes
-produce native Orbis x86-64 output.
-
-## Linux build quirks observed with SDK 12.508.041
-
-- The host tools are Windows PE executables. On this Linux build host, the
-  installed Proton Wine runtime runs them through the repository's build-host
-  wrappers. Proton is only a host-side build dependency; the resulting ELF is
-  native Orbis x86-64.
-- Set `SCE_ORBIS_SDK_DIR` in the environment when configuring CMake. Having
-  only `ORBIS_SDK_ROOT` in an existing CMake cache is not sufficient for the
-  SDK integration and shader build setup.
-- PSSL compilation rejects some otherwise accepted HLSL spellings. Use
-  `ConstantBuffer Name : register(b0)` for constant buffers and `SampleLOD`
-  for explicit-level texture sampling in shared shader sources.
-- Put PSSL semantic compatibility macro aliases before shader declarations;
-  aliases introduced later do not fix earlier declarations for the compiler.
-- A clean CMake regeneration may relink all generated overlays before it
-  reaches the platform target. Preserve the configured build directory for
-  incremental shader and platform builds when possible.
-
-The official `orbis-wave-psslc.exe` compiled the remaining shared PS4 shaders
-with these source adjustments, and the `eidos_platform_ps4` target compiled
-and linked. This confirms the shader/toolchain path; it does not establish a
-package build or a hardware run.
+The official tools are not native Linux executables. Their successful use on
+this host depends on the existing Proton wrappers and should not be confused
+with a supported Sony Linux toolchain. The target application remains native
+Orbis x86-64; no host compatibility layer becomes a runtime dependency.
 
 Run the non-confidential audit with:
 
@@ -58,39 +43,36 @@ copy, hash, or print proprietary SDK contents.
 
 ## Required environment for an SDK build
 
-1. Use a supported Windows SDK host with the same 12.508.041 installation and
-   install the SDK samples and Publishing Tools from the official distribution
-   as needed.
-2. Set `SCE_ORBIS_SDK_DIR` to the SDK root (the directory containing
-   `host_tools` and `target`).
-3. Install CMake 3.21+, Ninja, and Python 3.11+ on the host.
+1. Set `SCE_ORBIS_SDK_DIR` to the SDK root (the directory containing
+   `host_tools` and `target`) whenever configuring or building. A cached
+   `ORBIS_SDK_ROOT` does not replace this toolchain environment check during
+   CMake regeneration.
+2. Set `ALETHEIA_ROOT` explicitly to the clean pinned dependency when
+   regenerating the existing build.
+3. Use CMake and Ninja from `/tmp/eidos-build-tools/bin` in this workspace;
+   the wrappers provide the installed CMake/Ninja and Proton-based SDK host
+   tool invocation.
 4. Install the official Publishing Tools before packaging.
 5. Keep ROMs, extracted assets, SDK material, and credentials outside Git.
 
-The SDK compiled and linked the ROM-independent diagnostic ELF. Package
-generation and PS4 hardware execution remain unverified.
+## PSSL source compatibility notes
 
-To build the standalone diagnostic with no Aletheia or game assets:
+The official Orbis PSSL compiler accepts the shared HLSL only after selecting
+PSSL-specific declarations and semantics. Use `ConstantBuffer Name :
+register(b0)` for PSSL constant buffers; Vulkan's `cbuffer` with `spaceN` is
+not valid PSSL syntax. PSSL's explicit texture LOD method is `SampleLOD`, not
+`SampleLevel`. Map system semantics such as position, vertex ID, color
+outputs, and depth output to their PSSL spellings before declaring the
+structures that use them; a late macro can compile while leaving a D3D
+semantic in the shader and produces warnings or missing outputs. Current
+shared shader wrappers keep these target-specific differences behind
+`EIDOS_PSSL`.
 
-```text
-cmake --preset ps4-diagnostics
-cmake --build --preset ps4-diagnostics
-```
+When a shader target compiles but warns that no position is written, treat it
+as a shader defect: a zero-filled position is not a usable fullscreen pass.
+Warnings about unused fragment parameters in a depth-only draw can be
+intentional, but check the emitted target/depth outputs and pipeline state.
 
-The output is `build/ps4-ps4-diagnostics/eidos_ps4_minimal.elf` with the preset's
-default binary directory. The diagnostic plays a one-second synthetic tone
-through the 32,768 Hz stereo input and 48 kHz AudioOut path by default, so a
-home-screen launch exercises audio. Pass `--no-audio` to skip it.
-
-To build the test PKG from the same build directory:
-
-```text
-cmake --build <build-dir> --target eidos_ps4_minimal_pkg
-```
-
-This runs `tools/ps4/make_fpkg.sh` (see `docs/ps4/PACKAGING.md`).
-
-The local full game build uses the sibling checkout as an external dependency.
-Aletheia's MIT grant covers its original tools and documentation and excludes
-its reverse-engineered `src/`. A publishable binary linking that code needs
-a separate rights basis. The standalone diagnostic avoids that dependency.
+The current branch has successful official PSSL shader compiles and a prior
+Orbis application link recorded in `ENGINEERING_LOG.md`. This does not prove
+package conversion, package installation, or hardware rendering.

@@ -36,7 +36,9 @@
 
 #include "dsmem.h"
 #include "g2d.h"
+#include "g2d_gpu.h"
 #include "port.h"
+#include "plat_dir.h"
 #include "port_test.h"
 
 /* ================================================================== */
@@ -420,12 +422,59 @@ static void test_objs(void)
     BW_CHECK_EQ("2x: cx 8 -> texel 4", rgb_of(g_top, 108, 100), C_YELLOW);
     BW_CHECK_EQ("2x: cx 15 -> texel 7", rgb_of(g_top, 115, 115), C_YELLOW);
 
-    /* Bitmap OBJ is reported, not drawn. */
-    oam_set(0, 3, (u16)(0x0C00u | 30u), 30u, 0);
+    /* Bitmap OBJs (mode 3): direct colour from OBJ VRAM, bit 15 shows the
+     * pixel.  2D mapping 256 dots wide (DISPCNT bit 5): tile 0 is the
+     * bitmap's corner, a row 512 bytes on, as arm9 double3Ddisp.c sets
+     * up the double 3D display. */
+    oam_set(0, 3, 0x0200, 0, 0);
+    io32(0x04000000u, 0x10000u | 0x0100u | 0x1000u | 0x20u);
+    vram_fill(0x06400000u, 0, 0x2000u);
+    vram16(0x06400000u, (u16)(0x8000u | GREEN));
+    vram16(0x06400000u + 512u * 2u + 2u * 2u, (u16)(0x8000u | BLUE));
+    oam_set(0, 4, (u16)(0x0C00u | 30u), 30u, (u16)(15u << 12));
     render(NULL);
-    BW_CHECK_EQ("bitmap OBJ flagged", g_flags[0] & G2D_HW_UNSUP_BITMAP_OBJ,
+    BW_CHECK_EQ("bitmap OBJ not flagged", g_flags[0] & G2D_HW_UNSUP_BITMAP_OBJ, 0u);
+    BW_CHECK_EQ("bitmap OBJ 2D: its corner", rgb_of(g_top, 30, 30), C_GREEN);
+    BW_CHECK_EQ("bitmap OBJ 2D: row 2 col 2", rgb_of(g_top, 32, 32), rgb5(0, 0, 31));
+    BW_CHECK_EQ("bitmap OBJ: bit 15 clear shows the BG", rgb_of(g_top, 31, 30), C_RED);
+    /* tile 33 is 8 dots across and 8 down */
+    vram16(0x06400000u + 8u * 512u + 8u * 2u, (u16)(0x8000u | YELLOW));
+    oam_set(0, 4, (u16)(0x0C00u | 30u), 30u, (u16)((15u << 12) | 33u));
+    render(NULL);
+    BW_CHECK_EQ("bitmap OBJ 2D: tile 33", rgb_of(g_top, 30, 30), C_YELLOW);
+    /* 1D (DISPCNT bit 6), 128-byte boundary: tile 1 starts at byte 128 */
+    io32(0x04000000u, 0x10000u | 0x0100u | 0x1000u | 0x40u);
+    vram16(0x06400000u + 128u, (u16)(0x8000u | WHITE));
+    vram16(0x06400000u + 128u + (8u + 1u) * 2u, (u16)(0x8000u | GREEN));
+    oam_set(0, 4, (u16)(0x0C00u | 30u), 30u, (u16)((15u << 12) | 1u));
+    render(NULL);
+    BW_CHECK_EQ("bitmap OBJ 1D: its first pixel", rgb_of(g_top, 30, 30), C_WHITE);
+    BW_CHECK_EQ("bitmap OBJ 1D: row 1 col 1", rgb_of(g_top, 31, 31), C_GREEN);
+    /* alpha 0 hides it; alpha 7 (a blend, not drawn as one) is flagged */
+    oam_set(0, 4, (u16)(0x0C00u | 30u), 30u, (u16)1u);
+    render(NULL);
+    BW_CHECK_EQ("bitmap OBJ alpha 0 hidden", rgb_of(g_top, 30, 30), C_RED);
+    oam_set(0, 4, (u16)(0x0C00u | 30u), 30u, (u16)((7u << 12) | 1u));
+    render(NULL);
+    BW_CHECK_EQ("bitmap OBJ alpha 7 flagged", g_flags[0] & G2D_HW_UNSUP_BITMAP_OBJ,
                 G2D_HW_UNSUP_BITMAP_OBJ);
-    BW_CHECK_EQ("bitmap OBJ not drawn", rgb_of(g_top, 30, 30), C_RED);
+
+    /* Affine bitmap OBJ: identity in a double-size canvas, then 2x scale. */
+    vram_fill(0x06400000u, 0, 0x200u);
+    vram16(0x06400000u, (u16)(0x8000u | GREEN));
+    vram16(0x06400000u + 7u * 2u, (u16)(0x8000u | BLUE));
+    oam_affine(0, 5, 256, 0, 0, 256);
+    oam_set(0, 4, (u16)(0x0F00u | 80u), (u16)(80u | (5u << 9)),
+            (u16)(15u << 12));
+    render(NULL);
+    BW_CHECK_EQ("affine bitmap not flagged", g_flags[0] & G2D_HW_UNSUP_BITMAP_OBJ, 0u);
+    BW_CHECK_EQ("affine bitmap double-size margin", rgb_of(g_top, 83, 84), C_RED);
+    BW_CHECK_EQ("affine bitmap left edge", rgb_of(g_top, 84, 84), C_GREEN);
+    BW_CHECK_EQ("affine bitmap right edge", rgb_of(g_top, 91, 84), rgb5(0, 0, 31));
+    oam_affine(0, 5, 128, 0, 0, 128);
+    render(NULL);
+    BW_CHECK_EQ("affine bitmap 2x left", rgb_of(g_top, 80, 80), C_GREEN);
+    BW_CHECK_EQ("affine bitmap 2x right", rgb_of(g_top, 94, 80), rgb5(0, 0, 31));
 }
 
 /* BG0 red everywhere at priority 0, BG1 green everywhere at priority 1. */
@@ -922,6 +971,150 @@ static void test_capture(void)
     BW_CHECK_EQ("FIFO source reads 0", bank16(bank_d, 2u), 0u);
 }
 
+/* Exporting the production GPU layer descriptions alone must not change the
+ * CPU frame or its display capture. Explicit per-screen skip requests are
+ * covered separately below. */
+static void test_gpu_export_reference(void)
+{
+    static u8 image3d[W * H * 4], reference_top[W * H * 4], reference_bottom[W * H * 4];
+    u32 i, generation;
+    const G2dGpuFrame *frame;
+    u8 *bank_d = bw_vram_bank(BW_VRAM_D, NULL);
+    u16 captured[2];
+
+    for (i = 0; i < W * H; i++) {
+        image3d[i * 4u] = 10;
+        image3d[i * 4u + 1u] = 20;
+        image3d[i * 4u + 2u] = 30;
+        image3d[i * 4u + 3u] = 255;
+    }
+    reset();
+    tile4(0x06000000u + 32u, 1);
+    pal_set(0, 0, 1, RED);
+    vram16(0x06004800u, 0x0001);
+    io16(0x04000008u, 1);
+    io16(0x0400000Au, (u16)(9u << 8));
+    io32(0x04000000u, 0x10000u | 0x8u | 0x0300u);
+    io32(0x04001000u, 0x10000u);
+    io16(0x0400006Cu, 0x4004u);
+    g2d_gpu_export(0);
+    g2d_gpu_skip_cpu(0);
+    g2d_gpu_main_3d(0);
+    BW_CHECK_EQ("GPU export reference render", render(image3d), 0);
+    memcpy(reference_top, g_top, sizeof g_top);
+    memcpy(reference_bottom, g_bottom, sizeof g_bottom);
+
+    g2d_gpu_export(1);
+    g2d_gpu_main_3d(1);
+    BW_CHECK_EQ("GPU export enabled render", render(image3d), 0);
+    BW_CHECK_EQ("GPU export preserves main pixels", memcmp(g_top, reference_top, sizeof g_top), 0);
+    BW_CHECK_EQ("GPU export preserves sub pixels", memcmp(g_bottom, reference_bottom, sizeof g_bottom), 0);
+    frame = g2d_gpu_frame(0);
+    BW_CHECK_EQ("GPU main frame exported", frame != NULL && frame->valid, 1);
+    if (frame != NULL && frame->valid) {
+        BW_CHECK_EQ("GPU main screen top", frame->screen, 0);
+        BW_CHECK_EQ("GPU main 3D enabled", frame->l3_on, 1);
+        BW_CHECK_EQ("GPU 3D priority", frame->l3_priority, 1);
+        BW_CHECK_EQ("GPU text BG1 enabled", frame->text[1].enabled, 1);
+        BW_CHECK_EQ("GPU brightness captured", frame->master_bright, 0x4004);
+        BW_CHECK_EQ("GPU palette captured red", frame->pal[0][1][0], 255);
+        generation = frame->bgv_gen;
+        render(image3d);
+        BW_CHECK_EQ("unchanged VRAM keeps generation", frame->bgv_gen, generation);
+        vram16(0x06004800u, 0x0002);
+        render(image3d);
+        BW_CHECK_EQ("changed VRAM advances generation", frame->bgv_gen != generation, 1);
+    }
+    io16(0x04000304u, 0); /* main on bottom */
+    render(image3d);
+    frame = g2d_gpu_frame(0);
+    BW_CHECK_EQ("GPU main screen follows swap", frame != NULL && frame->screen == 1, 1);
+
+    io8(0x04000243u, 0x80); /* D in LCDC mode */
+    g2d_gpu_export(0);
+    g2d_gpu_main_3d(0);
+    io32(0x04000064u, 0x81330010u);
+    render(image3d);
+    captured[0] = bw_rd16(bank_d);
+    captured[1] = bw_rd16(bank_d + 2);
+    memset(bank_d, 0, 128u * 1024u);
+    g2d_gpu_export(1);
+    g2d_gpu_main_3d(1);
+    io32(0x04000064u, 0x81330010u);
+    render(image3d);
+    BW_CHECK_EQ("GPU export preserves capture first pixel", bw_rd16(bank_d), captured[0]);
+    BW_CHECK_EQ("GPU export preserves capture second pixel", bw_rd16(bank_d + 2), captured[1]);
+    BW_CHECK_EQ("GPU export preserves capture completion", bw_io_read32(0x04000064u), 0x01330010u);
+    g2d_gpu_export(0);
+    g2d_gpu_main_3d(0);
+}
+
+/* DOUBLE3DDISP_InitOam covers the sub screen with twelve 64x64 bitmap
+ * OBJs starting at OAM byte 0x3a0. Its source is one linear capture. */
+static void test_double_display_objs(void)
+{
+    static u8 expected[W * H * 4], isolated[W * H * 4];
+    u32 x, y, slot = 0x3a0u / 8u;
+    u8 *capture;
+
+    reset();
+    io32(0x04000000u, 0x10000u);
+    io32(0x04001000u, 0x11020u);
+    g2d_gpu_export(1);
+    g2d_gpu_skip_cpu(0);
+    BW_CHECK_EQ("initial sub screen renders", render(NULL), 0);
+    BW_CHECK_EQ("initial sub screen exports", g2d_gpu_frame(1)->valid, 1);
+    capture = bw_vram_bank(BW_VRAM_D, NULL);
+    for (y = 0; y < H; ++y) {
+        for (x = 0; x < W; ++x) {
+            size_t pixel = (size_t)y * W + x;
+            int stripe = (x + 3u * y) % 17u == 0;
+            bw_wr16(capture + pixel * 2u, (u16)(0x8000u | (stripe ? GREEN : BLUE)));
+            expected[pixel * 4u + 1u] = stripe ? 255 : 0;
+            expected[pixel * 4u + 2u] = stripe ? 0 : 255;
+            expected[pixel * 4u + 3u] = 255;
+        }
+    }
+    for (y = 0; y < H; y += 64u) {
+        for (x = 0; x < W; x += 64u) {
+            oam_set(1, slot++, (u16)(0x0c00u | y), (u16)(0xc000u | x),
+                    (u16)(0xf000u | (y / 8u * 32u + x / 8u)));
+        }
+    }
+    BW_CHECK_EQ("bitmap display renders with GPU export", render(NULL), 0);
+    BW_CHECK_EQ("opaque bitmap OBJ frame exports", g2d_gpu_frame(1)->valid, 1);
+    BW_CHECK_EQ("captured bitmap on bottom", memcmp(g_bottom, expected, sizeof expected), 0);
+    BW_CHECK_EQ("isolated bitmap OBJs render", g2d_hw_objs_dsmem(1, isolated), 0);
+    BW_CHECK_EQ("isolated bitmap colours", memcmp(isolated, expected, sizeof expected), 0);
+
+    io16(0x04000304u, 0); /* sub on top */
+    g2d_gpu_skip_cpu(0);
+    BW_CHECK_EQ("swapped adaptive display renders",
+                g2d_hw_render_dsmem_adaptive(1, NULL, g_top, g_bottom, g_flags, NULL), 0);
+    BW_CHECK_EQ("captured bitmap on top", memcmp(g_top, expected, sizeof expected), 0);
+    BW_CHECK_EQ("opaque bitmap OBJ has CPU reference while requested",
+                g2d_gpu_cpu_skipped(1), 0);
+    g2d_gpu_skip_cpu_mask(1u); /* defer main only; the sub screen stays CPU-backed */
+    BW_CHECK_EQ("main-only GPU skip renders both screen slots",
+                g2d_hw_render_dsmem_adaptive(1, NULL, g_top, g_bottom,
+                                             g_flags, NULL), 0);
+    BW_CHECK_EQ("main-only GPU skip defers main", g2d_gpu_cpu_skipped(0), 1);
+    BW_CHECK_EQ("main-only GPU skip keeps sub CPU output", g2d_gpu_cpu_skipped(1), 0);
+    BW_CHECK_EQ("main-only GPU skip preserves visible sub screen",
+                memcmp(g_top, expected, sizeof expected), 0);
+    g2d_gpu_skip_cpu(1);
+    BW_CHECK_EQ("swapped bitmap OBJ frame can skip CPU composition",
+                g2d_hw_render_dsmem_adaptive(1, NULL, g_top, g_bottom, g_flags, NULL), 0);
+    BW_CHECK_EQ("opaque bitmap OBJ skips CPU composition", g2d_gpu_cpu_skipped(1), 1);
+    BW_CHECK_EQ("ordinary main screen still skips CPU composition", g2d_gpu_cpu_skipped(0), 1);
+    io32(0x04001000u, 0x10000u); /* game disables OBJs on the next frame */
+    BW_CHECK_EQ("next ordinary frame renders",
+                g2d_hw_render_dsmem_adaptive(1, NULL, g_top, g_bottom, g_flags, NULL), 0);
+    BW_CHECK_EQ("sub screen resumes GPU composition", g2d_gpu_cpu_skipped(1), 1);
+    g2d_gpu_skip_cpu(0);
+    g2d_gpu_export(0);
+}
+
 /* ================================================================== */
 /* Against the asset path, with game data                              */
 /* ================================================================== */
@@ -1092,6 +1285,116 @@ static int load_pose(int engine, const G2dRig *rig, u32 obj_vram)
     return (int)slot;
 }
 
+/* Run the original PSEL starter character and palette assets through the
+ * same DS OAM/VRAM reader as the game, then compare against the parsed-asset
+ * compositor. The 64x64 cells are a renderer fixture; this does not emulate
+ * PSEL's process or its selected-mon affine transition. */
+static int test_starter_resource_render(void)
+{
+    static u8 asset[W * H * 4];
+    static u8 indices[3][64u * 64u];
+    BwArcFile arc;
+    G2dNcgr character[3] = {{0}};
+    G2dPalette palette[3] = {{0}};
+    G2dPose pose[3] = {{0}};
+    G2dObjEntry objects[3] = {{0}};
+    G2dFrameDesc desc = {0};
+    u8 character_data[3][8192];
+    u8 data[8192];
+    unsigned slot;
+    int failures_before = bw_failures;
+    int result = 1;
+
+    if (bw_arc_open(&arc, "a/2/0/5") != 0) {
+        printf("  FAIL open original starter resource archive\n");
+        return 1;
+    }
+    for (slot = 0; slot < 3; ++slot) {
+        long size = bw_arc_read_member(&arc, 12u + slot,
+                                       character_data[slot], sizeof character_data[slot]);
+        unsigned tx, ty;
+
+        if (size <= 0 || g2d_ncgr_parse(&character[slot], character_data[slot],
+                                        (u32)size) != 0 ||
+            character[slot].pixel_fmt != G2D_NCGR_FMT_4BPP ||
+            character[slot].char_format != 0) {
+            printf("  FAIL parse starter character resource %u\n", slot);
+            goto done;
+        }
+        size = bw_arc_read_member(&arc, 2u * slot + (slot == 0 ? 0u : 1u),
+                                  data, sizeof data);
+        if (size <= 0 || g2d_palette_append_nclr(&palette[slot], data,
+                                                 (u32)size) != 0 ||
+            palette[slot].count < 16u) {
+            printf("  FAIL parse starter palette resource %u\n", slot);
+            goto done;
+        }
+        pose[slot].width = pose[slot].height = 64u;
+        pose[slot].indices = indices[slot];
+        for (ty = 0; ty < 8u; ++ty) {
+            for (tx = 0; tx < 8u; ++tx) {
+                u8 block[64];
+                unsigned y;
+                g2d_ncgr_block(&character[slot], ty * 8u + tx, block);
+                for (y = 0; y < 8u; ++y) {
+                    memcpy(indices[slot] + (ty * 8u + y) * 64u + tx * 8u,
+                           block + y * 8u, 8u);
+                }
+            }
+        }
+        objects[slot].pose = &pose[slot];
+        objects[slot].pal = &palette[slot];
+        objects[slot].x = 32 + (s32)slot * 64;
+        objects[slot].y = 64;
+    }
+
+    desc.objs = objects;
+    desc.n_objs = 3;
+    desc.backdrop_pal = &palette[0];
+    g2d_frame_compose_desc(&desc, W, H, asset);
+
+    reset();
+    for (slot = 0; slot < 3; ++slot) {
+        unsigned tile;
+        for (tile = 0; tile < 64u; ++tile) {
+            u8 block[64], packed[32];
+            unsigned p;
+            g2d_ncgr_block(&character[slot], tile, block);
+            for (p = 0; p < 32u; ++p) {
+                packed[p] = (u8)(block[p * 2u] | (block[p * 2u + 1u] << 4));
+            }
+            vram_put(0x06400000u + (slot * 64u + tile) * 32u,
+                     packed, sizeof packed);
+        }
+        for (tile = 0; tile < 16u; ++tile) {
+            pal_set(0, 1, slot * 16u + tile,
+                    to555(palette[slot].colors[tile]));
+        }
+        oam_set(0, slot, (u16)(64u),
+                (u16)(32u + slot * 64u + (3u << 14)),
+                (u16)(slot * 64u | (slot << 12)));
+    }
+    pal_set(0, 0, 0, to555(palette[0].colors[0]));
+    io32(0x04000000u, 0x10000u | 0x1000u | 0x10u);
+    if (render(NULL) != 0) {
+        printf("  FAIL render original starter resource fixture\n");
+        goto done;
+    }
+    BW_CHECK_EQ("starter NCGR/NCLR OAM output matches asset compositor",
+                cmp_screens("PSEL starter resources", g_top, asset), 0);
+    BW_CHECK_EQ("starter resource fixture has visible pixels",
+                non_flat(g_top) > 1000u, 1);
+    result = bw_failures == failures_before ? 0 : 1;
+
+done:
+    for (slot = 0; slot < 3; ++slot) {
+        g2d_ncgr_free(&character[slot]);
+        g2d_palette_free(&palette[slot]);
+    }
+    bw_arc_close(&arc);
+    return result;
+}
+
 static int test_against_assets(void)
 {
     static u8 asset[W * H * 4];
@@ -1108,12 +1411,17 @@ static int test_against_assets(void)
     G2dFrameDesc desc;
     G2dWindows win;
     G2dBlend blend;
-    int n_oam;
-
-    if (bw_arc_open(&title_arc, "titledemo.narc") != 0) {
-        printf("  skipped: no game data (titledemo.narc) under %s\n", bw_data_root());
-        return 0;
+    int n_oam, rc;
+    char archives[1100];
+    BW_REQUIRE("archive tree path", bw_data_path(archives, sizeof archives, "a") == 0);
+    if (bw_plat_path_kind(archives) == BW_PATH_NONE && !bw_data_exists("titledemo.narc")) {
+        printf("  skipped: no game data under %s\n", bw_data_root());
+        return 77;
     }
+    BW_REQUIRE("archive tree is a directory", bw_plat_path_kind(archives) == BW_PATH_DIR);
+    BW_CHECK_EQ("original starter resources traverse the shared renderer",
+                test_starter_resource_render(), 0);
+    BW_REQUIRE("title archive opens", bw_arc_open(&title_arc, "titledemo.narc") == 0);
     memset(&nscr, 0, sizeof(nscr));
     memset(&ncgr, 0, sizeof(ncgr));
     memset(&pal, 0, sizeof(pal));
@@ -1155,16 +1463,20 @@ static int test_against_assets(void)
     BW_CHECK_EQ("title scrolled one more differs", cmp_screens("title+1", g_top, asset), 1);
 
     /* 2. The rig pose alone on the sub engine. */
-    if (bw_arc_open(&rig_arc, "a/0/0/4") != 0) {
-        printf("  skipped: no a/0/0/4\n");
-        goto out_title;
-    }
+    rc = bw_arc_open(&rig_arc, "a/0/0/4");
+    BW_CHECK_EQ("sprite rig archive opens", rc, 0);
+    if (rc != 0) goto out_title;
     memset(&rig, 0, sizeof(rig));
     memset(&pose, 0, sizeof(pose));
-    BW_CHECK_EQ("rig loads", g2d_rig_load(&rig, &rig_arc, 25u * 20u, 20u), 0);
-    BW_CHECK_EQ("pose composes",
-                g2d_compose_pose(&rig.ncgr, &rig.ncer, rig.has_nanr ? &rig.nanr : NULL,
-                                 &rig.nmcr.groups[0], 0, rig.palette.count, &pose), 0);
+    rc = g2d_rig_load(&rig, &rig_arc, 25u * 20u, 20u);
+    BW_CHECK_EQ("rig loads", rc, 0);
+    if (rc != 0) goto out_rig;
+    BW_CHECK_EQ("rig has a first group", rig.nmcr.num_multi_cell > 0, 1);
+    if (!rig.nmcr.num_multi_cell) goto out_rig;
+    rc = g2d_compose_pose(&rig.ncgr, &rig.ncer, rig.has_nanr ? &rig.nanr : NULL,
+                          &rig.nmcr.groups[0], 0, rig.palette.count, &pose);
+    BW_CHECK_EQ("pose composes", rc, 0);
+    if (rc != 0) goto out_rig;
 
     memset(&obj, 0, sizeof(obj));
     obj.pose = &pose;
@@ -1231,6 +1543,7 @@ static int test_against_assets(void)
     BW_CHECK_EQ("title + pose + window + blend: hw == asset",
                 cmp_screens("combined", g_top, asset), 0);
 
+out_rig:
     g2d_pose_free(&pose);
     g2d_rig_free(&rig);
     bw_arc_close(&rig_arc);
@@ -1242,27 +1555,32 @@ out_title:
     free(ncgr_buf);
     free(nclr_buf);
     bw_arc_close(&title_arc);
-    return 0;
+    return bw_failures ? 1 : 0;
 }
 
 int main(int argc, char **argv)
 {
+    int assets_only = argc > 2 && strcmp(argv[2], "--assets-only") == 0;
+    int synthetic_only = argc > 2 && strcmp(argv[2], "--synthetic-only") == 0;
+    int asset_result = 0;
     BW_TEST_SETUP(argc, argv);
 
-    test_display();
-    test_text_priority();
-    test_objs();
-    test_windows();
-    test_blend();
-    test_affine_bg();
-    test_extpal();
-    test_3d();
-    test_3d_alpha();
-    test_mosaic();
-    test_capture();
-    if (test_against_assets() != 0) {
-        BW_REPORT("test_hwcompose");
+    if (!assets_only) {
+        test_display();
+        test_text_priority();
+        test_objs();
+        test_windows();
+        test_blend();
+        test_affine_bg();
+        test_extpal();
+        test_3d();
+        test_3d_alpha();
+        test_mosaic();
+        test_capture();
+        test_gpu_export_reference();
+        test_double_display_objs();
     }
-
-    BW_REPORT("test_hwcompose");
+    if (!synthetic_only) asset_result = test_against_assets();
+    printf("test_hwcompose: %d checks, %d failures\n", bw_checks, bw_failures);
+    return bw_failures || (asset_result != 0 && asset_result != 77) ? 1 : asset_result;
 }

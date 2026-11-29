@@ -1,0 +1,3 @@
+#define EIDOS_PSSL 1
+#define fs_main main
+#include "../../engine/platform/shaders/comp3d.hlsl"

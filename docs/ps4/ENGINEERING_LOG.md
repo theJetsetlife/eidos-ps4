@@ -1,45 +1,77 @@
 # PS4 engineering log
 
-## 2026-11-24 — New Game intro reached; particle resource layout is next
+## 2026-11-28 — Canonical battle-backdrop camera transform
 
-- Continued from the existing host `eidos_boot` integration, without resetting
-  or reverting the PS4 worktree. Corrected the LP64 title-menu row path:
-  `STARTMENU_BuildRowList`, `STARTMENU_StateSelectRow`, and `STARTMENU_MenuExit`
-  now agree on native `StartMenuWork` fields; the 32-bit path keeps DS offsets.
-  This removed the invalid Continue route and allowed the scripted input to
-  enter the New Game intro.
-- A host build of `eidos_boot` completed and linked after the menu changes.
-  The later run with `START@4800 A@7000` entered overlays 67/88/204 and reached
-  intro particle initialization.
-- Fixed two further LP64 particle assumptions: the ROM's 16-entry
-  `sSystemEngineIds` table stores ARM-width callback addresses, so the native
-  path now uses the matching 16 native slot allocator functions; the
-  `VramNodeHeap` internal list heads now hold native pointers on LP64 while
-  preserving the DS-width fields on 32-bit builds.
-- Replaced calls through the 32-bit texture/palette allocator globals with
-  typed `NNSi_GfdCallDefaultAlloc*` accessors and update their native sidecars
-  when the linked VRAM manager becomes the default. The latest host target
-  builds and links with these changes.
-- Latest GDB stop: frame 7,031 in
-  `SPL_EMITTER_AllocTexVramList`, called from `PARTICLE_ApplyLoadHandlers` in
-  overlay 204. At the stop, `o->texCount` is 22,373, iteration 2 has
-  `tex->resource == NULL`, and the fault is reading its texture resource
-  flags. The next investigation is the layout/initialization of
-  `RigObject`, `SPLTexture`, and the resource-row list in the intro particle
-  work buffer; inspect raw words around `o`, `o->textures`, and each texture
-  entry, then trace the routine that populates the rig object. Do not mask the
-  bad count or skip null rows until the expected original data layout is
-  established.
-- Build/runtime status is host-only. No Orbis target compile, Sony executable
-  conversion, package generation, hardware test, title-screen presentation,
-  or gameplay verification is claimed. The SDK toolchain remains unavailable
-  on the Linux host as documented above.
+The OpenGL and SDL GPU renderers contained identical local implementations of
+the battle backdrop's camera/projection matrix. Moved the shared calculation
+to `bmap_battle_view_matrix` in `engine/world/bmap.h`; both backends continue
+to obtain the game view scale through `g3d_mtx_view_scale` and convert fx32 to
+float before calling it. The helper preserves the existing look-at basis,
+projection coefficients, and clip-row convention. It does not implement the
+PS4 battle backdrop or fix battle initialization.
 
-## Handoff for Claude
+Added `test_bmap_matrix`, independent of ROM/game data, checking all 16 matrix
+coefficients for a known camera, projection, and nonuniform view scale. The
+test compiled under strict C99 with the project's POSIX feature macro and
+under GNU C99, and passed 16/16 checks. Both desktop GPU translation units
+passed syntax-only compilation using their configured optimized build flags.
+`git diff --check` passed. CMake's incremental build was interrupted during
+its automatic full overlay-plan regeneration, before target compilation; the
+focused test was therefore run directly. No full host/Orbis link, hardware
+run, gameplay replay, or package was performed.
 
-Resume from [CLAUDE_HANDOFF.md](CLAUDE_HANDOFF.md). The key current blocker is
-the LP64 particle `RigObject`/texture resource layout at frame 7,031; the
-previous `0xffff` Continue path has been superseded by a corrected menu path.
+Next: trace the reported battle initialization failure independently, then
+extend the renderer to consume real battle backdrop semantics. Retain the PS4
+preflight rejection until map/sky/fog/front/leaf/translucency behavior and
+resource ownership are actually implemented and validated.
+
+## 2026-11-28 — Context-driven rendering and battle handoff checkpoint
+
+Saved the authoritative state for continuation by another developer. Eidos
+`release` is clean at `fb1ebe342e60dfbd560e4857e61bc5277e666649`, matching
+`origin/release`. The separate primary checkout is dirty and remains
+untouched. Aletheia is intended to be pinned to clean
+`995615a30f1b1d47109d435a7cb355983ec32e18`; verify its actual state and the
+SDK/build cache before any future build. No code changes, package, console
+upload, install, or gameplay replay occurred for this documentation checkpoint.
+
+The handoff in `CLAUDE_HANDOFF.md` was rewritten as the current agent handoff
+and consolidates the active goal, user constraints, checkout/dependency
+provenance, physical evidence, renderer state, validation distinctions,
+immediate source leads, and the evidence-driven development method. Older
+entries in this log remain historical and must be interpreted using their
+recorded revisions; they are not all evidence for current HEAD.
+
+At current HEAD, commit `5851981` adds CPU reconstruction from supported 3D
+snapshots for fallback and permits deferring eager CPU rasterization on
+eligible experimental PS4 frames. Commit `970afbf` allows eligible native
+frames to skip main-screen CPU composition while preserving the sub-screen
+CPU output. Commit `fb1ebe3` scopes that skip to one output frame. Native
+submission failure/capture/unsupported features use reference output. This
+path remains opt-in and is not hardware-validated. It does not establish GPU
+activation, output correctness, GPU time, lower physical frame time, or
+production rendering. In particular, `backdrop.valid` battle scenes are
+rejected by native snapshot preflight and continue to require the CPU path.
+
+Latest supplied hardware evidence belongs to Eidos `af885df` with dirty
+Aletheia `f15bb66`, so it cannot be treated as a validation of clean pinned
+dependency `995615a`. The report describes battle not initializing in an
+earlier observed scenario and severe 3D lag in intro/character selection;
+neither is fixed or established by this checkpoint. The same supplied profile
+reports a 239.72 ms software-raster peak, 17.94 ms slow-interval average,
+10.60 ms main 2D average, roughly 30 engine frames/s during the slow interval,
+zero native recording counters, zero reported VRAM, and SaveData mount
+failure. These values motivate dependency provenance, truthful renderer
+selection/fallback/resource/submission/GPU-time instrumentation, and native
+map/2D work; they are not presented as current-build measurements or displayed
+FPS. No package may be built until the full source/regression audit is complete.
+
+The resumed investigation inspected shared battle backdrop matrix code in
+`plat_gl3d.c` and `plat_sdlgpu3d.c`, and the PS4 `BmapScene`/snapshot path. A
+shared camera-matrix helper was identified as a possible bounded convergence
+step; it has not been implemented. Do not mistake that possible refactor for a
+battle fix. Handoff points to the exact files and describes a dependency-led
+next sequence. No game replay is required to resume source-level analysis.
 
 ## 2026-11-24 — Sound command pointer-width and runtime progress
 
@@ -1134,80 +1166,1331 @@ frames/VBlank interrupts and resident overlays `10 11 88`. This is host-side
 LP64 evidence only. Sony compilation, target input, and PS4 hardware behavior
 remain unverified.
 
-# 2026-11-24 — Trace title-menu sound archive lookup on LP64
+# 2026-11-27 — First on-console run through the opening
 
-Added LP64-native storage for the live `NNSSndArc` object because its embedded
-`FSFile` and archive pointers do not fit the fixed-size `_SndArc` DS data
-object. Changed the native-width sound-heap payload boundary to 0x40 bytes and
-expanded each allocation accordingly; ILP32 retains the original 0x20-byte
-boundary. The host boot target compiles and links with both changes.
+Status: the game package installs on a PS4 Slim (firmware 13.52, jailbroken),
+imports the player's ROM, boots the game, and the player reached the player's
+bedroom after the opening. Sound, the heap faults and the storage faults below
+were fixed from that run. Gameplay beyond the bedroom, battles on hardware,
+saves across an update, and the display path's quality are not yet verified.
 
-A scripted run with `START@4800` and `A@7000` now reaches the title menu's
-`STARTMENU_StateSelectRow` input handler, then faults in the 0x54c menu sound
-effect lookup. GDB confirms the live archive object is the native sidecar,
-but `NNS_SndArcGetSeqParam` returns null and the INFO buffer contains allocator
-metadata instead of a valid SDAT `INFO` header. Thus the original archive
-pointer-overlap fault is removed, but sound-archive data loading/heap layout is
-still corrupt and the menu cannot be considered functional. This remains
-host-side LP64 diagnostic evidence; no Orbis build, audio output, or hardware
-test was performed.
+## What the console run found, each checked against the SDK 12.508 reference
 
-Follow-up tracing established that `FS_ReadFile` initially fills the INFO
-buffer correctly (`INFO`, expected block size, and section offsets). The
-LP64 frame-heap allocator had one remaining fixed `0x24` step in
-`NNS_FndAllocFromFrmHeapEx`, despite its initializer and cursor access using
-the native `sizeof(NNSiFndHeapHead)`. Changed that step only for LP64, and
-reserved an aligned native `NNSSndHeap` header before its frame heap. The
-build, `test_heap`, and `test_boot_run` pass. The scripted A input still faults
-at the same sequence lookup, so these layout corrections are not yet a
-verified fix; identify which later heap operation overwrites INFO before
-claiming sound-archive loading works.
+- **SaveData directory names** may use only `a-z A-Z 0-9 - . @`
+  (`SceSaveDataDirName`). An underscore made `sceSaveDataMount2` return
+  `SCE_SAVE_DATA_ERROR_PARAMETER` (`0x809f0000`). Names are now
+  `eidos-ps4-saves` and `eidos-ps4-game-data`. When SaveData is unavailable
+  the platform layer falls back to plain folders under `/data/eidos`.
+- **AudioOut:** the MAIN port is opened for `SCE_USER_SERVICE_USER_ID_SYSTEM`;
+  a player's user id returns `SCE_DEVICE_SERVICE_ERROR_INVALID_USER`
+  (`0x809b0001`).
+- **Exit status:** the system reports a non-zero exit status of the main
+  function as an application crash. All exits end with status 0; the real
+  status goes to the run log. `sceSystemServiceLoadExec` takes only programs
+  under `/app0/` and is not a way to quit.
+- **Splash screen:** `sce_sys/pic1.png` stays over the application, system
+  dialogs included, until `sceSystemServiceHideSplashScreen()` is called.
+- **Message dialogs** run in another process: the status is `NONE` until it
+  starts, then `INITIALIZED`, `RUNNING`, `FINISHED`. Waits end on `FINISHED`.
+  The ROM prompt is a single OK button: confirm installs, back skips.
+- **File size:** `fstat` is refused in the application sandbox for `/data`;
+  the size is taken by seeking to the end. The SDK libc has no `fseeko`,
+  `ftello`, `dup2`, `signal.h`, `sigaction` or `sceKernelDebugOutText`.
+- **libc heap:** the default cap made the ROM import fail with out of memory.
+  `sceLibcHeapSize` is unlimited and `sceLibcHeapExtendedAlloc` is 1.
+- **USB:** `/mnt/usbN` is not visible from the application sandbox even when
+  a file transfer client shows the drive mounted. The ROM search also covers
+  `/data/eidos/rom`, which the application creates.
+- **Run log:** stdout and stderr go to `EIDOS_LOG.txt` (a USB drive if one is
+  accepted, else `/data/eidos`). A log without the closing `exit` line means
+  the program crashed or hung.
 
-An INFO-signature hardware watchpoint identified the actual later writer:
-`NNS_GfdRegisterNewVramTransferTask` wrote its task record into the INFO block
-because the VRAM ring/task array used a DS pointer table with LP64 task
-records. Added an LP64 native queue, 48 task slots (the verified game
-initialization capacity), native ring-field access, and a native loader table.
-The 36-entry loader table order was checked against Aletheia's
-`layout/data_objects.json` and `layout/function_addrs.tsv`. Scripted A input
-then progressed through the menu sound lookup and menu exit into
-`GAMESYSTEM_Setup`; LP64 sidecars were added for the `GAME_BEACON_Work`, zone
-manager, and MT RNG pointer globals as those startup stages exposed them.
+## Faults found running the game at 8-byte pointers (host, AddressSanitizer)
 
-The current 14,000-frame scripted run reaches overlay 20 and then stops at
-frame 7,033 with Aletheia's archive bounds panic: event loading is called with
-zone ID `0xffff` and requests member 17,993. The menu sound corruption is no
-longer the stopping point, but new-game scene initialization and valid initial
-zone/event data are not established. `test_heap` and the standard
-6,000-frame `test_boot_run` pass after these changes. All results are host
-LP64 diagnostics only; Sony tools and PS4 hardware remain untested.
+All in `tools/dsaddr.py`, each with a unit test that fails without the fix:
 
-## 2026-11-26: diagnostic test PKG
+- Ability, field, position and side handler registries are rows of 32-bit
+  words on the DS; they are read as words, not native structs
+  (`sdk/battle_registry.h`).
+- Trainer AI script jumps are signed 32-bit offsets; added as unsigned to a
+  64-bit cursor a backward jump landed 4 GiB ahead.
+- The battle core's layout in `patch_ov093_btlv_core.c` differed from the
+  game's header (two fields were ints, not pointers); LP64 offset asserts
+  were added.
+- The print stream's task work (`struct TextPrinter`) and the music switch
+  set (`struct IssSwitchSet`) were allocated at their DS sizes. The print
+  stream deleted its task and then cleared a field inside the freed block.
+  These caused the libc heap error on the console and streaks in text boxes.
+- Instrument banks: at 8-byte pointers the game keeps wave-archive links in a
+  native side table, so the bank file's DS-width slot (`+0x18 + 8 * i`) that
+  the sound driver reads stayed empty and no instrument note sounded. The
+  slot is now written and cleared with the links.
 
-- Blocker: no FSELF step. `orbis-bin` does not produce FSELF output.
-- Fix: `tools/ps4/make_fpkg.sh`. It runs a Python 3 port of OpenOrbis
-  `make_fself.py` (made by `port_make_fself.sh`), verifies with
-  `check_fself.py`, fake-signs SDK `libc.prx` into `sce_module/`, and builds
-  `param.sfo`, gp4 and PKG with PkgTool.Core. The CMake target is
-  `eidos_ps4_minimal_pkg`.
-- Verification: `check_fself.py` OK (5 data segments equal to the ELF, digest
-  and paid match). `pkg_validate` reported 28 OK lines. `pkg_extract` output
-  for `eboot.bin` and `libc.prx` is byte-identical to the staged files.
-- The diagnostic tone now defaults on (`--no-audio` disables it), because a
-  home-screen launch passes no arguments.
-- Next: install and launch on a console that accepts fake PKGs and read the
-  kernel log.
+## Tests added
 
-## 2026-11-26: official Publishing Tools PKG
+`test_ps4_rules` (source rules from the items above), the `dsaddr` LP64 path
+rules, `test_battle_registry`, `test_wav_level`, an AudioOut mock that rejects
+a non-system user, and scripted boot scenarios (`test_boot_battle_trainer`,
+`test_boot_new_game_intro`, `test_boot_intro_audio`) that skip without game
+data. The host suite passes in full (127 tests; five skipped or disabled).
 
-- Blocker: every `orbis_pub_cmd.exe` command failed with "The version of
-  sc.exe is invalid or missing".
-- Cause: only `orbis_pub_cmd.exe` and its DLL had been extracted. The tool
-  loads `ext\sc.exe` from the full MSI layout.
-- Fix: extracted the full MSI to `<SDK>/../publishing-tools-4.12` with an
-  `ext/` folder. Added `tools/ps4/make_pkg_official.sh`. The CMake target
-  `eidos_ps4_minimal_pkg` now uses the official route; the fake route is
-  `eidos_ps4_minimal_fpkg`.
-- Verification: `img_verify` passed with 0 errors after adding `pic1.png`
-  and `libSceFios2.prx`. Remaining warnings: nptitle, NEO, PS5 TRC, trophy.
-- Next: install on a development or test kit and capture the target log.
+## Open
+
+- A read a few bytes past a tile buffer when the title logo's characters are
+  uploaded (AddressSanitizer, `GX_LoadBG1Char`).
+- The sound driver's driver-info command is refused at 8-byte pointers (the
+  game's reader expects its own native layout of the sequencer state, 0x1320
+  bytes against the 0x11E0 the game hard-codes); the game does not depend on
+  the answer yet.
+- `gBtlEventFactorList` and `gBtlEventVarStack` are file-local in
+  `btl_event.c` after the rewrite while `patch_ov093_btl_event.c` still uses
+  the DS-bound externs; handler execution is unverified.
+- Display: the DS frame still goes through the transitional 1080p path.
+- Hardware: saves across a package update, battles, and performance.
+
+# 2026-11-27 — Optimized build validation and visible touch position
+
+Recovered state from the clean upstream integration branch rather than the
+older dirty SDK checkout. Upstream HEAD was verified as `6d8a7a95`; the
+Aletheia checkout matches the committed `995615a30f` pin. Existing native
+SDK services, static overlay linkage, original serialized-data decoding and
+offline shader compilation are useful foundations. The transitional renderer
+still rasterizes game 3D on the CPU and uploads DS-resolution screens; a 1080p
+scanout does not establish native-detail rendering or measured 60 FPS.
+
+The optimized host trainer replay exposed a native output-pointer defect:
+`BTLV_MCSS_PlayCry` supplied a four-byte local word to
+`BTL_MAIN_GetVoiceOfSlot`, which writes a native pointer. GDB stopped at the
+stack-canary failure in the cry caller. The LP64 adaptation now supplies a
+`PerapVoice *` slot and converts its value into a separate `void *` slot for
+`PM_VOICE_Play`, preserving pointer types and the no-recording path. The
+32-bit source remains unchanged. The new regression fails against the old
+generator. All 15 LP64 path-rule tests pass, and the corrected optimized
+trainer scenario completes 8,000 frames. That scenario checks survival and
+overlay residency, not complete battle mechanics or return to the field.
+
+The initial optimized host suite had three failures: the trainer defect and
+two sandbox-dependent tests (localhost sockets and application cache access).
+Both sandbox-dependent tests pass outside the sandbox. Optimized new-game
+intro and intro-audio scenarios also pass. Three tests skip for unavailable
+external inputs and two remain disabled; these are not validated behavior.
+
+The game release configure preset now explicitly selects `-O2 -DNDEBUG` for
+C and C++, with a `ps4-game-fpkg` build preset. A packaging target's name did
+not previously guarantee optimized compiler flags. The existing optimized
+SDK build uses explicit `-O2` cache flags; its configuration is recorded
+separately from the preset for provenance.
+
+The user reports touchpad-to-letter cursor misalignment, missing keyboard
+highlight graphics, and missing settings selection graphics. The presenter
+previously hid its stylus marker during touchpad contact. Gameplay input and
+the marker now share one bounded coordinate conversion; contact displays the
+marker at the exact submitted DS touch position. Host tests cover the center,
+edges, out-of-range samples, zero resolution, release and disconnect. This
+provides aiming feedback but does not establish a fix for the game's missing
+selection graphics. Investigate keyboard/settings highlights and missing
+starter sprites as potentially shared rendering defects; do not substitute
+the port marker for game UI fidelity.
+
+Critical path: validate the optimized SDK package and compare console phase
+timings; reproduce missing selection/sprite rendering; validate normal battles,
+save/reload and updates on hardware; implement the production graphics backend.
+Console installation, performance and visual verification of these new changes
+are pending. Do not label this checkpoint a verified playable alpha.
+
+# 2026-11-27 — Encounter heap-query closure
+
+The user-reported battle flicker crash has concrete console evidence: the run
+stops at frame 5302 with a panic in sub_02060E6C, overlays 10 11 18 20 21 24 30
+73 resident. The old LP64 boot exclusion removes the canonical typed free-list
+query even though Aletheia now supplies it. Retain both arena queries in the
+boot closure and forward the historical largest-block name to its canonical
+implementation. This restores real queries over the native arena; it does not
+claim that malloc-backed allocations have DS arena fragmentation semantics.
+
+A source-derived compiled regression uses the actual adapted ExpHeap and
+MBlock declarations, the actual query bodies, and the historical-name
+forwarders. Empty lists, multiple blocks, changed lists, and signed alignment
+requests from 4 through 256 bytes pass. The test also exposed the LP64
+largest-block adaptation's remaining 16-byte DS payload offset and its separate
+HeapBlock view. It now reads MBlock and uses sizeof(*blk). Against the pre-fix
+generator the executable fails its aligned-capacity check (exit 5).
+
+The heap query may be reached from allocation-failure diagnostics. Print the
+original requested heap, size, site pointer and tag before the diagnostic walk,
+so a secondary failure cannot mask that request. Console verification is still
+required; the stub panic alone does not prove the original allocation failed.
+
+A read-only copy of the console save completed a 14000-frame host replay, but
+without entering the encounter. A debug-injected normal encounter instead
+faults in the legacy debug_party_count helper through its fixed GameSystem
+field view. This is a distinct diagnostic LP64 boundary, not a reproduction of
+the console crash, and must not be reported as such. The console save was not
+modified. The battle-only replay remains useful but skips the transition.
+
+SDK compilation/package validation succeeded for b42be6c before this heap batch;
+the heap batch is rebuilding. Update target evidence only after that build and
+physical retest. The prior package has not been replaced on the console.
+
+The generated boot cut list exposed the deeper closure issue: address-named
+forwarders themselves mark the canonical functions as replacements by their
+shared DS addresses. Removing only explicit exclusion rows is insufficient.
+The game-boot source selection must also omit those query stubs. Non-game and
+small configurations retain their explicit fallback diagnostics. The new test
+checks the actual generated boot cut list and library source list, in addition
+to runtime query values, and rejects the previous generated configuration.
+
+For the normal-encounter reproduction, replace 25 UI reads of GameSystem's
+fixed DS game-data/field-map offsets with GAMESYSTEM_GetGameData and
+GAMESYSTEM_GetFieldMap. Shared typed accessor helpers now serve the diagnostic
+party, encounter, warp and related consumers. The actual optimized host compile
+command passes a syntax check with implicit declarations treated as errors.
+Runtime validation follows the rebuilt game; this does not by itself establish
+normal encounter completion.
+
+Both host and official SDK links verified that the canonical query bodies now
+survive, and caught two remaining library references to their historical
+sub_02060E6C/sub_02060E94 names. These are link aliases, not replacements.
+Compile sdk/heap_query_aliases.c directly into the boot after closure planning,
+so address-based shim selection does not suppress its callees. The compiled
+GCC/Clang regression links the actual production aliases to source-derived
+canonical query bodies. Both links are being rerun with that source included.
+
+The broader host build caught a shared-library regression in that initial
+source-selection approach: eidos_view does not link the boot's canonical game
+objects, so removing the library's fallback aliases leaves it with unresolved
+names. The final boundary retains the weak forwarding aliases in libeidos and
+excludes only those alias files from the boot planner's shim inventory. The
+canonical query bodies are then linked by the game closure, and the same
+library still supports smaller tools. The temporary boot-only alias source is
+removed. The compiled fixture tests the production weak forwarders; the build
+regression checks shim_sources_gen.txt rather than incorrectly forbidding
+aliases in the shared library. Rebuild the complete host target set as well as
+the game executable to validate this boundary.
+
+# 2026-11-27 — Native control-flow defaults: BG dimensions and naming grid
+
+Bounded question: determine whether compiler-reported uninitialized reads in
+the shared background dimension helper and naming grid mode converter are
+valid native paths, and stop after classifying those two routines. The prior
+official build reported the affected callers; source inspection supplied the
+missing control-flow evidence.
+
+`BG_SYS_GetScreenSizeInTiles` writes both outputs for size codes 0 through 5
+and previously wrote neither for any other code. Native generated code now
+returns an empty 0 by 0 extent for an invalid code, which makes all tile-map
+callers clip safely. A compiled regression checks all six valid mappings and
+invalid codes 6 and 255. The official Orbis object no longer reports the
+width/height warning family.
+
+`NAMEIN_GRAPHIC_ConvertCellMode` has one caller. That caller returns for an
+unchanged mode and invokes conversion only when either the old or new mode is
+the symbol grid, so exactly one conversion direction is valid. Native
+generated code now rejects any other pair as a no-op before reading callback
+and extent locals. A compiled regression checks symbol-to-grid,
+grid-to-symbol, and an invalid pair against the transformed production
+function. Official Orbis and optimized host compilation no longer report its
+four uninitialized locals.
+
+The separate non-Japanese `NAMEIN_GRAPHIC_KanaGetBox` `xy[0]` warning is
+classified as proven compatible for this configuration: the branch reading
+`xy` is reached only when `NAMEIN_GRAPHIC_ComputeGridValue` returns 1, and
+that return path writes both coordinates. It remains unchanged.
+
+Validation on the uncommitted integration tree: focused compiled regressions,
+Python compilation, `git diff --check`, official SDK ELF link, optimized host
+link, `test_dsaddr`, `test_boot_run`, and `test_boot_new_game_intro` pass. Two
+fixed-epoch GoldHEN packages compare byte-for-byte and both pass
+`verify_fpkg`; ELF SHA-256 is
+`971691acc6417a6771a942c82cd4f3e79ea1292cb722c2be2a573ab74354a346`
+and FPKG SHA-256 is
+`efd0d5925e37dc5f440f80686b7f679067006497e2d4329122a7b245990546b2`.
+This validates the bounded native control-flow corrections, not complete
+keyboard interaction, graphics compatibility, or physical-console behavior.
+
+# 2026-11-28 — Overworld movement attribute fallback
+
+Bounded question: determine whether the two `field_player.c` attribute
+accessors can return an indeterminate local, and choose a subsystem-defined
+fallback rather than blanket-zeroing the warning. The White reference ROM was
+extracted with the repository's `ndsrom.py` and `delink.py` tooling. The
+`FIELDMAP_GetMoveKind` literal points at White address `0x021D35C0`, whose four
+bytes are exactly `00 01 02 00`: fixed controller types select grid, nogrid,
+hybrid, and grid. Normal hybrid creation and switching writes mode 0 or 1.
+
+The remaining invalid path is malformed persisted hybrid state. The recovered
+save accessor returns an unchecked byte, and hybrid creation passes any
+nonzero value through `FIELDMAP_CTRL_HYBRID_SetMode`, which stores that value
+as the active mode. `FIELD_PLAYER_GetNowAttribute` and
+`FIELD_PLAYER_GetFrontAttribute` previously assigned their local only for
+movement kinds 0 and 1. Native generated copies now initialize both locals to
+`0xFFFFFFFF`, the map-attribute subsystem's established absent-tile sentinel.
+`MAP_ATTR_IsPresent` rejects it and `MAP_ATTR_IsBlocked` treats it as blocked,
+so malformed state fails closed while all valid grid and rail paths are
+unchanged. Aletheia's byte-matching source remains untouched.
+
+A source-derived compiled regression executes both transformed production
+functions and checks grid, rail, and invalid movement kinds. Python
+compilation and `git diff --check` pass. The official compiler rebuilt only
+`field_player.c`; both `-Wsometimes-uninitialized` diagnostics disappeared,
+the full Orbis ELF linked, and an immediate repeat reported no work. The full
+optimized host suite passed all 130 executed tests (three skipped, two
+disabled), including boot, new-game intro, intro audio, and trainer battle.
+
+Two independently staged GoldHEN packages built with
+`SOURCE_DATE_EPOCH=1764201600` compare byte-for-byte. Both pass all 28
+`pkg_validate` checks and `verify_fpkg`. ELF SHA-256 is
+`c011e5d303f700db22c78cfb0f3a0b5ee5164a9b7b862d2b600df6579db0eb5f`;
+FPKG SHA-256 is
+`dc6fbb80848c07b785b10c8f6d7e493335615027006fa08ad6f903a827104dbd`.
+The packages are under `/tmp/eidos-fieldattr-fpkg-{a,b}`. No console upload,
+installation, remote push, commit, or physical performance claim is part of
+this checkpoint.
+
+# 2026-11-28 — Field-model lookup not-found contract
+
+Bounded question: determine whether the `FLDMMDL_AddMmdlHeaderById` result can
+remain indeterminate after an exhaustive NPC-header search, and whether a
+subsystem-defined failure value exists. The function has two callers,
+`SP_POKE_GIMMICK_SwapNpcEventMain` and
+`SCRCMD_FLDMMDL_AddPartyFollowerMmdl`. Both invoke it only when the zone's
+NPC count is nonzero and check the returned model against null before
+pausing it. This establishes null as the intended native not-found result and
+keeps the recovered `do` loop's positive-count precondition unchanged.
+
+The generated native copy of `src/game/ov010/fldmmdl.c` now initializes the
+result to null. Aletheia's byte-matching source remains untouched. A
+source-derived compiled regression executes the transformed production
+function and covers an eligible match, an object-ID miss, an event-ID-none
+record, and an event-flag-suppressed record. The source transformation is
+fail-closed if the recovered function changes.
+
+Python compilation, the focused tests, and `git diff --check` pass. The
+official compiler rebuilt `fldmmdl.c` without its former
+`-Wsometimes-uninitialized` diagnostic, and the optimized Orbis ELF linked;
+an immediate repeat reported no work. The full optimized host suite passed all
+130 executed tests (three skipped, two disabled). The ELF remains byte-for-byte
+identical to the preceding release build because
+`-ftrivial-auto-var-init=zero` already imposed the same machine behavior; its
+SHA-256 is
+`c011e5d303f700db22c78cfb0f3a0b5ee5164a9b7b862d2b600df6579db0eb5f`.
+
+Two independently staged GoldHEN packages built with
+`SOURCE_DATE_EPOCH=1764201600` compare byte-for-byte. Both pass all 28
+`pkg_validate` checks and `verify_fpkg`; their SHA-256 is
+`dc6fbb80848c07b785b10c8f6d7e493335615027006fa08ad6f903a827104dbd`.
+The packages are under `/tmp/eidos-fieldmodel-fpkg-{a,b}`. No console upload,
+installation, new branch, pull request, or physical performance claim is part
+of this checkpoint.
+
+# 2026-11-28 — Script movement talk target
+
+The field script model lookup reserves object ID `0xF1` for the current talk
+target. Its recovered branch discarded `SCRCMD_WORK_GetScriptWork` and returned
+an indeterminate model pointer. Other commands in the same module obtain the
+talk target with `SCRIPT_WORK_GetTargetObj`, and the movement command already
+skips a null model. The generated native copy now uses that accessor for
+`0xF1`; the move-code `0x30` and ordinary object-ID paths are unchanged.
+
+A compiled test extracts the transformed production function and exercises
+all three IDs plus an absent talk target. Python compilation and
+`git diff --check` pass. The official Orbis compiler rebuilt
+`scrcmd_fldmmdl.c` without the `mmdl` uninitialized warning and linked the
+optimized ELF (SHA-256
+`fd302cb535576a4e80087f527fc9b697071b50ca0b23c255917e48ea3a10e5a3`).
+The optimized host build linked, and `test_dsaddr`, `test_boot_run`, and
+`test_boot_new_game_intro` passed against this checkpoint. The neighboring
+`found` warning remains unresolved and requires separate control-flow review.
+Physical-console behavior is not established by these host tests.
+
+# 2026-11-28 — No-event direction search
+
+Bounded investigation: decide the behavior of
+`SCRCMD_FLDMMDL_TurnPlayerToFrontEvent` when all four direction searches fail.
+`EVENTDATA_SYSTEM_SearchPosEvent` explicitly returns null when no eligible
+position event exists, including absent event tables. The turn command then
+read `found` without assigning it. The supported decision is to return 0
+without creating or waiting for an animation after the search is exhausted.
+The generated native copy now checks `i == 4` before consuming `found`.
+
+An optimized compiled regression extracts the transformed production function
+and checks a complete miss, the turn list and wait result for each of four
+matching directions, and no animation when already facing each direction.
+The regression passes with warnings treated as errors; `git diff --check`
+passes. This closes the function's uninitialized direction path at source
+level.
+
+Validation of `b8f9fed`: the official optimized Orbis build and optimized host
+build regenerated the corpus, compiled `scrcmd_fldmmdl.c` without a diagnostic
+for that source, and linked successfully. Both former uninitialized-local
+warnings in this module are absent. Aletheia remained clean at
+`995615a30f1b1d47109d435a7cb355983ec32e18`. The selected host tests
+`test_dsaddr`, `test_boot_run`, and `test_boot_new_game_intro` all passed
+(three executed, none skipped or disabled). This run does not establish the
+complete host suite or console interaction coverage. The Orbis ELF SHA-256 is
+`e12d1975034aa2a359b6859e14befe2738a0fe43b97fa090c42c117ab2809e63`.
+Two independent package staging runs from this ELF, using
+`SOURCE_DATE_EPOCH=1764201600`, produced byte-identical 22,085,632-byte FPKGs.
+Both passed all 28 `pkg_validate` checks and `verify_fpkg`. The FPKG SHA-256 is
+`10ac53c4c45d4772d7310b27640a550b6c28052eb6f31535fe9fcbc3b8ad9cea`.
+The artifacts are
+`/tmp/eidos-event-direction-fpkg-a/IV0000-EIDP90002_00-EIDOSGAME0000001.pkg`
+and the equivalent filename under `/tmp/eidos-event-direction-fpkg-b`.
+These are integration artifacts built with the established minimal package
+inputs; this check does not establish production renderer/resource coverage
+or physical-console behavior. Physical-console validation remains pending.
+
+# 2026-11-28 — Item-menu uninitialized paths
+
+Bounded investigation: close the remaining `-Wsometimes-uninitialized`
+diagnostics in `ov070/itemmenu.c` without initializing arbitrary values.
+Compiler evidence identified four control-flow groups: a touch loop counter,
+side-button animation selection, pocket-tab direction selection, and the two
+gender-specific bag resource maps. The recovered menu callers pass button
+IDs 0, 1, 3, or 4 and tab direction 0 or 1. New-game configuration writes
+player sex as 0 or 1. The generated native copy now initializes the touch
+counter to zero, rejects unsupported button/tab values before their side
+effects, and uses an exhaustive two-case resource selection. Valid animation
+and resource mappings are unchanged. Aletheia remains untouched.
+
+Compiled regressions exercise all four button animations, both pocket-tab
+directions, rejected values with no side effects, and male/female bag and tab
+resource IDs. All 19 `NativeTypes` tests pass. The complete `test_dsaddr`
+corpus run passed all 82 tests across 33,572 matched files. An isolated
+official Orbis compile of the generated `itemmenu.c` passed with
+`-ftrivial-auto-var-init=uninitialized` and
+`-Werror=sometimes-uninitialized`; no such diagnostic remained. It emitted
+eight existing typedef-redefinition warnings. The official optimized Orbis
+build then regenerated and linked the complete target from the updated
+generator. The build tree's configured source checkout was at `b8f9fed`; its
+game code matched release `5f5f693`, and the updated `tools/dsaddr.py` from
+this checkpoint was used for generation. The ELF SHA-256 is
+`b77516a0946c28d1ed4922fb172885de051a68e0fa81c93dfa71984e600884a9`.
+
+Two isolated GoldHEN game package builds from that ELF used
+`SOURCE_DATE_EPOCH=1764201600`, version `01.00`, and the `libc.prx` and
+`libSceFios2.prx` runtime modules. They are byte-identical 23,920,640-byte
+FPKGs with SHA-256
+`1a4bda971a3537465c703ab5a7ca7f78a0a6b2e2799dabd5b63b105180220341`.
+Both passed all 29 `pkg_validate` checks and `verify_fpkg`. The artifacts are
+under `/tmp/eidos-itemmenu-pkg-a` and `/tmp/eidos-itemmenu-pkg-b`.
+Physical-console item-menu interaction and performance remain unverified.
+
+# 2026-11-28 — Native snapshot renderer boundary
+
+Bounded investigation: identify the smallest route from the existing 3D frame
+snapshot to the PS4 GPU without changing the current rendering authority. The
+`G3dSnapshot` contract already exposes transformed clip-space vertices,
+indices, polygons, copied decoded textures, and DS register state. The GL and
+SDL GPU renderers consume that contract and publish their feature support
+through `g3d_hw_gpu_features`; frames outside the supported feature set retain
+the CPU rasterizer. The PS4 boot path is separate: `boot_render_ps4` invokes
+`g2d_hw_render_dsmem` and sends the resulting DS-resolution images through the
+GNMX compatibility presenter. It does not create `EidosPlatform` or connect
+the existing GPU3D dispatch. Official SDK sample sources provide GNMX vertex
+buffer, vertex shader, depth target, indexed draw, and submission examples.
+
+Decision: prototype a dedicated PS4 GNMX adapter over `G3dSnapshot`, preserve
+CPU output as the authority, and do not claim GPU feature support or skip CPU
+rasterization until capability detection and fallback are complete. The first
+bounded slice is opaque untextured triangle conversion and an offscreen draw.
+The next evidence is an official SDK compile/link, source-derived conversion
+tests, and a physical-console capture. Current source review does not prove
+that any snapshot geometry has been drawn by the PS4 GPU. The scoped question,
+evidence, effort limit, and stopping condition are recorded in
+`progress/ps4.json`.
+
+# 2026-11-28 — Snapshot vertex conversion prototype
+
+Added `engine/platform/ps4/snapshot_vertices_ps4.c`, a bounded conversion from
+snapshot triangle/quad fans to an interleaved float clip-position/RGB stream.
+It validates all polygon ranges, index references, and destination capacity
+before writing, so malformed snapshots do not leave partial output. The helper
+intentionally carries no texture, material, alpha, or depth semantics. It is
+part of the PS4 platform target but is not yet consumed by a GNMX draw.
+
+`test_ps4_snapshot_vertices` checks triangle and quad order, fixed-point and
+color conversion, malformed references, insufficient capacity, and the empty
+snapshot case. The full host CMake graph regenerated: its 427-unit boot and
+976-source overlay plan completed, and the new CTest passed (1/1). Official
+Orbis clang compiled the helper with `-Wall -Wextra -Werror`. No GPU draw or
+hardware capture is claimed. The next slice is the offline PSSL vertex/pixel
+pair, fetch-shader creation, vertex-buffer binding, and isolated offscreen
+draw; the CPU path remains authoritative.
+
+# 2026-11-28 — Offline snapshot shader prototype
+
+Added `snapshot_flat_vs.pssl` and `snapshot_flat_ps.pssl` for the checked
+snapshot vertex format. The vertex stage maps DS clip z from [-w, w] into the
+GNM viewport's [0, w] depth range and passes normalized vertex RGB to a flat
+pixel stage. The official SDK 12.508 PSSL compiler produced a 404-byte vertex
+binary and a 312-byte pixel binary. A seven-program manifest was generated;
+all source hashes, binary hashes, and byte sizes matched. The two binaries
+were embedded with the existing generator, and
+`shader_blobs_ps4.cpp` compiled with the official Orbis C++ compiler.
+
+At this point in the investigation, the snapshot shader stages were registered
+but not yet bound. The next entry records the follow-up GNMX integration.
+
+
+# 2026-11-28 — GNMX snapshot-format triangle diagnostic
+
+Extended the isolated PS4 video diagnostic to exercise the new snapshot vertex
+format through GNMX. `video_ps4.cpp` loads the prototype VS/PS programs, builds
+a fetch shader and input-offset caches, copies a bounded flat-color triangle
+into command-buffer memory, binds interleaved POSITION/COLOR vertex descriptors,
+and submits a triangle-list draw to the center 4:3 viewport. The minimal
+diagnostic clears its scanout buffer and uses this draw instead of the earlier
+color-bar pass. This verifies compile/link integration for the vertex-fetch
+and draw command path in the platform library; runtime behavior is unverified.
+It is not the game's renderer. Depth, textures, materials, blending, 2D
+composition, and game snapshot wiring remain absent.
+
+Official SDK 12.508 CMake configured the isolated minimal target, compiled and
+embedded all seven PSSL programs, built `eidos_platform_ps4`, and linked
+`eidos_ps4_minimal.elf`. The ELF is 618,324 bytes with SHA-256
+`ab2199325c28b3d77532d9daf25ab9218aa6b440d2b7e39a33bba80aad4a45d7`. The seven
+manifest source hashes, binary hashes, and sizes match. The generated build used
+the isolated source tree at `b8f9fed`; selected PS4 renderer files came from
+this release checkpoint. The temporary source tree was restored clean after
+the build. Host `test_ps4_snapshot_vertices` passes 1/1, and `test_dsaddr.py`
+passes 82 tests (13 skipped). No hardware draw or physical image capture is
+claimed.
+
+# 2026-11-28 — Musical camera missing-actor control flow
+
+Bounded investigation: remove the Orbis `-Wsometimes-uninitialized` read of
+`target` in `STA_ACTING_UpdateCamera` without assigning a made-up camera
+position. The recovered function only computes `target` when the selected
+actor has a position, but previously clamped and consumed it after the actor
+lookup failed. The established missing-actor guard supports leaving automatic
+tracking unchanged for that update; manual left/right scroll handling remains
+active.
+
+The generated native copy now tracks whether either valid actor-position path
+computed the target and clamps/consumes it only in that case. Aletheia remains
+unchanged. The focused transformation test and complete `test_dsaddr.py`
+corpus passed (84 tests, one skipped; 33,572 matched sources). The complete
+optimized official Orbis target regenerated and linked. A strict compile of
+the generated `sta_acting.c` object passed with
+`-Werror=sometimes-uninitialized` and
+`-ftrivial-auto-var-init=uninitialized`.
+
+Two isolated GoldHEN FPKGs from the resulting ELF, using
+`SOURCE_DATE_EPOCH=1764201600`, are byte-identical (23,920,640 bytes; SHA-256
+`e35fd6d1463b1c73ae53a235b3514d1bd7c11365120094f56f8e63ce5b512d96`). Both
+passed all 29 `pkg_validate` checks and `verify_fpkg`. The ELF SHA-256 is
+`403473cfc77ddfc179ad27551eeba2ef267c7f2b2b97c18b837afdfb8c10c9ff`.
+Packaging and compilation do not establish musical interaction or console
+runtime correctness; physical validation remains open.
+
+Next bounded investigation: review `PMSIV_WORDWIN_GetThumbRow` in `ov110`,
+establish the valid thumb-coordinate and row-count domains from its callers,
+then preserve its documented row mapping while eliminating any undefined
+fallback. Do not initialize the result until those domains establish the
+appropriate behavior.
+
+# 2026-11-28 — Word-window thumb row fallback
+
+Bounded investigation: determine whether the uninitialized `result` in
+`PMSIV_WORDWIN_GetThumbRow` is reachable through the word-window scrollbar.
+The thumb is created at y=18; both row positioning and touch positioning clamp
+it to [18,149]. Its row count comes from `PmsWordListCursor.maxTopRow`, a
+16-bit field computed from the 16-bit item count, so `n` is at most 32,761.
+For row counts through the pixel span, the integer intervals partition the
+bar; for larger counts, the collapsed intervals still cover every integer y.
+
+The native generated copy now clamps the read coordinate at the consumer and
+returns the bottom row only if no interval matches. That fallback is
+unreachable under the traced state and count invariants; all valid row
+mappings remain unchanged. The focused transformation test and full
+`test_dsaddr.py` corpus passed (85 tests, one skipped; 33,572 matched
+sources). The complete optimized official Orbis target regenerated and
+linked, and `pmsiv_wordwin.c` passed a strict Orbis compile with
+`-Werror=sometimes-uninitialized` and
+`-ftrivial-auto-var-init=uninitialized`.
+
+Two isolated GoldHEN FPKGs from the resulting ELF, using
+`SOURCE_DATE_EPOCH=1764201600`, compare byte-for-byte (23,920,640 bytes;
+SHA-256 `3d7cbe7d7820cd97ecbe41fbeb6a8b973338caecc89e7a8d7f855cc656a8e27f`).
+Both passed all 29 `pkg_validate` checks and `verify_fpkg`. The ELF SHA-256 is
+`d54d7abd683f6dcea7fb6e406afb294870402ed3fa1173f4a128033775a31ecb`.
+Touch interaction and physical-console behavior remain unverified.
+
+Next bounded investigation: review the compiler-reported uninitialized `mode`
+in `ov175/wifibattlematch_net.c`; trace the wireless-mode producer and
+`GFL_NET_*` call contract before selecting a defined fallback or preserving a
+valid-domain guard.
+
+# 2026-11-28 — Invalid wireless report mode
+
+The `ov175` report builder maps peer record kinds 0–4 to report modes. Its two
+default arms call the game's panic function and then continue to consume an
+unset local if that function returns. The caller treats every nonzero return
+as a failed report and shuts it down. The native generated copy now returns
+`-1` after either panic, preventing malformed peer data from being submitted;
+valid mappings are unchanged.
+
+The full optimized official Orbis target regenerated and linked. The
+generated `wifibattlematch_net.c` passed a strict Orbis compile with
+`-Werror=sometimes-uninitialized` and
+`-ftrivial-auto-var-init=uninitialized` (three unrelated typedef warnings).
+The full `test_dsaddr.py` corpus passed 86 tests (one skipped; 33,572 matched
+sources). Two fixed-epoch GoldHEN packages compare byte-for-byte (23,920,640
+bytes; SHA-256
+`dcc8f1e193ef6c2f6b172f275c1fbcee01ad6d2d06cda927552aaebfb4400c1a`); both
+pass 29 `pkg_validate` checks and `verify_fpkg`. This does not validate live
+wireless behavior.
+
+# 2026-11-28 — Physical run log review
+
+Inspected `~/Documents/EIDOS_LOG.txt` (10,317 bytes, SHA-256
+`f307d97eee0b1c3d234db8c6849c6af0acda3552c9bdf95d493523cb8c99ec67`). Its
+successful import run resolves cartridge `IRAO` to the English layout with
+the White map (1,573 rows). It records SaveData mount error `0x809f000f` and
+repeated `fsync` failures (`errno 9`) for `pokeblack.sav.tmp`. The filename
+alone does not establish cross-game save corruption; the actual save identity
+and file-descriptor lifecycle still need tracing.
+
+The six 600-frame intervals report wall averages of 19.90, 20.79, 16.65,
+16.65, 19.37, and 18.32 ms. Software raster averages reach 10.10 ms and its
+maximum reaches 17.83 ms; main 2D averages are 5.87–7.22 ms. G3D, GL draw,
+GL upload, and render timing fields are zero. Source inspection confirms the
+PS4 game callback still runs the CPU DS compositor and GNMX DS compatibility
+pass; the standalone flat triangle does not consume game geometry. The log
+does not identify its source revision, SDK, shader manifest, or package hash,
+so it cannot be attributed to the current candidate. Its final line records
+background execution pausing simulation, not a crash. The named MP4 and
+reference screenshots were not present in the searched home/attachment paths.
+
+Next P0 batch: add runtime build provenance, then connect a bounded live
+`G3dSnapshot` diagnostic to the existing GNMX path while keeping software
+rasterization as the comparison reference. Require a physical capture before
+claiming hardware GPU game-geometry coverage.
+
+# 2026-11-28 — Runtime build provenance
+
+The PS4 startup log now includes generated provenance for the exact Eidos
+revision/tree state, Aletheia revision/tree state, build type, release mode,
+Orbis SDK version, renderer path, and shader-manifest SHA-256 and count. The
+provenance source is generated only after the offline shader manifest and is
+linked into `eidos_boot.elf`. The renderer is recorded as GNMX DS composition
+with CPU G3D rasterization; no production GPU game-geometry claim is made.
+Game data and launch options are identified as user/runtime selected.
+
+An optimized official Orbis build linked with the generated provenance
+source. The manifest contains seven compiled shaders. This build was
+configured while the source tree was dirty, so its embedded state correctly
+says dirty and its revision names the parent checkpoint. The SDK identity is
+`12.508.041 (0x12508041)`. ELF SHA-256:
+`af7bc1b5e30b499776f9be9d3003066c9fc4b3d91106ed8fdf2cd0ce03804617`.
+This first build was validation of the generated logging path; it was built
+before the provenance change was committed and is superseded as a package
+candidate by the clean build recorded below.
+
+# 2026-11-28 — Clean provenance package delivery
+
+Reconfigured the official optimized Orbis build from clean Eidos `422b313`
+and clean Aletheia `995615a30f`. The embedded runtime record reports SDK
+12.508.041, seven shaders, manifest SHA-256
+`265ba4b8bd1c26233c955489f4d673fd2d995aa9dab2ee9b6054000e9f99e31d`, and the
+current `GNMX-DS-composite;G3D=CPU-raster` path. ELF SHA-256:
+`fbe2c238b36c2167a71f1972277a04e8aba9755953d5707442667499c660292c`.
+
+Built the GoldHEN FPKG with fixed `SOURCE_DATE_EPOCH=1764201600`. It is
+23,920,640 bytes, SHA-256
+`c5bc2fb9e2a7c8a2b33c00993c9496862adc44f4a46abe3f07a36345f29b42e2`;
+all 29 `pkg_validate` checks and `verify_fpkg` passed. Uploaded it to
+`ftp://10.0.0.9:2121/data/eidos/Eidos-PS4-01.00-422b313.pkg`, downloaded it
+back, and confirmed byte-for-byte equality and the same SHA-256. This is a
+hardware-test candidate only; it has not been installed or exercised on a
+console. The FTP server did not contain `/data/eidos/EIDOS_LOG.txt` when
+checked, so there is no newer console log to correlate yet.
+
+# 2026-11-28 — Live G3D flat snapshot overlay diagnostic
+
+Added the opt-in PS4 launch option `--g3d-snapshot-flat`. It enables the
+existing `G3dSnapshot` capture, converts up to 32,768 snapshot vertices
+(1 MiB), and appends a flat-color GNMX triangle draw after the DS compatibility
+composition in the same graphics context. CPU G3D rasterization remains
+enabled as the reference image. If the snapshot is malformed, exceeds the
+conversion bound, or the GNMX overlay draw fails, the code logs the reason
+and falls back to the DS compatibility frame.
+
+This overlay intentionally has no depth buffer, material/texture sampling,
+transparency, fog, or correct 2D/3D layer ordering. It is a diagnostic for
+whether live game triangles reach GNMX, not a production renderer or a
+performance optimization. The provenance generator now refreshes Git
+revision and dirty state on each build, avoiding configure-time stale revision
+metadata. Official optimized Orbis compilation and linking succeeded; no
+physical run or screenshot has confirmed the overlay yet.
+
+Built a clean `229a6a7` optimized ELF and GoldHEN FPKG after committing the
+diagnostic. The generated provenance says the Eidos and Aletheia trees are
+clean, and records Orbis 12.508.041 and the seven-shader manifest. ELF SHA-256:
+`7258a9defd9e48fad8862ab761cda5557616d07543836f186e27aaf4d63bc7d4`.
+The FPKG is 23,920,640 bytes, SHA-256
+`5bcd23180013bd92a54275e39244c6cd833f7e67604e0b8a9726a4564220ef2b`; all 29
+package checks and `verify_fpkg` passed. FTP upload initially failed while
+the endpoint was down; the later retry and read-back are recorded below.
+
+# 2026-11-28 — Snapshot candidate upload and latest console log
+
+After the FTP endpoint returned, uploaded the `229a6a7` diagnostic FPKG as
+`/data/eidos/Eidos-PS4-01.00-229a6a7-snapshot-diagnostic.pkg`, downloaded it
+back, and verified byte equality. Its SHA-256 is
+`5bcd23180013bd92a54275e39244c6cd833f7e67604e0b8a9726a4564220ef2b`.
+
+Fetched the latest FTP log (12,938 bytes, SHA-256
+`9e31e7cde3a53daa66d018a3fdd8b2762185178d881d9e4c0441bee11393c3e1`). It
+records another successful ROM import and 18 profiling intervals through
+engine frame 10,800. Wall averages span 16.65–27.96 ms; software raster
+averages reach 16.58 ms with a recorded maximum of 23.38 ms. G3D, snapshot,
+GL draw, upload, and render counters remain zero. SaveData mount again fails
+with `0x809f000f`; save sync calls report `errno 9`. The log has no build
+provenance or `--g3d-snapshot-flat` line, so it cannot be attributed to
+`229a6a7`; these measurements are from an unidentified earlier build, not
+evidence about the new overlay. It ends at frame 10,800 with no clean-exit
+marker; the ending alone cannot distinguish a still-running app from a hang
+or crash.
+
+The FTP log later grew to 21,070 bytes (SHA-256
+`f376806bff7f073561b69c708c181a8127636f4b29bff1796eecb838b91fe4ac`) and
+contains two runs. The newer run reaches frame 10,200. It still has no build
+provenance or snapshot-option message, so it does not identify `229a6a7`.
+At frame 6000 its interval reports 62.25 ms/frame wall average and a game
+counter maximum of 19,976.81 ms. This is a strong lead for a rare, very long
+stall or a timing-counter fault; it is not a displayed-FPS result. That run
+also retains SaveData `0x809f000f`, repeated save `fsync` `errno 9`, and zero
+G3D/GPU draw/snapshot counters. The latest file still ends without a clean
+exit marker.
+
+## 2026-11-28 — Orbis save descriptor accessor and newer FTP log
+
+Fetched `/data/eidos/EIDOS_LOG.txt` over the now-live FTP endpoint. The file
+was 26,894 bytes (SHA-256
+`9044e97dde8bfb6c4594473ca023f49d1e54d1669c8fb3565151bd04f369d4c1`) and
+contains two run sections. Both use the `/data/eidos` fallback after
+`sceSaveDataMount2` returns `0x809f000f`. SDK 12.508's
+`save_data_error.h` defines this exact value as
+`SCE_SAVE_DATA_ERROR_BROKEN` (“Save data is corrupted”). The current
+evidence therefore points to invalid existing SaveData contents/metadata;
+it does not prove which files are corrupt or authorize deleting them. In the
+newer section, saves-tidy
+temporary files and `pokeblack.sav.tmp` all report `fsync` `errno 9`; thus the
+failure is at the shared POSIX save adapter, not specific to one save writer.
+The log still has no build provenance, so it cannot be tied to a source
+revision or the snapshot diagnostic package.
+
+The PS4 SDK's `stdio.h` provides `sceLibcGetFD(FILE *)` for Orbis streams.
+Changed the Orbis save adapter to use this Sony accessor after `fflush`,
+keeping `fileno` for other POSIX hosts. The optimized official SDK build of
+`eidos_boot.elf` succeeds, and the compiled object references
+`sceLibcGetFD` plus `fsync`. This is a source/build-validated correction; the
+console log predates it, so hardware behavior and durable save/reload remain
+unverified. No FPKG was built.
+
+The live Klogger capture (`/tmp/eidos-klogger-nc-20261128.txt`) separately
+records an Eidos launch and a SaveData API result `0x809f8709` for a request
+using directory `eidos-ps4-saves`, launch user `0x14702968`, mode `0x26`, and
+256 blocks. This full Klogger value does not match the app's public
+`0x809f000f` result and has not been mapped; it is not treated as a confirmed
+cause. The app's `0x809f000f` mapping comes directly from the installed Sony
+SDK header.
+
+
+## 2026-11-28 — Shared upstream polygon shaders for Orbis
+
+Compared the desktop polygon shader with upstream Eidos
+`119c27e63d226259f94cd6c193d9364664bbac97`; the baseline source matches.
+Added PSSL entry points that include this same shader, adapting system
+semantics and uniform/texture declarations. Both stages compile directly
+with SDK 12.508's official PSSL compiler. This carries upstream texture
+wrapping, integer color/alpha arithmetic, toon/highlight, culling, alpha
+passes, polygon ID, and Z/W-depth outputs into the Orbis shader build.
+Desktop vertex and fragment SPIR-V are byte-identical to the baseline after
+stripping debug names (glslang; its preexisting combinedImageSampler warning
+is unchanged). This is compilation evidence, not pixel or hardware evidence.
+
+Added a separate production snapshot vertex format/converter matching those
+inputs: raw clip coordinates, raw s16.4 texture coordinates, and 0..255 RGB.
+The flat diagnostic converter rescales position and color, so it cannot feed
+this shader: scaling W would alter upstream's W-buffer depth calculation.
+Optimized host checks with NDEBUG cover input scale, negative coordinates,
+fan ordering, empty input, and invalid/capacity failures without writes.
+The shader manifest now hashes quoted local include dependencies as well
+as entry files; include-content changes and cycles were exercised using
+temporary fixtures.
+
+These programs are available for GNMX integration. Runtime texture uploads,
+per-polygon constants, three render targets, depth/blend state, and downstream
+2D composition still need binding before they draw actual game content.
+No hardware performance gain or visual correction is established by this
+batch. No FPKG was produced.
+
+The CMake `eidos_ps4_shaders` and official SDK `eidos_platform_ps4`
+static-library targets pass, including embedding the new shader programs
+and compiling the production converter. Generated manifest entries contain
+the verified shared-source hash (VS binary 464 bytes; PS 2,356 bytes).
+The extended snapshot CTest passes; direct optimized NDEBUG and
+AddressSanitizer/UndefinedBehaviorSanitizer runs also pass. The 18 existing
+PS4 source rules pass. No full game ELF link or hardware execution was
+performed in this shader batch.
+
+
+## 2026-11-28 — Native polygon state preparation
+
+Added snapshot-to-draw-state translation following SDL GPU `draw_run` and
+its polygon loop: default attributes, modulate/decal/toon, texture enable
+and wrap flags, alpha threshold, polygon ID/fog bits, face selection,
+Z-equal, translucent depth-write, and the two-pass partial-alpha policy.
+Transparent and shadow polygons are explicitly skipped as upstream does;
+invalid texture bindings fail without changing the output. Backdrop-specific
+depth/fog overrides remain the composition caller's responsibility.
+
+The 624-byte fragment uniform type is now shared by SDL and PS4 rather than
+duplicated. Tests check its row offsets and representative literal register
+states, including partial-alpha textures, translucent depth-write, and
+skip/error behavior. Optimized NDEBUG, ASan/UBSan, and snapshot CTest pass.
+The affected desktop SDL GPU object compiles and the official Orbis PS4
+platform library rebuilds successfully. These helpers prepare draw commands;
+GNMX draw submission, texture resources, render targets, and composition are
+still outstanding. No full-game link, hardware validation, or package build
+was performed in this batch.
+
+
+## 2026-11-28 — Persistent snapshot texture ownership
+
+Added per-back-buffer snapshot texture caches to the GNMX video owner.
+Preparation is restricted to an acquired buffer before draw recording; the
+existing begin-frame wait is the safe point for replacing that buffer's
+storage. Each buffer retains an independent garlic arena and descriptors.
+Storage grows only when required; unchanged content keys avoid reupload,
+with a byte hash fallback when upstream supplies no content key. A changed
+packed layout invalidates every slot, preventing reuse after a neighboring
+larger texture has overwritten old texels. Video destruction releases the
+arenas after pending flips complete.
+
+Descriptors use linear RGBA8 UNORM, not sRGB: upstream's shader performs
+integer color arithmetic on decoded texels. SDK TextureSpec bounds
+[1,16384], padded row extents, alignments, and aggregate sizes are validated
+before writes. Source rows copy into SDK pitch. Preparation reports actual
+uploaded bytes, reused/uploaded texture counts, and this buffer's resident
+allocation. Snapshot pointers are borrowed only during preparation.
+
+The official Orbis platform-library target compiles this implementation,
+and the 18 existing platform source checks pass. This cache is not yet
+called by gameplay; no runtime texture correctness, cache visibility, or
+performance is proven. Production draw recording must bind these resources
+and establish GPU texture-cache visibility before sampling; CPU garlic
+writes are flushed by the existing present path. No full ELF link, console
+execution, or FPKG build was performed in this batch.
+
+
+## 2026-11-28 — Production shader loading and offscreen targets
+
+Added lazy official shader parsing, GPU-code relocation, fetch-shader
+creation, and VS/PS input-offset caches for the shared polygon programs.
+Game-frame preparation owns per-back-buffer native-resolution RGBA8 color,
+R8 polygon-ID, R32 depth-copy, and D32/S8 depth/stencil targets. Formats
+follow upstream SDL GPU output; all sizes/alignments come from SDK target
+descriptors. Compression flags are explicitly disabled because this path
+does not allocate CMASK/FMASK/DCC/HTILE metadata. Shader resources persist;
+targets resize only for the acquired buffer after its safe reuse point.
+Partial failures remain owned by the video object for retry/cleanup.
+
+The official platform-library target and 18 existing source checks pass.
+Preparation records no clears or draws and is not called by gameplay yet.
+The next implementation dependency is command recording: target clears,
+three vertex streams, polygon constants/textures, depth/stencil/blend state,
+and resource barriers before downstream composition. No full game link,
+physical-console evidence, or package was produced in this batch.
+
+
+## 2026-11-28 — Offscreen polygon command recorder
+
+Added an experimental GNMX recorder consuming real G3dSnapshot geometry,
+production vertex streams, snapshot textures, and shared polygon uniforms.
+It records a fullscreen clear of color/ID/depth-copy/depth/stencil, then
+polygon draws with upstream premultiplied blending, depth compares/writes,
+two-pass partial-alpha filtering, ID/depth target masks, and translucent
+same-polygon-ID rejection via stencil. Cache barriers surround recording.
+The native clear pixel shader is included in the offline shader pipeline.
+Command-space preflight bounds embedded vertices/constants and draw overhead.
+Unsupported snapshot effects and enhanced backdrops are rejected so the
+caller can use its reference fallback.
+
+The recorder leaves its output offscreen. It is not connected to gameplay;
+a subsequent compositor must consume those targets in the same context.
+Present rejects a recorded offscreen-only frame. Compatibility drawing
+explicitly resets/discards offscreen recording, keeping its fallback behavior.
+The official compiler accepts the recorder's SDK APIs and the clear shader;
+no pixel comparison or physical-console behavior has been established.
+No FPKG was produced.
+
+The regenerated official SDK platform-library build passes, including clear
+shader compilation/embedding and the new recorder. The complete optimized
+`eidos_boot.elf` incremental link also passes (8 build steps). Existing
+snapshot CTest and 18 PS4 source checks pass; they do not validate GPU pixels
+or runtime command behavior. Gameplay still uses its compatibility renderer.
+
+## 2026-11-28 — Experimental native 3D through upstream 2D composition
+
+Connected the recorded GNMX 3D snapshot to the upstream GPU 2D layer shader.
+The baseline shader and uniform packing were checked against upstream Eidos
+`119c27e63d226259f94cd6c193d9364664bbac97`. The PSSL stage includes the
+shared shader; the desktop stage produces identical SPIR-V to the baseline
+after stripping debug metadata. The former SDL-only uniform packer now lives
+in shared code and matched its original output for 1,000 generated frames.
+
+Per-back-buffer linear GPU textures hold main BG VRAM, palettes, OBJ data,
+and raster layers; source rows are copied with the SDK's actual pitch and
+checked against the allocation extent. Changed VRAM generations trigger
+uploads, while unchanged generations reuse storage. The main 3D target is
+sampled by the upstream 2D layer stack at the displayed resolution. The
+other screen still uses the CPU reference. A verified same-layout UNORM view
+of the scanout buffer avoids applying an extra sRGB transfer to the 2D
+shader's already-encoded output. The bottom-screen touch marker remains on
+that screen. The 2D pass supports single-screen and side-by-side layouts.
+
+Fixed two earlier GNMX issues while tracing the path: both vertex shaders
+already map clip Z to 0..W, so their viewport now uses scale 1, offset 0;
+and vertex arrays use the SDK command-buffer end allocator, avoiding the
+64 KiB limit on inline command packets. The old flat diagnostic viewport's
+right edge is corrected from 1440 to 1680. The command recorder still needs
+physical GPU correctness and command-capacity validation.
+
+The path is experimental and opt-in via launch argument `--ps4-native-3d`
+or a local `/data/eidos/native-3d.enable` file whose first byte is `1`.
+It retains CPU 3D rasterization and both CPU 2D screens for fallback and
+capture. Capture frames, unsupported 3D features/backdrops, hidden main
+screens, unavailable resources, and recording failures use CPU presentation.
+CPU command preparation is recorded separately as `ps4rec3d` and
+`ps4rec2d`; these are not GPU execution or displayed-FPS measurements.
+
+Host validation: optimized and ASan/UBSan upload checks cover padded pitches,
+row tails, palette channels, raster slots, VRAM reuse, and pre-write failure;
+four deliberate upload mutations were rejected. The engine export regression
+checks unchanged CPU pixels and capture, VRAM generation, and screen swaps;
+`test_hwcompose` passed 168 checks with the locally supplied game data. An
+SDL Vulkan comparison of the shared 2D shader against the CPU compositor
+matched all 49,152 pixels in each of four scenes: 3D/text priority, alpha,
+OBJ/window/blend/brightness, and screen swap. It uses a CPU 3D layer at DS
+resolution and does not execute the PS4 PSSL shader. The host OpenGL 3D test
+passed 80 checks; two composition cases were skipped because the drawable
+remained 256x192. The official SDK compiled the PSSL stage and linked the
+optimized game ELF. No package, console test, GPU pixel comparison, or
+physical performance measurement was performed in this batch.
+
+A reset audit found that `g3d_hw_reset()` left the last snapshot marked
+valid, so a restarted game could expose geometry from its previous run
+before the next swap. The new reset regression failed against the original
+code and passes after clearing snapshot validity while retaining allocated
+storage for reuse. The 121-check `test_g3dhw` passes; the same reset behavior
+was present in the inspected upstream revision.
+
+## 2026-11-28 — Regression-check audit
+
+The scripted boot harness previously accepted a frame-count line even when
+the process then exited with an error, and its LP64 diagnostic accepted an
+early refusal. Both now fail. Boot checks isolate settings, mods and user
+directories as well as saves. CTest skip rules no longer classify an error
+as skipped merely because a child printed `SKIPPED:`; synthetic failures,
+including a sanitizer report, exercise those verdicts. Three deliberately
+reintroduced harness faults were rejected by the tests. A legacy
+expected-panic path also now rejects a zero exit or a timeout.
+
+The OpenGL 3D test previously returned success without a usable GPU, and its
+asynchronous window resize left the presenter at 256x192 while two composite
+cases were omitted. It now reports missing GPU or drawable coverage as a
+skip, rejects a broken Eidos backend, and synchronizes and swaps after resize.
+On the current host, all three intended sizes and both composite cases run:
+86 checks pass. Synthetic compositor tests and optional game-asset tests are
+separate; an unavailable asset extract is a skip, not a passed asset check.
+
+The 64-bit windowed boot test had been disabled. A real windowed host run
+reproduced an immediate panic: a system D-Bus library called `socket` but
+resolved the game's same-named overlay trampoline. The overlay generator
+now gives colliding socket-family trampolines distinct native names, and the
+boot and stored-code-pointer generators preserve the DS references to them.
+A synthetic overlay test reproduced the panic before the change and now
+checks direct host calls, a separate host shared library, and calls through
+two resident game overlays. This is host evidence; PS4 runtime behavior
+still needs physical validation.
+
+The boot scenarios assert frame completion, absence of reported faults and
+selected overlay residency. They do not prove keyboard interaction, menu
+contents, starter sprites, battle completion, or saving. The shared 2D GPU
+test compares host shader output using a CPU 3D layer; it does not execute
+PS4 PSSL, the native high-resolution 3D sampling mode, or GPU synchronization.
+
+With Aletheia `995615a30f1b1d47109d435a7cb355983ec32e18`, the optimized
+host boot, newly enabled windowed boot, trainer script and intro script all
+pass. A separate hidden Vulkan startup completed 300 frames; its 240-frame
+report recorded 473 CPU/GPU screen comparisons with no RGB differences and
+seven skipped screens. The actual 3D GPU content and PS4 output were not
+established by that run. The optimized Orbis ELF links with the new game
+symbol names, and the shader manifest matches its shared source. The 16-test
+focused host run executed 15 and skipped the optional asset test in the
+no-game-data configuration; the latter separately passed 12 checks when
+given the local extract. An existing host warning in `ov114/dwci_nd.c`
+reports a potentially uninitialized `result`; it was not changed here.
+
+## 2026-11-28 — Regression verdict follow-up
+
+Reproduced additional misleading successes: the ARM9 and map tests returned
+success without their data, a malformed UI font archive and a failed UI
+contact-sheet write both passed, an invalid SDL driver still passed the input
+test, and a Python package-generation failure was reported as a skip. Missing
+data now returns CTest's skip code; partial or corrupt data and the observed
+failures are rejected. UI synthetic and real-asset checks are separate. The
+new verdict tests exercise missing and corrupt inputs, relative ARM9 paths,
+SDL initialization, CTest skip registration, and a failing generator. A
+separate real-asset test checks that a failed contact-sheet write is rejected.
+
+The previous audio checker accepted a recording with one loud sample per
+ten-second span. It now requires sustained 100 ms RMS activity and the boot
+scenario requires at least 80 seconds of recording. It rejects isolated
+samples and short pulses, and the existing 90.3-second host recording passes.
+The check detects output activity; it cannot identify music or verify notes.
+
+An optimized host run passed all 11 selected CTest cases, including the
+scripted audio scenario; after the relative-path correction the two affected
+cases passed again. Against the supplied White extraction the standalone UI
+asset test ran 137 checks, ARM9 data ran 269, and the map test ran 22. This
+configuration registers 143 tests, of which 10 are disabled; the remaining
+full suite was not run in this batch. Some other tests, including `test_fs`,
+`test_overlay`, `test_vfs_members`, `test_vfs_msg`, and `test_vfs_sdat`, still
+combine synthetic checks with optional real-data checks and can pass when
+the latter are skipped. Their pass status alone is not real-data coverage.
+
+The naming-UI test uses stand-in structs and callbacks, boot tests check frame
+survival and overlay residency, and the PS4 source rules and mocked platform
+tests do not exercise a console. The host GPU tests do not execute PS4 PSSL.
+Naming, menu contents, starter selection, battle completion, save durability,
+and PS4 rendering remain unverified. No package or hardware test was made.
+
+## 2026-11-28 — Native sprite renderer and naming regression
+
+In the original White naming screen, the host game updated its two cursor
+actors but the transformed cell draw read the live cell pointer at a DS
+offset, so the renderer submitted no cell. Once that was corrected, the
+next draw corrupted an OAM callback: the culling result was also written at
+a DS offset. Compiler-checked ARM layouts and native types identified related
+overlays in the renderer, OAM callback, CLACT settings and cell bounds. The
+generated LP64 sources now use the native members, and the original ARM input
+is unchanged. The before-OAM culling callback is installed on the real native
+surface and receives the native renderer core through a typed adapter.
+
+The contract tests execute the affected upstream functions against native
+objects, with undefined-behavior checks; separate mutants restore old callback
+and cell-bound paths and must fail. The new English White host scenario drives the real
+naming screen, verifies both cursor positions and checks the rendered B and L
+glyphs after scripted input. It rejects the earlier screenshots without the
+cursors. Its own harness checks that absent or different game data skips,
+while an unsuccessful or incomplete boot cannot become a skip.
+
+The optimized host build, 86 focused source tests, seven harness tests, and
+the existing boot, intro and trainer-battle smoke scenarios passed. The
+official Orbis ELF also linked. These checks establish a host naming example,
+not complete keyboard behavior, battle completion, PS4 output, or performance.
+The multicell renderer still has separate native-layout candidates that need
+review. No package or physical-console test was made in this batch.
+
+## 2026-11-28 — Bitmap sprite and dual-screen regression audit
+
+Six pixel and feature assertions from Project-Holon/eidos `6b30aee` failed
+on the previous release renderer. Its test had required bitmap sprites to
+disappear. Integrated upstream's direct-colour sprite decoding and CPU
+composition. A host check lays out the twelve sprites from
+`DOUBLE3DDISP_InitOam`, compares all 49,152 pixels with an independently
+filled capture, checks the isolated sprite layer, swaps screens, and checks
+GPU export resumes on the next eligible frame. Affine and partially
+transparent bitmap sprites still have rendering limitations.
+
+The SDL GPU differential previously read only the main engine. An injected
+one-pixel error on the sub engine passed all four scenes. With both engines
+checked against their assigned physical screens, the same error failed all
+four. The unmodified host Vulkan run matched across eight screen comparisons.
+The compositor passed 176 synthetic and 17 White asset checks. A damaged
+title or sprite archive in an existing extraction now fails the asset check.
+The Orbis ELF linked. Console output and the reported menu and starter
+symptoms still require separate evidence.
+
+## 2026-11-28 — Native renderer activation and fallback telemetry
+
+The objective describes a latest hardware run with zero `ps4rec3d` and
+`ps4rec2d` counters and no activation message. The local file inspected at
+`/home/majorxghost/Documents/EIDOS_LOG.txt` is an older run ending at frame
+3600, without those counters or current provenance. It cannot establish
+activation in the latest run; the earlier user-facing claim that the latest
+run never enabled native rendering was too strong.
+
+The PS4 frame driver now records one categorized renderer outcome after each
+successful flip. It distinguishes disabled operation, unavailable snapshots,
+display capture, unsupported snapshot features, enhanced backdrops, missing
+GPU 2D exports, hidden physical screens, 3D recording failures, 2D composite
+failures and successful native submissions. Successful CPU fallbacks have a
+separate total, incremented for every requested-native fallback reason;
+disabled compatibility operation is excluded. State changes are limited to
+sixteen messages per run and aggregate counts are emitted every 600 successful
+presentation submissions. A native frame is counted as
+submitted only after `eidos_ps4_video_present` succeeds, rather than when
+commands are merely recorded.
+
+The inherited Black/White and boot-verdict batch remains uncommitted. Its
+eight synthetic boot-harness tests pass with the exact CTest skip expression.
+The optimized official Orbis build links against the clean explicit Aletheia
+checkout at `995615a30f1b1d47109d435a7cb355983ec32e18`; the resulting ELF
+SHA-256 is `aadc872734f20e884f98915544a9e2248c3bb84f727af97407500e1d4d06f684`.
+No package or console execution was performed for this telemetry batch.
+
+### Dependency selection follow-up
+
+PS4 configuration now rejects an off-pin, dirty, or unverifiable Aletheia
+checkout by default. `EIDOS_PS4_ALLOW_UNVERIFIED_ALETHEIA=ON` is an explicit
+development override and emits a warning. Host configuration retains its
+existing warning behavior. Export stamps alone do not satisfy PS4 verification.
+Script-mode checks accepted the clean `995615a` checkout and rejected the
+dirty `f15bb66` checkout. The latter remains untouched.
+
+The pin includes character/palette payload accessors used by battle gauges
+and command buttons (commit `995615a`), plus native sound argument and voice
+handle corrections (`778cd9e`, `49ad8db`). These establish material dependency
+differences, but do not prove the cause of the reported starter silhouettes.
+
+The actual Orbis regeneration accepted the clean dependency guard after
+restoring `SCE_ORBIS_SDK_DIR=/tmp/eidos-orbis-sdk-zvjgnvre`. Build session
+16133 is still running at this checkpoint; output is redirected to
+`/tmp/eidos-current-orbis.log`. Poll that session before restarting any build.
+The older `/tmp/eidos-audio-run/starter2/sheet.png` only depicts the bedroom,
+so those captures do not test starter selection. Source tracing reaches
+`PSEL_CreateUnits` -> `POKEGRA_RegisterPalette` ->
+`CLACT_RegisterPaletteEx` -> `CLACT_TransferPaletteData`; inspect the transfer
+and native palette proxy next. The scene's fade source accessor already
+resolves the serialized palette offset on LP64.
+
+Follow-up inspection confirms `CLACT_TransferPaletteData` copies the three
+serialized scalar words into a native `PaletteData`, resolves the raw offset,
+and passes that native descriptor to `NNSi_G2dLoadVramResourceBySel`. The
+consumer's three u32 fields followed by `uptr` match that native layout.
+No missing pointer widening was established at this boundary. The existing
+White asset compositor check passes 17 checks (title and a 16-OAM-entry pose);
+it does not exercise PSEL registration or starter selection. Continue with
+runtime palette contents and OAM palette selection in the actual PSEL scene.
+
+### Starter-selection reproduction and affine bitmap OBJ correction
+
+A fresh host run reached the real starter-selection overlay by opening the
+gift box.  The selected Tepig rendered as an opaque brown/grey square while
+the side choices appeared as silhouettes, reproducing the reported symptom
+without the PS4 backend.  Source tracing showed that PSEL intentionally swaps
+the selected creature from its normal actor to an affine, direct-colour
+bitmap OBJ while it moves and scales.  The shared hardware compositor
+explicitly skipped that OBJ class and marked it unsupported.
+
+The compositor now inverse-samples affine bitmap OBJs through their OAM
+matrix, including the DS double-size canvas and both bitmap OBJ mapping
+modes.  A synthetic test covers identity placement and 2x scaling; the full
+focused compositor test passes 183 checks with zero failures.  This is a
+shared renderer correction, not a scene-specific workaround.  Partially
+transparent bitmap OBJ blending remains unsupported and continues to set the
+fallback flag.
+
+The completed official Orbis build produced `eidos_boot.elf` with SHA-256
+`0810d0679ca59603e567ee6bb5ab9d2865898ab0431922609282969594e6dc7f` before
+the affine bitmap correction.  Rebuild it before packaging this checkpoint.
+The host campaign subsequently reached frame 12839 and faulted during a
+later story/map transition; that separate defect remains to be diagnosed.
+
+## 2026-11-28 — Dependency recheck and GPU execution instrumentation
+
+Physical evidence supplied by the user for Eidos `af885df` includes starter
+silhouettes and rectangles, incomplete secondary graphics, raster peaks of
+239.72 ms, a slow-interval raster average of 17.94 ms, main 2D average up to
+10.60 ms, zero native recording counters and SaveData mount failure. Its
+Aletheia dependency was dirty `f15bb66`. These results cannot establish how
+the clean `995615a` build behaves. FTP retrieval of the latest hardware log
+was attempted in this batch and port 2121 was unreachable.
+
+The PS4 provenance target now rechecks the dependency before generating its
+build identity on every build. This closes the configuration-to-build gap.
+An isolated Git fixture exercises clean, modified, untracked and off-pin
+inputs plus the explicit development override.
+
+Video diagnostics now report current direct-memory ownership across scanout,
+shaders, command buffers, cached textures, 2D uploads and native targets,
+along with arena consumption and accepted/failed GPU submission counts.
+These describe GNM resources separately from the simulated DS VRAM counters.
+GPU EOP timestamps bracket each submitted command stream. Samples are read
+only after the corresponding flip fence completes and converted with the
+SDK GPU clock frequency. Aggregate durations include compatibility draws,
+clears, transitions and EOP cache flushing. Native recording counters and
+categorized fallback counts remain necessary to identify game GPU work.
+The final two outstanding buffers may not yet contribute samples to a log.
+
+The native backend remains experimental. Removing CPU reference rendering,
+validating original starter/menu resources end to end, native SaveData,
+and physical GPU timing/output are outstanding acceptance work.
+
+Validation for this batch passed 21 PS4 rules/dependency checks and four
+focused CTests covering synthetic composition, White assets, boot harness
+verdicts and the original White naming screen. Actual dependency script
+execution accepted clean `995615a` and rejected the dirty local `f15bb66`.
+The official Orbis ELF linked with the timestamp APIs. Startup now logs the
+requested renderer and activation source, including invalid flag content.
+No hardware execution or package was produced for this batch.
+
+### LP64 renderer state ownership
+
+The starter rectangle traced to zero affine coefficients already present in
+the matrix cache. Clang reports `RendererBss.mtxStack_` and
+`mtxStackFor2DHW_` at `0x190` and `0x490` on ARM EABI, and `0x194` and
+`0x494` on x86-64. Reset used the DS interior symbols while subsequent
+transforms and cache reads used native members. Both generated renderer
+units now share a native BSS object and bind their interior aliases to its
+members. The pointer-bearing multicell cache table has native storage, too.
+The adjacent affine cache records contain fixed-width values and retain
+their existing layout. The matched ARM source and asset formats are unchanged.
+
+The focused regression links source-derived reset and affine-read functions
+in separate translation units. It checks identity coefficients, stack-slot
+isolation, and depth reset, then restores the split matrix view and verifies
+that the same assertion detects it. It runs with UBSan on Linux and requires
+no game boot or ROM. This covers the shared state boundary. Direct menu
+asset coverage and validation of both screens remain open.
+
+The same graphics batch found native pointer stores at the four-byte DS
+slots for `g_ClactSystem` (`0x02146A74`) and `sRndCoreInstance`
+(`0x02148B48`). The next addresses are the text printer and 3D global state,
+respectively. Host object references identify one owning translation unit
+for each pointer. Both owners now use typed static storage. A regression
+models the adjacent DS word and verifies that clearing the native singleton
+leaves it intact. The test also detects the old binding for both owners.
+
+Other pointers in the same DS global range include the text printer, fade,
+double-3D capture, and DMA channels. Audit their publishers and users
+together, including reset behavior and direct DS-address consumers.
+
+The original English Black overlay table and archive 205 (`a/2/0/5`)
+explain the dark unselected starters. `PSEL_SetUnitVisible` targets the
+full-color palette for the selected slot and the dark palette for the other
+slots. Palette pairs 0/1, 2/3, and 4/5 peak at RGB555 channel sums of 93/12
+when ignoring transparent index zero. The `test_starter_resources` CTest
+loads the original archive and uses the engine's NCGR and NCLR decoders for
+all three starter tile sets and their palette pairs. It passed 34 checks
+each on English Black and English White extractions. The test explicitly
+skips when extracted data is absent. No game replay is required.
+
+The optimized host executable and the official Orbis ELF linked against
+clean Aletheia `995615a30f`. Host object symbols confirm the sprite singleton
+stores and matrix-cache references use the intended native storage. Hardware
+behavior and the secondary-screen rendering issue remain unverified.
+
+## 2026-11-28 — Native frame lifecycle correction
+
+Inspection of the current experimental PS4 path confirmed all three pending
+lifecycle hazards from the handoff.  A pure 2D GPU frame bypassed
+`eidos_ps4_video_record_game_frame`, its only previous game-program
+initializer, then bound `game_program.g2d_ps`.  The compositor also allocated
+its embedded uniform block before a compatibility helper could reset that same
+GNMX context.  Finally, a failed native path restored deferred CPU pixels only
+after recording a compatibility frame; that frame was already marked ready,
+so the replacement draw was rejected.
+
+`eidos_ps4_video_draw_game_composite` now initializes the shared game program
+for both 2D-only and 3D frames, and allocates its constants after any context
+reset.  `boot_render_ps4` reconstructs deferred CPU 3D/2D output before the
+single final compatibility draw.  The fallback therefore has one unambiguous
+unsubmitted frame lifecycle rather than attempting a second draw into a ready
+frame.  The intentional battle-backdrop preflight rejection remains unchanged.
+
+`tests/ps4/test_ps4_rules.py` now guards these source-level ordering
+invariants (25 tests, one existing skip).  The official optimized Orbis build
+was reconfigured with clean pinned Aletheia `995615a` and linked
+`eidos_boot.elf`; its SHA-256 is
+`c2d29b42a670d8a7533436a5a92624a6a4b7e108611315d2fdee58443e6f6a51`.
+This establishes source/build integration only: command ownership and pixels
+still require future authorized hardware validation.
+
+## 2026-11-28 — Native battle initialization trace
+
+The pushed release checkpoint is `4649272608a8b9b4c5f29e4b0c91642ca86693df`.
+The host build at `/tmp/eidos-release-host-native-compare` uses this worktree
+and clean pinned Aletheia `995615a30f1b1d47109d435a7cb355983ec32e18`.
+
+A compiler probe of the pinned `ov093/btl_main_types.h` on the same LP64 ABI
+reported `sizeof(BtlMain) == 0x6f0`, `task == 0x6b0`, and `tick == 0x6d8`.
+`tools/dsaddr.py` already rewrites the battle proc-work allocation and clear
+from the DS literal `0x474` to `sizeof(*main)` for native builds. The opt-in
+trace in `engine/ui/ui.c` had been reading the task at the old DS offset; it
+now reads the LP64 task and reports the server, view core, and tick as well.
+
+After rebuilding `eidos_boot`, a 240-frame isolated host run with
+`EIDOS_BATTLE_ONLY=1`, `EIDOS_DEBUG_BATTLE='trainer 18'`, and
+`BW_SAVE_DIR=/tmp/eidos-battle-run/saves` reported resident overlays
+`10 11 93 94 95 96`, overlay 93 sequence 2, and non-null server, view core,
+and tick pointers. The one-shot setup task had returned, leaving its current
+callback null. This supports that the synthetic battle path reaches the main
+loop; it is not evidence for the actual story event handoff, visible battle
+graphics, gameplay progression, or PS4 hardware behavior. The run used an
+isolated save directory and did not write user saves.
+
+Source inspection confirms the story event's state 3 calls
+`GAME_EVENT_CallProc` with overlay 93's ProcData; the child event invokes
+`GAMESYSTEM_CallProc` and waits for `GAMESYSTEM_GetProcStatus`. A current
+runtime trace of that story transition is still missing. Native PS4 preflight
+continues to reject `backdrop.valid`, as the complete `BmapScene` map,
+translucency, fog, leaves, sky, sprite-depth, and front-pass behavior is not
+implemented there. No package or hardware run was made.
+
+## 2026-11-28 — Compile the missing battle backdrop shaders
+
+Added PS4 PSSL wrappers and build/embed rules for both stages of the existing
+shared battle backdrop shader. The vertex and pixel stages both compile with
+the official Sony Orbis PSSL compiler and produce embedded `.sb` headers. The
+shared source now selects PSSL cbuffer/register syntax and PSSL's `SampleLOD`
+method while retaining the existing Vulkan declarations. Shader accessors
+are available to the native backend, but no draw pass or `BmapScene` resource
+binding was added; preflight still rejects `backdrop.valid` until that runtime
+path is complete. No package or hardware run was made.
+
+## 2026-11-28 — Compile the remaining shared shader variants
+
+Added PS4 wrappers and official PSSL build rules for the shared present,
+blur, canvas, capture, 3D-composition, depth-clear, edge, fog, and world
+shaders. Together with the existing game 2D/3D programs and the battle
+backdrop pair, this covers the shader stages in `engine/platform/shaders/`.
+Each newly added stage compiled individually with Sony's
+`orbis-wave-psslc.exe`; the configured Ninja shader targets are now
+regenerating and rebuilding to verify the complete manifest and generated
+headers. This adds shader binaries only: no new PS4 draw passes, resource
+bindings, or runtime feature claims. SDK/PSSL syntax and build environment
+notes are in `SDK_ENVIRONMENT.md`. The Orbis `eidos_platform_ps4` target then
+compiled `video_ps4.cpp` and `shader_blobs_ps4.cpp` and linked its static
+library against the generated backdrop shader headers. No game package or
+hardware run was made.
+
+The PS4 shader registry now exposes blobs for the additional shared present,
+blur, canvas, capture, 3D composition, depth-clear, edge, fog, and world
+programs. Rebuilding `eidos_platform_ps4` compiles their generated headers
+into the existing platform library. These accessors make the compiled
+programs available to future native passes; the current renderer has not yet
+created or bound those passes.
+
+## 2026-11-28 — Native snapshot support for sky-only battle backdrops
+
+The shared `G3dBackdrop` contract defines `valid` with `scene == NULL` as a
+sky-color-only clear. Generic CPU deferral and PS4 preflight now permit that
+case while retaining eager CPU rasterization and PS4 preflight rejection for
+non-null map scenes. The PS4 clear pass uses the exact 8-bit sky color and
+honors `front_only` transparency. CPU snapshot reconstruction restores the
+same color and alpha after rebuilding the DS clear planes, so failed GPU
+submission does not lose the sky.
+
+The focused `test_g3dhw` run passed all 136 checks, including exact sky RGB
+and alpha after CPU fallback, transparent `front_only` fallback, and eager
+fallback for a mapped scene. The
+official Orbis `eidos_platform_ps4` target compiled and linked the updated
+recorder. Mapped backdrop drawing remains unimplemented and unvalidated on
+hardware; no package was built.

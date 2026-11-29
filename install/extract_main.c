@@ -145,7 +145,7 @@ int main(int argc, char **argv)
     }
 
     memset(&opt, 0, sizeof(opt));
-    opt.require_gamecode = any ? NULL : "IRBO";
+    opt.require_gamecode = any ? NULL : info.gamecode;
     /* A dump trimmed of its padding records the hash of the whole dump,
      * as the wizard does (bw_setup_identity), so either front end's
      * extraction is recognised as the known dump's. */

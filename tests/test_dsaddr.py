@@ -168,6 +168,411 @@ class Forms(unittest.TestCase):
 
 
 class NativeTypes(unittest.TestCase):
+    def _native_source(self, name):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        path = os.path.join(CFG.aletheia_root, "src/game/arm9", name)
+        with open(path, encoding="utf-8") as stream:
+            original = stream.read()
+        native = dsaddr.native_nns_renderer_views(original, path, 8)
+        self.assertEqual(dsaddr.native_nns_renderer_views(original, path, 4), original)
+        self.assertEqual(dsaddr.native_nns_renderer_views(original, "/other.c", 8), original)
+        with self.assertRaises(SystemExit):
+            dsaddr.native_nns_renderer_views("changed upstream", path, 8)
+        return original, native
+
+    def _extract(self, source, pattern):
+        found = re.search(pattern, source, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(found, pattern)
+        return found.group(0)
+
+    def _check_native_contract(self, variants):
+        with tempfile.TemporaryDirectory(prefix="eidos-nns-contract-") as tmp:
+            binary_file = os.path.join(tmp, "contract")
+            for program, expected in variants:
+                sources = (program,) if isinstance(program, str) else program
+                source_files = []
+                for index, source in enumerate(sources):
+                    source_file = os.path.join(tmp, f"contract_{index}.c")
+                    with open(source_file, "w", encoding="utf-8") as stream:
+                        stream.write(source)
+                    source_files.append(source_file)
+                sanitizers = (["-fsanitize=undefined", "-fno-sanitize-recover=all"]
+                              if sys.platform.startswith("linux") else [])
+                subprocess.run([CFG.cc or "cc", "-std=c99", "-O2", "-Wall", "-Wextra",
+                                "-Werror", "-Wno-unused-variable", "-Wno-unused-parameter",
+                                "-Wno-sign-compare", *sanitizers,
+                                "-I" + os.path.join(CFG.aletheia_root, "src"),
+                                *source_files, "-o", binary_file], check=True)
+                result = subprocess.run([binary_file], check=False)
+                self.assertEqual(result.returncode, expected,
+                                 "native renderer contract returned %d" % result.returncode)
+
+    def test_battle_bag_effect_row_aliases(self):
+        from unittest.mock import patch
+        if not CFG.aletheia_root:
+            self.skipTest("requires Aletheia")
+        path = os.path.join(CFG.aletheia_root, "src/game/ov093/btl_server_flow.c")
+        with open(path, encoding="utf-8") as stream:
+            source = stream.read()
+        with patch.object(dsaddr, "_ds_bound_names", return_value={"093": {"gBagItemEffectTable"}}):
+            native, _ = dsaddr._ds_record_rewrite(source, path, path)
+        self.assertNotIn("e = gBagItemEffectTable", native)
+        self.assertNotIn("e->effectFunc", native)
+        self.assertEqual(native.count("bw_ds_code_word((const void *)gBagItemEffectTable"), 2)
+        # Execute the generated effect loop. Only the last of the 23 wire
+        # rows matches the item, so a native-stride lookup misses the effect.
+        effect_call = native.index("if (result && ((__typeof__(gBagItemEffectTable")
+        start = native.rindex("  for (i = 0; i < 23; i++)", 0, effect_call)
+        end = native.index("\n  }", start) + len("\n  }")
+        loop = native[start:end]
+        program = r'''
+#include <stdint.h>
+typedef unsigned char u8;
+typedef int (*Effect)(void *, void *, int, int, int);
+typedef struct { uint16_t itemId; u8 useMode, matchExactId; Effect effectFunc; } Entry;
+static u8 rows[23 * 8];
+#define gBagItemEffectTable ((const Entry *)(const void *)rows)
+static unsigned bw_ds_wire_u16(const u8 *p) { return p[0] | ((unsigned)p[1] << 8); }
+static int calls;
+static int effect(void *f, void *m, int item, int result, int arg) {
+    calls++;
+    return item == 17 && result == 3 && arg == 4;
+}
+static Effect bw_ds_code_word(const void *base, unsigned word) {
+    return base == rows && word == 45 ? effect : (Effect)0;
+}
+static int BTL_CALC_GetItemParam(int item, int param) { return param == 0x1234 ? 3 : 0; }
+int main(void) {
+    unsigned i, mark = 0;
+    int itemId = 17, result, itemArg = 4;
+    void *flow = 0, *mon = 0;
+    rows[22 * 8] = 0x34; rows[22 * 8 + 1] = 0x12;
+''' + loop + '\nreturn !(mark == 1 && calls == 1);\n}'
+        self._check_native_contract([(program, 0)])
+
+    def test_native_nns_matrix_reset_and_affine_read_share_storage(self):
+        _, render = self._native_source("nns_g2d_renderer.c")
+        _, cache = self._native_source("nns_g2d_renderer_mtx_cache.c")
+
+        def declarations(source):
+            patterns = (r"^struct RendererBss \{.*?^\};",
+                        r"^struct RendererData \{.*?^\};",
+                        r"^typedef struct MCRenderState \{.*?^#endif")
+            return ('#include "game/arm9/nns_g2d_renderer_types.h"\n' +
+                    "\n".join(self._extract(source, pattern) for pattern in patterns) + "\n")
+
+        reader = declarations(cache) + r'''
+static struct RendererData g_020A81F8;
+''' + "\n".join(self._extract(cache, pattern) for pattern in (
+            r"^void NNSi_G2dRendererResetMtxSlot\(void\)\n\{.*?^\}",
+            r"^static inline const MtxFx32 \*NNSi_G2dGetCurrentMtxFor2DHW\(void\)\n\{.*?^\}",
+            r"^static inline void NNSi_G2dGetMtxRS\([^\n]+\)\n\{.*?^\}",
+        )) + r'''
+void read_affine(MtxFx22 *result) {
+    NNSi_G2dGetMtxRS(NNSi_G2dGetCurrentMtxFor2DHW(), result);
+}
+'''
+        owner = declarations(render) + r'''
+void NNSi_G2dRendererResetMtxSlot(void);
+void read_affine(MtxFx22 *result);
+int main(void) {
+    struct RendererBss *state = &bw_nns_renderer_state;
+    MtxFx22 affine;
+    state->stackPos_ = 7;
+    state->fxZStack_[7] = 9;
+    state->fxZStack_[6] = 11;
+    NNSi_G2dRendererResetMtxSlot();
+    read_affine(&affine);
+    if (affine._00 != 0x1000 || affine._11 != 0x1000 || affine._01 || affine._10)
+        return 1;
+    if (state->mtxStack_[7]._00 != 0x1000 || state->mtxStack_[7]._11 != 0x1000 ||
+        state->mtxStack_[6]._00 || state->fxZStack_[7] || state->fxZStack_[6] != 11)
+        return 2;
+    return 0;
+}
+'''
+        # Reintroduce the old split view in the reset writer. The affine
+        # reader must detect it even though both translation units compile.
+        alias = "#define g_02148018 bw_nns_renderer_state.mtxStackFor2DHW_"
+        self.assertIn(alias, reader)
+        split_view = reader.replace(alias, "static MtxFx32 g_02148018[32];")
+        self._check_native_contract([((owner, reader), 0), ((owner, split_view), 1)])
+
+    def test_native_sprite_singletons_do_not_overwrite_adjacent_ds_slots(self):
+        for filename, ctype, name in (
+            ("nns_g2d_renderer_core.c", "NNSG2dRndCoreInstance", "sRndCoreInstance"),
+            ("clact.c", "struct ClactSys", "g_ClactSystem"),
+        ):
+            with self.subTest(name=name):
+                _, native = self._native_source(filename)
+                declaration = self._extract(
+                    native, rf"^#undef {name}\nstatic {re.escape(ctype)} \*{name};")
+                prologue = f'''
+#include <string.h>
+#include "game/arm9/nns_g2d_renderer_types.h"
+union {{ {ctype} *pointer; unsigned char bytes[sizeof(void *)]; }} ds_slot;
+#define {name} (ds_slot.pointer)
+'''
+                # Clearing the native pointer used to write zero across the
+                # neighboring four-byte global as well as the DS slot.
+                main = f'''
+int main(void) {{
+    const unsigned char neighbor[] = {{0x12, 0x34, 0x56, 0x78}};
+    memcpy(ds_slot.bytes + 4, neighbor, sizeof(neighbor));
+    {name} = 0;
+    return memcmp(ds_slot.bytes + 4, neighbor, sizeof(neighbor)) != 0;
+}}
+'''
+                self._check_native_contract([
+                    (prologue + declaration + "\n" + main, 0), (prologue + main, 1),
+                ])
+
+    def test_native_nns_callbacks_preserve_core_and_change_current_oam(self):
+        original, native = self._native_source("nns_g2d_renderer.c")
+        old_cache, new_cache = self._native_source("nns_g2d_renderer_mtx_cache.c")
+        prologue = r'''
+#include "game/arm9/nns_g2d_renderer_types.h"
+static struct { int bDonotUseSRTransform; NNSG2dRendererInstance *pCurrentInstance_; int stackPos_; } g_02147B88;
+static struct { MtxFx32 mtxI_; } g_020A81F8;
+static MtxFx32 g_02147D18[1];
+static int visible, cell_callbacks;
+static MtxFx32 *GetMtx(void) { return &g_02147D18[0]; }
+static void *NNSi_G2dGetCurrentInstanceVramHandle(NNSG2dRendererInstance *p) { (void)p; return (void *)1; }
+static int NNSi_G2dGetVramHandle(void *p, u16 n) { (void)p; (void)n; return 5; }
+static int visibility(void *cell, MtxFx32 *m, void *surface) { (void)cell; (void)m; (void)surface; return visible; }
+static void before_cell(void *r, void *s, void *c, MtxFx32 *m) { (void)r; (void)s; (void)c; (void)m; ++cell_callbacks; }
+static BOOL register_oam(const GXOamAttr *o, u16 n, BOOL b) { (void)o; (void)n; (void)b; return 1; }
+static u16 register_affine(const MtxFx22 *m) { (void)m; return 7; }
+'''
+        main = r'''
+int main(void) {
+    NNSG2dRendererInstance instance = {0};
+    NNSG2dRenderSurface surface = {0};
+    NNSG2dRndCoreInstance *core = &instance.rendererCore;
+    instance.pCurrentTargetSurface = &surface;
+    g_02147B88.pCurrentInstance_ = &instance;
+    core->pFuncOamRegister = register_oam;
+    core->pFuncOamAffineRegister = register_affine;
+    surface.pFuncVisibilityCulling = visibility;
+    surface.pBeforeDrawCellBackFunc = before_cell;
+    visible = 0; core->bDrawEnable = 1;
+    NNSi_G2dRendererBeforeDrawCell((struct CellDrawState *)(void *)core, 0);
+    if (core->bDrawEnable != 0 || core->pFuncOamRegister != register_oam || cell_callbacks) return 1;
+    visible = 1;
+    NNSi_G2dRendererBeforeDrawCell((struct CellDrawState *)(void *)core, 0);
+    if (core->bDrawEnable != 1 || core->pFuncOamRegister != register_oam || cell_callbacks != 1) return 2;
+    NNSi_G2dRendererPreDrawOam((struct RndOamCell *)(void *)core, 0, 0);
+    if (core->currentOam.cParam != 5 || core->pFuncOamAffineRegister != register_affine) return 3;
+    instance.overwriteEnableFlag = 31; instance.overwritePriority = 2;
+    instance.overwritePlttNo = 6; instance.overwritePlttNoOffset = 3;
+    instance.overwriteMosaicFlag = 1; instance.overwriteObjMode = 1;
+    NNSi_G2dRendererPreDrawOam((struct RndOamCell *)(void *)core, 0, 0);
+    if (core->currentOam.priority != 2 || core->currentOam.cParam != 9 ||
+        core->currentOam.mosaic != 1 || core->currentOam.objMode != 1 ||
+        core->pFuncOamAffineRegister != register_affine) return 4;
+    return 0;
+}
+'''
+        variants = []
+        for render, cache, native_render, expected in (
+                (original, old_cache, False, 1), (original, new_cache, False, 3),
+                (native, old_cache, True, 1), (native, new_cache, True, 0)):
+            oam_type = (self._extract(render, r"^typedef GXOamAttr OamAttr;") if native_render else
+                        self._extract(render, r"^typedef union \{\n    u32 attr01;.*?^\} OamAttr;"))
+            pieces = [oam_type, self._extract(render, r"^struct RndOamCell \{.*?^\};"),
+                      self._extract(cache, r"^struct CellDrawState \{.*?^\};")]
+            for name, src in (("GetColorParam", render), ("SetObjMode", render),
+                              ("NNSi_G2dRendererPreDrawOam", render),
+                              ("NNSi_G2dRendererBeforeDrawCell", cache)):
+                pieces.append(self._extract(src, r"^(?:static inline )?(?:int|void) " + name +
+                                             r"\([^\n]*\)\n\{.*?^\}"))
+            variants.append((prologue + "\n".join(pieces) + main, expected))
+        self._check_native_contract(variants)
+
+    def test_native_clact_renderer_and_cell_bounds_follow_native_types(self):
+        original, native = self._native_source("clact.c")
+        prologue = r'''
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+#include "game/arm9/nns_g2d_renderer_types.h"
+struct ViewRect; struct Affine2D; struct Surface;
+struct SurfaceInit { int unused; };
+struct ClactActor { u32 affine_mode, mode, mosaic, obj_mode, bg_priority; };
+'''
+        stubs = r'''
+static struct Surface allocated[1];
+static const char *s_clact_c = "test";
+static const u16 NNSi_objSizeWTbl[3][4] = {{8, 8, 8, 8}, {8, 8, 8, 8}, {8, 8, 8, 8}};
+static const u16 NNSi_objSizeHTbl[3][4] = {{8, 8, 8, 8}, {8, 8, 8, 8}, {8, 8, 8, 8}};
+static BOOL register_oam(const GXOamAttr *o, u16 n, BOOL b) { (void)o; (void)n; (void)b; return 1; }
+static void NNS_G2dInitRenderer(NNSG2dRendererInstance *r) { memset(r, 0, sizeof(*r)); r->rendererCore.pFuncOamRegister = register_oam; }
+static void *GFL_HEAP_Alloc(u32 h, u32 size, int f, const char *s, int line) { (void)h; (void)size; (void)f; (void)s; (void)line; return allocated; }
+static void CLACT_InitSurface(struct Surface *s, const struct SurfaceInit *i) { (void)i; memset(s, 0, sizeof(*s)); }
+static void NNS_G2dSetRendererTargetSurface(NNSG2dRendererInstance *r, NNSG2dRenderSurface *s) { (void)r; (void)s; }
+void NNS_G2dSetRndCoreAffineOverwriteMode(NNSG2dRndCoreInstance *r, u32 m) { (void)r; (void)m; }
+void NNS_G2dSetRndCoreFlipMode(NNSG2dRndCoreInstance *r, BOOL y, BOOL x) { (void)r; (void)y; (void)x; }
+static u32 CLACT_GetActorFlip(struct ClactActor *a, int n) { (void)a; (void)n; return 0; }
+#define fxmul(a, b) ((s32)((((s64)(a) * (s64)(b)) + 0x800) >> 12))
+'''
+        main = r'''
+int main(void) {
+    struct Renderer r = {0};
+    struct SurfaceInit init = {0};
+    struct ClactActor actor = {0, 5, 1, 2, 3};
+    NNSG2dRendererInstance *n = (NNSG2dRendererInstance *)(void *)&r;
+    NNSG2dRenderSurface *target;
+    struct { NNSG2dCellData head; s16 max_x, max_y, min_x, min_y; } cell = {0};
+    struct Affine2D a = {4096, 0, 0, 4096, 10 * 4096, 10 * 4096};
+    struct ViewRect v = {0, 0, 256 * 4096, 192 * 4096};
+    MtxFx32 mtx = {4096, 0, 0, 4096, 0, 0};
+    CLACT_InitRenderer(&r, &init, 1, 0);
+    if (n->spriteZoffsetStep != 1 || n->rendererCore.pFuncOamRegister != register_oam) return 1;
+    target = (NNSG2dRenderSurface *)(void *)&r.surfaces[0];
+    CLACT_SetSurfaceCulling(&r, 0);
+    if (n->rendererCore.bDrawEnable != 1 || n->rendererCore.pFuncOamRegister != register_oam || target->pBeforeDrawOamBackFunc) return 2;
+    CLACT_SetSurfaceCulling(&r, 1);
+    if (!target->pBeforeDrawOamBackFunc) return 3;
+    n->overwriteEnableFlag = 255;
+    CLACT_SetupActorDraw(&actor, &r);
+    if (n->overwriteEnableFlag != 5 || n->overwriteMosaicFlag != 1 ||
+        n->overwriteObjMode != 2 || n->overwritePriority != 3) return 4;
+    cell.head.cellAttr = 0x800;
+    cell.head.pOamAttrArray = (void *)(uintptr_t)0x7000700070007000ull;
+    cell.max_x = cell.max_y = 8; cell.min_x = cell.min_y = -8;
+    if (!CLACT_IsCellInView((struct CellData *)(void *)&cell, &a, &v)) return 5;
+    if (!CLACT_IsAffineCellInView((struct CellData *)(void *)&cell, &a, &v)) return 6;
+    a.tx = 300 * 4096;
+    if (CLACT_IsCellInView((struct CellData *)(void *)&cell, &a, &v) ||
+        CLACT_IsAffineCellInView((struct CellData *)(void *)&cell, &a, &v)) return 7;
+    a.tx = 10 * 4096; cell.head.cellAttr = 4;
+    if (!CLACT_IsCellInView((struct CellData *)(void *)&cell, &a, &v) ||
+        !CLACT_IsAffineCellInView((struct CellData *)(void *)&cell, &a, &v)) return 8;
+    memcpy(target, &v, sizeof(v));
+    n->rendererCore.currentOam.x = 10; n->rendererCore.currentOam.y = 10;
+    target->pBeforeDrawOamBackFunc(n, target, 0, 0, &mtx);
+    if (n->rendererCore.bDrawEnable != 1 || n->rendererCore.pFuncOamRegister != register_oam) return 9;
+    n->rendererCore.currentOam.x = 256;
+    target->pBeforeDrawOamBackFunc(n, target, 0, 0, &mtx);
+    if (n->rendererCore.bDrawEnable != 0 || n->rendererCore.pFuncOamRegister != register_oam) return 10;
+    CLACT_SetSurfaceCulling(&r, 0);
+    if (target->pBeforeDrawOamBackFunc || n->rendererCore.bDrawEnable != 1) return 11;
+    return 0;
+}
+'''
+        variants = []
+        # Mutants exercise each boundary independently; an earlier failure
+        # cannot accidentally make a later broken contract look covered.
+        for src, legacy_part, expected in ((original, "", 1), (native, "", 0),
+                (native, "CLACT_IsCellInView", 5),
+                (native, "CLACT_IsAffineCellInView", 6),
+                (native, "CLACT_CullOam", 10), (native, "callback_slot", 3)):
+            surface = [self._extract(src, r"^typedef union \{\n    u32 attr01;.*?^\} OamAttr;"),
+                       self._extract(src, r"^typedef void \(\*OamCullFn\)[^\n]*;"),
+                       self._extract(src, r"^struct Surface \{.*?^\};")]
+            pieces = [self._extract(src, r"^struct " + name + r" \{.*?^\};")
+                      for name in ("Renderer", "CellData")]
+            for name in ("Affine2D", "ViewRect"):
+                pieces.append(self._extract(src, r"^struct " + name + r" \{[^\n]*\};"))
+            for name in ("RepeatX", "RepeatY", "SizeX", "SizeY"):
+                pieces.append(self._extract(src, r"^static inline (?:s32|u16) " + name +
+                                             r"\([^\n]*\)\n\{.*?^\}"))
+            pieces.append(self._extract(src, r"^int CLACT_IsRectInView\([^;{}]*\)\n\{.*?^\}"))
+            cull_src = original if legacy_part == "CLACT_CullOam" else src
+            pieces.append(self._extract(cull_src, r"^void CLACT_CullOam\([^\n]*\)\n\{.*?^\}"))
+            if src is native and legacy_part != "callback_slot":
+                pieces.append(self._extract(src, r"^static void CLACT_NativeCullOam\([^\n]*\)\n\{.*?^\}"))
+            for name in ("CLACT_InitRenderer", "CLACT_SetSurfaceCulling", "CLACT_SetupActorDraw",
+                         "CLACT_IsAffineCellInView", "CLACT_IsCellInView"):
+                selected = original if name == legacy_part else src
+                function = self._extract(selected, r"^(?:void|int) " + name + r"\([^\n]*\)\n\{.*?^\}")
+                if name == "CLACT_SetSurfaceCulling" and legacy_part == "callback_slot":
+                    function = function.replace(
+                        "((NNSG2dRenderSurface *)(void *)&renderer->surfaces[i])->pBeforeDrawOamBackFunc = cull_fn ? CLACT_NativeCullOam : 0;",
+                        "renderer->surfaces[i].cull = cull_fn;")
+                pieces.append(function)
+            variants.append((prologue + "\n".join(surface) + stubs + "\n".join(pieces) + main, expected))
+        self._check_native_contract(variants)
+
+    def test_native_nns_cell_draw_uses_live_animation_fields(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        path = os.path.join(CFG.aletheia_root, "src/game/arm9/nns_g2d_renderer.c")
+        with open(path, encoding="utf-8") as stream:
+            original = stream.read()
+        native = dsaddr.native_nns_cell_draw(original, path, 8)
+        self.assertEqual(dsaddr.native_nns_cell_draw(original, path, 4), original)
+        self.assertEqual(dsaddr.native_nns_cell_draw(original, "/other.c", 8), original)
+        with self.assertRaises(SystemExit):
+            dsaddr.native_nns_cell_draw("changed upstream", path, 8)
+
+        def extract(source, pattern):
+            found = re.search(pattern, source, re.MULTILINE | re.DOTALL)
+            self.assertIsNotNone(found)
+            return found.group(0)
+
+        record = extract(native, r"^struct CellDrawCmd \{.*?^\};")
+        draw = extract(native, r"^static inline void Draw\(struct CellDrawCmd \*c, void \*a\)\n\{.*?^\}")
+        function_pattern = (r"^void NNSi_G2dRendererDrawCellTransformed"
+                            r"\(struct CellDrawCmd \*c\)\n\{.*?^\}")
+        prologue = r'''
+#include "game/arm9/nns_g2d_anim_types.h"
+struct NNSG2dRndCoreInstance { int unused; };
+static struct { struct NNSG2dRndCoreInstance *pCurrentInstance_; } g_02147B88;
+static struct { int currenVramTransferHandle_; } g_020A81F8 = {-1};
+static short FX_SinCosTable_[8192];
+static void *seen_cell;
+static int seen_handle, draws, pushes, pops, tx, ty, sx, sy, sine, cosine, flip_h;
+static void NNSi_G2dRendererDrawCellToSurfaces(void *p) {
+    seen_cell = p; seen_handle = g_020A81F8.currenVramTransferHandle_; ++draws;
+}
+static void NNS_G2dPushMtx(void) { ++pushes; }
+static void NNS_G2dPopMtx(int n) { pops += n; }
+static int NNSi_G2dIsRndCoreFlipH(struct NNSG2dRndCoreInstance *p) { (void)p; return flip_h; }
+static int NNSi_G2dIsRndCoreFlipV(struct NNSG2dRndCoreInstance *p) { (void)p; return 0; }
+static void NNS_G2dTranslate(int x, int y, int z) { (void)z; tx=x; ty=y; }
+static void NNS_G2dRotZ(int s, int c) { sine=s; cosine=c; }
+static void NNS_G2dScale(int x, int y, int z) { (void)z; sx=x; sy=y; }
+'''
+        main = r'''
+int main(void) {
+    int payload = 7;
+    CellAnim anim = {0};
+    anim.pCurrentCell = &payload;
+    anim.transferStateHandle = -1;
+    NNSi_G2dRendererDrawCellTransformed((struct CellDrawCmd *)(void *)&anim);
+    if (seen_cell != &payload || seen_handle != -1 || draws != 1 || pushes || pops) return 1;
+    anim.transferStateHandle = 17;
+    anim.srtCtrl.dirtyFlags = 14;
+    anim.srtCtrl.transX = 3; anim.srtCtrl.transY = 5; flip_h = 1;
+    anim.srtCtrl.scaleX = 4096; anim.srtCtrl.scaleY = 8192; anim.srtCtrl.rotZ = 32;
+    FX_SinCosTable_[4] = 111; FX_SinCosTable_[5] = 222;
+    NNSi_G2dRendererDrawCellTransformed((struct CellDrawCmd *)(void *)&anim);
+    if (seen_cell != &payload || seen_handle != 17 || draws != 2) return 2;
+    if (g_020A81F8.currenVramTransferHandle_ != -1 || pushes != 1 || pops != 1) return 3;
+    if (tx != -3 * 4096 || ty != 5 * 4096 || sx != 4096 || sy != 8192) return 4;
+    if (sine != 111 || cosine != 222) return 5;
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix="eidos-nns-draw-") as tmp:
+            source_file = os.path.join(tmp, "draw.c")
+            binary_file = os.path.join(tmp, "draw")
+            for transformed, expected in ((original, False), (native, True)):
+                function = extract(transformed, function_pattern)
+                with open(source_file, "w", encoding="utf-8") as stream:
+                    stream.write(prologue + record + "\n" + draw + "\n" + function + main)
+                sanitizers = (["-fsanitize=undefined", "-fno-sanitize-recover=all"]
+                              if sys.platform.startswith("linux") else [])
+                subprocess.run([CFG.cc or "cc", "-std=c99", "-O2", "-Wall", "-Wextra",
+                                "-Werror", *sanitizers,
+                                "-I" + os.path.join(CFG.aletheia_root, "src"),
+                                source_file, "-o", binary_file], check=True)
+                result = subprocess.run([binary_file], check=False)
+                self.assertEqual(result.returncode == 0, expected,
+                                 "native draw contract returned %d" % result.returncode)
+
     def test_native_callback_allocation_uses_native_extent(self):
         source = ("void f(void) {\n"
                   "    anArg = (GPRecvBuddyStatusArg *)gsimalloc(0xc);\n"
@@ -177,6 +582,614 @@ class NativeTypes(unittest.TestCase):
         self.assertIn("gsimalloc(sizeof(*anArg))", native)
         self.assertNotIn("gsimalloc(0xc)", native)
         self.assertEqual(dsaddr.native_game_allocations(source, "/other.c"), source)
+
+    def test_native_variadic_definitions_use_promoted_last_parameter(self):
+        wm = ("WMErrCode WMi_SendCommand(WMApiid id, u16 paramNum, ...);\n"
+              "WMErrCode WMi_SendCommand(WMApiid id, u16 paramNum, ...)\n{\n}\n")
+        native = dsaddr.native_variadic_abi(wm, "/r/src/game/arm9/wm_system.c")
+        self.assertEqual(native.count("int paramNum"), 2)
+        battle = ('#include "btl_server_cmd_types.h"\n'
+                  "void BTL_SERVER_CMD_PushVariable("
+                  "BtlServerCmdQueue *queue, u8 id, ...)\n{\n}\n")
+        native = dsaddr.native_variadic_abi(
+            battle, "/r/src/game/ov093/btl_server_cmd.c")
+        self.assertIn("queue, int id, ...", native)
+        self.assertIn("#define BTL_SERVER_CMD_PushVariable ov093_", native)
+
+    def test_native_variadic_callers_shadow_ds_header_declaration(self):
+        wm = '#include "wm_system.h"\nvoid f(void) { WMi_SendCommand(1, 0); }\n'
+        native = dsaddr.native_variadic_abi(wm, "/r/src/game/arm9/wm_standard.c")
+        self.assertIn("#define WMi_SendCommand WMi_SendCommand_DS_ABI", native)
+        self.assertIn("int paramNum, ...", native)
+        battle = '#include "btl_server_cmd.h"\n'
+        native = dsaddr.native_variadic_abi(
+            battle, "/r/src/game/ov093/btl_server_flow.c")
+        self.assertIn("BTL_SERVER_CMD_PushVariable_DS_ABI", native)
+        self.assertIn("#define BTL_SERVER_CMD_PushVariable ov093_", native)
+        self.assertIn("int id, ...", native)
+
+    def test_native_shared_state_has_defined_zero_defaults(self):
+        sound = "    int loopStartUnits;\n    int loopLength;\n"
+        native = dsaddr.native_defined_locals(
+            sound, "/r/src/game/arm9/nns_snd_waveout.c")
+        self.assertIn("loopStartUnits = 0", native)
+        self.assertIn("loopLength = 0", native)
+        wireless = "            u16 state, aid, myAid, reason;\n"
+        native = dsaddr.native_defined_locals(
+            wireless, "/r/src/game/arm9/wm_system.c")
+        self.assertIn("u16 state = 0", native)
+        battle = ("    int saved;\n    int ret;\n"
+                  "  mon = 0;\n  initial = 0;\n"
+                  "  if (targetSlot != 6) {\n  }\n")
+        native = dsaddr.native_defined_locals(
+            battle, "/r/src/game/ov093/btl_server_flow.c")
+        self.assertIn("int saved = 0", native)
+        self.assertEqual(dsaddr.native_defined_locals(sound, "/other.c"), sound)
+
+    def test_native_battle_item_no_position_uses_the_sentinel(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the pinned Aletheia source checkout")
+        path = os.path.join(
+            CFG.aletheia_root, "src/game/ov093/btl_server_flow.c")
+        with open(path, encoding="utf-8") as stream:
+            source = stream.read()
+        native = dsaddr.native_defined_locals(source, path)
+        self.assertIn(
+            "  mon = 0;\n  initial = 0;\n"
+            "  monId = 0;\n  condition = 0;\n  state = 6;\n"
+            "  if (targetSlot != 6)", native)
+        self.assertEqual(native.count("  state = 6;"), 1)
+        self.assertEqual(
+            dsaddr.native_defined_locals(source, "/other/btl_server_flow.c"),
+            source)
+
+    def test_native_musical_camera_skips_missing_actor_target(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        path = os.path.join(CFG.aletheia_root, "src/game/ov132/sta_acting.c")
+        with open(path, encoding="utf-8") as stream:
+            source = stream.read()
+        native = dsaddr.native_musical_camera_target(source, path)
+        self.assertIn("int targetValid = 0;", native)
+        self.assertIn("if (targetValid) {", native)
+        self.assertEqual(
+            native.count("targetValid = 1;"), 2,
+            "both actor-position sources must validate the computed target")
+        self.assertEqual(
+            dsaddr.native_musical_camera_target(source, "/other.c"), source)
+
+    def test_native_wordwin_thumb_row_bounds_coordinate_and_fallback(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        path = os.path.join(
+            CFG.aletheia_root, "src/game/ov110/pmsiv_wordwin.c")
+        with open(path, encoding="utf-8") as stream:
+            source = stream.read()
+        native = dsaddr.native_wordwin_thumb_row(source, path)
+        self.assertIn("if (y < 18) y = 18;", native)
+        self.assertIn("else if (y > 149) y = 149;", native)
+        self.assertIn("if (i > n) result = n;", native)
+        self.assertIn("if (lo <= y && y <= hi) { result = (int)i; break; }", native)
+        self.assertEqual(
+            dsaddr.native_wordwin_thumb_row(source, "/other.c"), source)
+
+    def test_native_wifi_invalid_peer_modes_abort_report_submission(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        path = os.path.join(
+            CFG.aletheia_root, "src/game/ov175/wifibattlematch_net.c")
+        with open(path, encoding="utf-8") as stream:
+            source = stream.read()
+        native = dsaddr.native_wifi_report_modes(source, path)
+        self.assertEqual(native.count("return -1;"), 2)
+        self.assertEqual(native.count("default:"), source.count("default:"))
+        self.assertEqual(
+            dsaddr.native_wifi_report_modes(source, "/other.c"), source)
+
+    def test_native_mystery_gift_rejects_unknown_derived_pid_type(self):
+        source = (
+            "    if (gift->formatVersion != 1) {\n"
+            "        result = 0;\n"
+            "        goto out;\n"
+            "    }\n"
+            "    if (species > SPECIES_LAST) {\n"
+            "    } else if (gift->pidType == 2) {\n"
+            "        personalRnd = POKE_TOOL_CreatePersonalRnd(otId, (u16)species, "
+            "(u8)gift->form, gender, abilitySlot, 1);\n"
+            "    }\n\n"
+            "    POKE_TOOL_SetupPartyParamEx(mon, gift->species, level, otId64, packedIvs, personalRnd);"
+        )
+        native = dsaddr.native_mystery_gift_pid_domain(
+            source, "/r/src/game/ov010/mystery_gift_mon.c")
+        self.assertIn(
+            "if (gift->pid == 0 && gift->pidType > 2)", native)
+        self.assertIn("GFL_HEAP_Free(mon);", native)
+        self.assertIn("goto out;", native)
+        self.assertIn("if (species > SPECIES_LAST)", native)
+        self.assertEqual(
+            dsaddr.native_mystery_gift_pid_domain(source, "/other.c"), source)
+
+    def test_native_itemmenu_domains_define_paths(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        path = os.path.join(CFG.aletheia_root, "src/game/ov070/itemmenu.c")
+        with open(path, encoding="utf-8") as stream:
+            source = stream.read()
+        native = dsaddr.native_itemmenu_control_domains(source, path)
+        self.assertIn("u32 step = 0;", native)
+        self.assertIn("button != 0 && button != 1 && button != 3 && button != 4", native)
+        self.assertIn("isNextTab != 0 && isNextTab != 1", native)
+        self.assertNotIn("} else if (gender == 1)", native)
+        self.assertIn("} else {\n        paletteFileId = 1;", native)
+        self.assertIn("} else {\n        paletteFileId = 0xc;", native)
+        self.assertEqual(dsaddr.native_itemmenu_control_domains(source, "/other.c"), source)
+
+    def test_native_itemmenu_button_paths_execute(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        source_path = os.path.join(
+            CFG.aletheia_root, "src/game/ov070/itemmenu.c")
+        with open(source_path, encoding="utf-8") as stream:
+            source = dsaddr.native_itemmenu_control_domains(stream.read(), source_path)
+
+        def function_text(signature):
+            start = source.rindex(signature)
+            opening = source.index("{", start)
+            depth = 0
+            for pos in range(opening, len(source)):
+                if source[pos] == "{":
+                    depth += 1
+                elif source[pos] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return source[start:pos + 1]
+            self.fail("unterminated function " + signature)
+
+        side = function_text(
+            "void ITEMMENU_StartSideButtonPress(ItemMenuWork *work, int button, "
+            "ItemMenuTaskFn callback)")
+        pocket = function_text(
+            "void ITEMMENU_StartPocketTabPress(ItemMenuWork *work, int previousPocket, "
+            "int isNextTab, ItemMenuTaskFn callback)")
+        load_bag = function_text(
+            "void ITEMMENU_LoadBagGraphics(ItemMenuWork *work, void *archive)")
+        load_tabs = function_text(
+            "void ITEMMENU_LoadTabGraphics(ItemMenuWork *work, void *archive)")
+        harness = (
+            "typedef struct ClactActor { int unused; } ClactActor;\n"
+            "typedef struct MyStatus { int sex; } MyStatus;\n"
+            "typedef struct ItemMenuWork ItemMenuWork;\n"
+            "typedef void (*ItemMenuTaskFn)(ItemMenuWork *);\n"
+            "struct ItemMenuWork { int fadeStep, fadeTimer, currentPocket, shownItemId; "
+            "void *sideActor[5]; void *blinkPalAnm; void *items; "
+            "ItemMenuTaskFn fadeCallback; MyStatus *myStatus; int heapId; "
+            "int frameCounter, tabCharRes, tabPaletteRes, tabCellRes; };\n"
+            "static int sounds, animSeq, animActor, taskSets, redraws, switches;\n"
+            "static int paletteId, charId, screenId, cellId, animFileId;\n"
+            "unsigned int MYSTATUS_GetSex(MyStatus *s) { return (unsigned)s->sex; }\n"
+            "void ARC_UTIL_UploadPaletteFromHandleWhole(void *a, int id, int x, int y, int n, int h) "
+            "{ (void)a; (void)x; (void)y; (void)n; (void)h; paletteId = id; }\n"
+            "int ARC_UTIL_RegisterObjCharFromHandle(void *a, int id, int b, int x, int y, int h) "
+            "{ (void)a; (void)b; (void)x; (void)y; (void)h; charId = id; return 44; }\n"
+            "void ARC_UTIL_UploadBgPaletteAddFromHandle(void *a, int id, int x, int y, "
+            "unsigned short c, int b, int d, int h) "
+            "{ (void)a; (void)x; (void)y; (void)c; (void)b; (void)d; (void)h; screenId = id; }\n"
+            "int CLACT_RegisterPaletteEx(void *a, int id, int b, int c, int d, int e, int h) "
+            "{ (void)a; (void)b; (void)c; (void)d; (void)e; (void)h; paletteId = id; return id; }\n"
+            "int CLACT_RegisterCharacter(void *a, int id, int b, int c, int h) "
+            "{ (void)a; (void)b; (void)c; (void)h; charId = id; return id; }\n"
+            "int CLACT_RegisterCellAnim(void *a, int id, int anim, int h) "
+            "{ (void)a; (void)h; cellId = id; animFileId = anim; return id; }\n"
+            "void ITEMMENU_TaskWaitSideButtonPress(ItemMenuWork *w) { (void)w; }\n"
+            "void ITEMMENU_TaskWaitPocketTabPress(ItemMenuWork *w) { (void)w; }\n"
+            "void GFL_USE_PlaySeDefaultVolume(int id) { sounds += id; }\n"
+            "void CLACT_SetActorAnimFrame(ClactActor *a, int f) { (void)f; animActor = a != 0; }\n"
+            "void CLACT_SetActorAnimSeq(ClactActor *a, unsigned short s) "
+            "{ (void)a; animSeq = s; }\n"
+            "void CLACT_SetActorAutoAnim(ClactActor *a, int on) { (void)a; (void)on; }\n"
+            "void ITEMMENU_SetTask(ItemMenuWork *w, ItemMenuTaskFn f) "
+            "{ (void)w; (void)f; ++taskSets; }\n"
+            "void ITEMMENU_SwitchPocketCursor(ItemMenuWork *w, int p, int n) "
+            "{ (void)w; (void)p; (void)n; ++switches; }\n"
+            "void ITEMMENU_RefreshInputGuard(ItemMenuWork *w) { (void)w; }\n"
+            "void ITEMMENU_UpdatePocketSortIcon(ItemMenuWork *w) { (void)w; }\n"
+            "void ITEMMENU_RedrawList(ItemMenuWork *w) { (void)w; ++redraws; }\n"
+            "void BLINK_PALANM_ResetPhase(void *p) { (void)p; }\n"
+            "void BLINK_PALANM_Update(void *p) { (void)p; }\n"
+            + side + "\n" + pocket + "\n" + load_bag + "\n" + load_tabs + "\n"
+            "int main(void) {\n"
+            "  ItemMenuWork w = {0}; ClactActor actors[5] = {{0}};\n"
+            "  for (int i = 0; i < 5; ++i) w.sideActor[i] = &actors[i];\n"
+            "  ITEMMENU_StartSideButtonPress(&w, 4, 0);\n"
+            "  if (animSeq != 9 || w.fadeStep != 4 || sounds != 0x551 || taskSets != 1) return 1;\n"
+            "  ITEMMENU_StartSideButtonPress(&w, 3, 0);\n"
+            "  if (animSeq != 8 || w.fadeStep != 3 || sounds != 0x551 + 0x556) return 2;\n"
+            "  ITEMMENU_StartSideButtonPress(&w, 1, 0);\n"
+            "  if (animSeq != 13 || w.fadeStep != 1) return 3;\n"
+            "  ITEMMENU_StartSideButtonPress(&w, 0, 0);\n"
+            "  if (animSeq != 12 || w.fadeStep != 0) return 4;\n"
+            "  int beforeTasks = taskSets, beforeSounds = sounds;\n"
+            "  ITEMMENU_StartSideButtonPress(&w, 2, 0);\n"
+            "  if (taskSets != beforeTasks || sounds != beforeSounds) return 5;\n"
+            "  w.currentPocket = 3;\n"
+            "  ITEMMENU_StartPocketTabPress(&w, 2, 1, 0);\n"
+            "  if (animSeq != 13 || w.fadeStep != 1 || switches != 1 || redraws != 1) return 6;\n"
+            "  ITEMMENU_StartPocketTabPress(&w, 3, 0, 0);\n"
+            "  if (animSeq != 12 || w.fadeStep != 0 || switches != 2 || redraws != 2) return 7;\n"
+            "  beforeTasks = taskSets; int beforeSwitches = switches;\n"
+            "  ITEMMENU_StartPocketTabPress(&w, 3, 2, 0);\n"
+            "  if (taskSets != beforeTasks || switches != beforeSwitches) return 8;\n"
+            "  MyStatus status = {0}; w.myStatus = &status; w.heapId = 1;\n"
+            "  ITEMMENU_LoadBagGraphics(&w, 0);\n"
+            "  if (paletteId != 4 || charId != 3 || screenId != 5 || w.frameCounter != 44) return 9;\n"
+            "  ITEMMENU_LoadTabGraphics(&w, 0);\n"
+            "  if (paletteId != 0x10 || charId != 0xf || cellId != 0xe || animFileId != 0xd) return 10;\n"
+            "  status.sex = 1; ITEMMENU_LoadBagGraphics(&w, 0);\n"
+            "  if (paletteId != 1 || charId != 0 || screenId != 2) return 11;\n"
+            "  ITEMMENU_LoadTabGraphics(&w, 0);\n"
+            "  return paletteId == 0xc && charId == 0xb && cellId == 0xa && animFileId == 9 ? 0 : 12;\n"
+            "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            source_file = os.path.join(tmp, "itemmenu_domains.c")
+            binary_file = os.path.join(tmp, "itemmenu_domains")
+            with open(source_file, "w", encoding="utf-8") as stream:
+                stream.write(harness)
+            subprocess.run(["cc", "-std=c99", "-O2", "-Wall", "-Wextra",
+                            "-Werror", source_file, "-o", binary_file], check=True)
+            subprocess.run([binary_file], check=True)
+
+    def test_native_bg_screen_dimensions_define_invalid_code(self):
+        source = ("void BG_SYS_GetScreenSizeInTiles(u32 mode, u8 *a, u8 *b)\n"
+                  "{\n    switch (mode) {\n"
+                  "    case 5:\n        *a = 0x80;\n        *b = 0x80;\n"
+                  "        break;\n    }\n}\n")
+        native = dsaddr.native_bg_screen_dimensions(
+            source, "/r/src/game/arm9/bg_sys.c")
+        self.assertIn("default:\n        *a = 0;\n        *b = 0;", native)
+        self.assertEqual(dsaddr.native_bg_screen_dimensions(source, "/other.c"), source)
+
+    def test_native_bg_screen_dimensions_execute(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        source_path = os.path.join(CFG.aletheia_root, "src/game/arm9/bg_sys.c")
+        with open(source_path, encoding="utf-8") as stream:
+            source = dsaddr.native_bg_screen_dimensions(stream.read(), source_path)
+        function = re.search(
+            r"void BG_SYS_GetScreenSizeInTiles\(u32 mode, u8 \*a, u8 \*b\)\s*"
+            r"\{.*?\n\}", source, re.DOTALL)
+        self.assertIsNotNone(function)
+        harness = ("typedef unsigned int u32; typedef unsigned char u8;\n"
+                   + function.group(0) + "\n"
+                   "int main(void) {\n"
+                   "  const u8 expected[6][2] = {{16,16},{32,32},{32,64},"
+                   "{64,32},{64,64},{128,128}};\n"
+                   "  for (u32 i = 0; i < 6; ++i) {\n"
+                   "    u8 a = 255, b = 255; BG_SYS_GetScreenSizeInTiles(i, &a, &b);\n"
+                   "    if (a != expected[i][0] || b != expected[i][1]) return 1;\n"
+                   "  }\n"
+                   "  u8 a = 255, b = 255; BG_SYS_GetScreenSizeInTiles(6, &a, &b);\n"
+                   "  if (a || b) return 2;\n"
+                   "  a = b = 255; BG_SYS_GetScreenSizeInTiles(255, &a, &b);\n"
+                   "  return a || b ? 3 : 0;\n"
+                   "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            source_file = os.path.join(tmp, "bg_dimensions.c")
+            binary_file = os.path.join(tmp, "bg_dimensions")
+            with open(source_file, "w", encoding="utf-8") as stream:
+                stream.write(harness)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            source_file, "-o", binary_file], check=True)
+            subprocess.run([binary_file], check=True)
+
+    def test_native_namein_mode_conversion_guards_invalid_pair(self):
+        source = ("    } else if (newmode == NAMEIN_GRAPHIC_MODE_SYMBOL) {\n"
+                  "        from = NAMEIN_GRAPHIC_GridValue;\n"
+                  "        to = NAMEIN_GRAPHIC_SymbolGetValue;\n"
+                  "        width = 11;\n"
+                  "        height = 4;\n"
+                  "    }\n"
+                  "    result = from(p, 0);\n")
+        native = dsaddr.native_namein_mode_conversion(
+            source, "/r/src/game/ov194/namein_graphic_field.c")
+        self.assertIn("    } else {\n        return;\n    }", native)
+        self.assertEqual(
+            dsaddr.native_namein_mode_conversion(source, "/other.c"), source)
+
+    def test_native_namein_mode_conversion_executes(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        source_path = os.path.join(
+            CFG.aletheia_root, "src/game/ov194/namein_graphic_field.c")
+        with open(source_path, encoding="utf-8") as stream:
+            source = dsaddr.native_namein_mode_conversion(
+                stream.read(), source_path)
+        function = re.search(
+            r"void NAMEIN_GRAPHIC_ConvertCellMode\(NameinGraphicPair \*p, "
+            r"int oldmode, int newmode\)\s*\{.*?\n\}", source, re.DOTALL)
+        self.assertIsNotNone(function)
+        harness = (
+            "typedef struct { int x, y; } NameinGraphicPair;\n"
+            "typedef int (*Conv)(NameinGraphicPair *, NameinGraphicPair *);\n"
+            "#define NAMEIN_GRAPHIC_MODE_SYMBOL 3\n"
+            "int NAMEIN_GRAPHIC_SymbolGetValue(NameinGraphicPair *p, "
+            "NameinGraphicPair *out) { (void)out; return p->x + p->y * 14; }\n"
+            "int NAMEIN_GRAPHIC_GridValue(NameinGraphicPair *p, "
+            "NameinGraphicPair *out) { (void)out; return p->x + p->y * 12; }\n"
+            + function.group(0) + "\n"
+            "int main(void) {\n"
+            "  NameinGraphicPair p = {2, 1};\n"
+            "  NAMEIN_GRAPHIC_ConvertCellMode(&p, 3, 0);\n"
+            "  if (p.x != 4 || p.y != 1) return 1;\n"
+            "  p.x = 3; p.y = 1;\n"
+            "  NAMEIN_GRAPHIC_ConvertCellMode(&p, 0, 3);\n"
+            "  if (p.x != 1 || p.y != 1) return 2;\n"
+            "  p.x = 7; p.y = 2;\n"
+            "  NAMEIN_GRAPHIC_ConvertCellMode(&p, 0, 1);\n"
+            "  return p.x == 7 && p.y == 2 ? 0 : 3;\n"
+            "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            source_file = os.path.join(tmp, "namein_mode.c")
+            binary_file = os.path.join(tmp, "namein_mode")
+            with open(source_file, "w", encoding="utf-8") as stream:
+                stream.write(harness)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            source_file, "-o", binary_file], check=True)
+            subprocess.run([binary_file], check=True)
+
+    def test_native_field_player_attributes_use_absent_tile_fallback(self):
+        source = (
+            "u32 FIELD_PLAYER_GetNowAttribute(FieldPlayer *player)\n"
+            "{\n    u32 attr;\n    return attr;\n}\n"
+            "u32 FIELD_PLAYER_GetFrontAttribute(FieldPlayer *player, u32 dir)\n"
+            "{\n    u32 attr;\n    return attr + dir;\n}\n")
+        native = dsaddr.native_field_player_attributes(
+            source, "/r/src/game/ov021/field_player.c")
+        self.assertEqual(native.count("u32 attr = 0xFFFFFFFFu;"), 2)
+        self.assertEqual(
+            dsaddr.native_field_player_attributes(source, "/other.c"), source)
+
+    def test_native_field_player_attributes_execute(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        source_path = os.path.join(
+            CFG.aletheia_root, "src/game/ov021/field_player.c")
+        with open(source_path, encoding="utf-8") as stream:
+            source = dsaddr.native_field_player_attributes(
+                stream.read(), source_path)
+
+        def function_text(signature):
+            start = source.index(signature)
+            opening = source.index("{", start)
+            depth = 0
+            for pos in range(opening, len(source)):
+                if source[pos] == "{":
+                    depth += 1
+                elif source[pos] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return source[start:pos + 1]
+            self.fail("unterminated function " + signature)
+
+        now = function_text(
+            "u32 FIELD_PLAYER_GetNowAttribute(FieldPlayer *player)")
+        front = function_text(
+            "u32 FIELD_PLAYER_GetFrontAttribute(FieldPlayer *player, u32 dir)")
+        harness = (
+            "typedef unsigned int u32; typedef unsigned char u8;\n"
+            "typedef struct VecFx32 { int x, y, z; } VecFx32;\n"
+            "typedef VecFx32 FieldPlayerLocationPos;\n"
+            "typedef struct { int a, b; } FieldPlayerRailLocation;\n"
+            "typedef struct { int a, b; } RailLocation;\n"
+            "typedef struct FieldG3dMapper { int unused; } FieldG3dMapper;\n"
+            "typedef struct FieldNogridMapper { int unused; } FieldNogridMapper;\n"
+            "typedef struct Mmdl { int unused; } Mmdl;\n"
+            "typedef struct FieldPlayer { void *fieldMap; } FieldPlayer;\n"
+            "static u32 move_kind;\n"
+            "u32 FIELDMAP_GetMoveKind(void *map) { (void)map; return move_kind; }\n"
+            "FieldG3dMapper *FIELDMAP_GetG3dMapper(void *map) { (void)map; return 0; }\n"
+            "FieldNogridMapper *FIELDMAP_GetNogridMapper(void *map) { (void)map; return 0; }\n"
+            "void FIELD_PLAYER_GetPos(FieldPlayer *p, VecFx32 *v) { (void)p; *v = (VecFx32){0}; }\n"
+            "void FIELD_PLAYER_GetPosInDir(FieldPlayer *p, u32 d, VecFx32 *v) "
+            "{ (void)p; (void)d; *v = (VecFx32){0}; }\n"
+            "Mmdl *FIELD_PLAYER_GetMmdl(FieldPlayer *p) { (void)p; return 0; }\n"
+            "u32 MAP_ATTR_GetAt(FieldG3dMapper *m, const VecFx32 *v) "
+            "{ (void)m; (void)v; return 0x11111111u; }\n"
+            "void FLDMMDL_RAIL_GetNextLocation(Mmdl *m, RailLocation *r) "
+            "{ (void)m; *r = (RailLocation){0}; }\n"
+            "void FLDMMDL_RAIL_GetLocationByDir(Mmdl *m, u32 d, RailLocation *r) "
+            "{ (void)m; (void)d; *r = (RailLocation){0}; }\n"
+            "u32 FIELD_NOGRID_MAPPER_GetAttribute(FieldNogridMapper *m, "
+            "const RailLocation *r) { (void)m; (void)r; return 0x22222222u; }\n"
+            + now + "\n" + front + "\n"
+            "int main(void) {\n"
+            "  FieldPlayer p = {0};\n"
+            "  move_kind = 0; if (FIELD_PLAYER_GetNowAttribute(&p) != 0x11111111u) return 1;\n"
+            "  if (FIELD_PLAYER_GetFrontAttribute(&p, 2) != 0x11111111u) return 2;\n"
+            "  move_kind = 1; if (FIELD_PLAYER_GetNowAttribute(&p) != 0x22222222u) return 3;\n"
+            "  if (FIELD_PLAYER_GetFrontAttribute(&p, 2) != 0x22222222u) return 4;\n"
+            "  move_kind = 2; if (FIELD_PLAYER_GetNowAttribute(&p) != 0xFFFFFFFFu) return 5;\n"
+            "  return FIELD_PLAYER_GetFrontAttribute(&p, 2) == 0xFFFFFFFFu ? 0 : 6;\n"
+            "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            source_file = os.path.join(tmp, "field_player_attributes.c")
+            binary_file = os.path.join(tmp, "field_player_attributes")
+            with open(source_file, "w", encoding="utf-8") as stream:
+                stream.write(harness)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            source_file, "-o", binary_file], check=True)
+            subprocess.run([binary_file], check=True)
+
+    def test_native_field_model_lookup_has_null_not_found_result(self):
+        source = (
+            "Mmdl *FLDMMDL_AddMmdlHeaderById(MmdlSys *sys, const MmdlHeader *header, int zoneId, int count, void *evWork, u32 objId)\n"
+            "{\n    Mmdl *mmdl;\n    return mmdl;\n}\n")
+        native = dsaddr.native_field_model_lookup(
+            source, "/r/src/game/ov010/fldmmdl.c")
+        self.assertIn("Mmdl *mmdl = 0;", native)
+        self.assertEqual(
+            dsaddr.native_field_model_lookup(source, "/other.c"), source)
+
+    def test_native_field_model_lookup_execute(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        source_path = os.path.join(
+            CFG.aletheia_root, "src/game/ov010/fldmmdl.c")
+        with open(source_path, encoding="utf-8") as stream:
+            source = dsaddr.native_field_model_lookup(
+                stream.read(), source_path)
+        signature = (
+            "Mmdl *FLDMMDL_AddMmdlHeaderById(MmdlSys *sys, "
+            "const MmdlHeader *header, int zoneId, int count, "
+            "void *evWork, u32 objId)")
+        start = source.index(signature + "\n{")
+        opening = source.index("{", start)
+        depth = 0
+        function = None
+        for pos in range(opening, len(source)):
+            if source[pos] == "{":
+                depth += 1
+            elif source[pos] == "}":
+                depth -= 1
+                if depth == 0:
+                    function = source[start:pos + 1]
+                    break
+        self.assertIsNotNone(function)
+        harness = (
+            "typedef unsigned int u32;\n"
+            "typedef struct MmdlSys { int tag; } MmdlSys;\n"
+            "typedef struct Mmdl { int tag; } Mmdl;\n"
+            "typedef struct MmdlHeader { u32 objId, eventFlag, none; } MmdlHeader;\n"
+            "static Mmdl added = {17};\n"
+            "static const MmdlHeader *added_header;\n"
+            "int FLDMMDL_HeaderIsEventIdNone(const MmdlHeader *h) "
+            "{ return h->none; }\n"
+            "int FLDMMDL_CheckEventFlagBit(void *work, u32 flag) "
+            "{ (void)work; return flag != 0; }\n"
+            "Mmdl *FLDMMDL_AddMmdlCore(MmdlSys *sys, const MmdlHeader *h, "
+            "int zone, void *work) { (void)sys; (void)zone; (void)work; "
+            "added_header = h; return &added; }\n"
+            + function + "\n"
+            "int main(void) {\n"
+            "  MmdlSys sys = {0}; int work = 0;\n"
+            "  MmdlHeader headers[] = {{3, 0, 0}, {7, 0, 0}};\n"
+            "  if (FLDMMDL_AddMmdlHeaderById(&sys, headers, 2, 2, &work, 7) != &added) return 1;\n"
+            "  if (added_header != &headers[1]) return 2;\n"
+            "  if (FLDMMDL_AddMmdlHeaderById(&sys, headers, 2, 2, &work, 9) != 0) return 3;\n"
+            "  headers[1].none = 1;\n"
+            "  if (FLDMMDL_AddMmdlHeaderById(&sys, headers, 2, 2, &work, 7) != 0) return 4;\n"
+            "  headers[1].none = 0; headers[1].eventFlag = 1;\n"
+            "  return FLDMMDL_AddMmdlHeaderById(&sys, headers, 2, 2, &work, 7) == 0 ? 0 : 5;\n"
+            "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            source_file = os.path.join(tmp, "field_model_lookup.c")
+            binary_file = os.path.join(tmp, "field_model_lookup")
+            with open(source_file, "w", encoding="utf-8") as stream:
+                stream.write(harness)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            source_file, "-o", binary_file], check=True)
+            subprocess.run([binary_file], check=True)
+
+    def test_native_script_talk_target_resolves_model(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        source_path = os.path.join(
+            CFG.aletheia_root, "src/game/ov021/scrcmd_fldmmdl.c")
+        with open(source_path, encoding="utf-8") as stream:
+            source = dsaddr.native_script_talk_target(stream.read(), source_path)
+        signature = "Mmdl *SCRCMD_FLDMMDL_GetMmdlByScriptId(ScrcmdWork *cmdWork, u32 objId)\n{"
+        start = source.index(signature)
+        end = source.index("\n}\n", start) + 2
+        function = source[start:end]
+        harness = (
+            "typedef unsigned int u32;\n"
+            "typedef struct Mmdl { int tag; } Mmdl;\n"
+            "typedef struct MmdlSys { int tag; } MmdlSys;\n"
+            "typedef struct ScriptWork { Mmdl *target; } ScriptWork;\n"
+            "typedef struct ScrcmdWork { ScriptWork *script; MmdlSys *sys; } ScrcmdWork;\n"
+            "static Mmdl speaker = {1}, partner = {2}, ordinary = {3};\n"
+            "MmdlSys *SCRCMD_WORK_GetMmdlSys(ScrcmdWork *w) { return w->sys; }\n"
+            "ScriptWork *SCRCMD_WORK_GetScriptWork(ScrcmdWork *w) { return w->script; }\n"
+            "Mmdl *SCRIPT_WORK_GetTargetObj(ScriptWork *w) { return w->target; }\n"
+            "Mmdl *FLDMMDL_SysSearchMoveCode(MmdlSys *s, u32 c) "
+            "{ (void)s; return c == 0x30 ? &partner : 0; }\n"
+            "Mmdl *FLDMMDL_SysSearchObjId(MmdlSys *s, u32 id) "
+            "{ (void)s; return id == 42 ? &ordinary : 0; }\n"
+            + function + "\n"
+            "int main(void) {\n"
+            "  MmdlSys sys = {0}; ScriptWork script = {&speaker};\n"
+            "  ScrcmdWork work = {&script, &sys};\n"
+            "  if (SCRCMD_FLDMMDL_GetMmdlByScriptId(&work, 0xf1) != &speaker) return 1;\n"
+            "  if (SCRCMD_FLDMMDL_GetMmdlByScriptId(&work, 0xf2) != &partner) return 2;\n"
+            "  if (SCRCMD_FLDMMDL_GetMmdlByScriptId(&work, 42) != &ordinary) return 3;\n"
+            "  script.target = 0;\n"
+            "  return SCRCMD_FLDMMDL_GetMmdlByScriptId(&work, 0xf1) == 0 ? 0 : 4;\n"
+            "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            source_file = os.path.join(tmp, "script_talk_target.c")
+            binary_file = os.path.join(tmp, "script_talk_target")
+            with open(source_file, "w", encoding="utf-8") as stream:
+                stream.write(harness)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            source_file, "-o", binary_file], check=True)
+            subprocess.run([binary_file], check=True)
+
+    def test_native_script_event_direction_execute(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        path = os.path.join(CFG.aletheia_root, "src/game/ov021/scrcmd_fldmmdl.c")
+        with open(path, encoding="utf-8") as stream:
+            source = dsaddr.native_script_event_direction(stream.read(), path)
+        signature = "int SCRCMD_FLDMMDL_TurnPlayerToFrontEvent(ScriptVm *vm, ScrcmdWork *cmdWork)\n{"
+        start = source.index(signature)
+        function = source[start:source.index("\n}\n", start) + 2]
+        harness = r'''
+typedef int ScriptVm, ScrcmdWork, ScriptWork, FieldMap, GameData, GameSystem;
+typedef int EventDataSystem, EventWork, FieldPlayer;
+typedef unsigned char u8;
+typedef struct { int x, y, z; } VecFx32;
+typedef struct { int codes[4]; } FacingCodes;
+static FacingCodes gScrcmdFldmmdlFacingCodes = {{2, 0, 3, 1}};
+static u8 gScrcmdFldmmdlTurnUpAcmdList[1], gScrcmdFldmmdlTurnDownAcmdList[1];
+static u8 gScrcmdFldmmdlTurnLeftAcmdList[1], gScrcmdFldmmdlTurnRightAcmdList[1];
+static struct { FieldMap *fieldSystem; } field;
+static int match = -1, current, searches, calls, created;
+static char *selected;
+#define SCRCMD_WORK_GetScriptWork(w) ((void)(w), (ScriptWork *)0)
+#define SCRIPT_WORK_ResetFieldParam(w) ((void)(w), &field)
+#define SCRCMD_WORK_GetGameData(w) ((void)(w), (GameData *)0)
+#define SCRCMD_WORK_GetGameSystem(w) ((void)(w), (GameSystem *)0)
+#define GAME_DATA_GetEventData(w) ((void)(w), (EventDataSystem *)0)
+#define GAME_DATA_GetEventWork(w) ((void)(w), (EventWork *)0)
+#define FIELDMAP_GetFieldPlayer(w) ((void)(w), (FieldPlayer *)0)
+#define FIELD_PLAYER_GetPos(p,v) ((void)(p), *(v) = (VecFx32){0})
+#define EVENTDATA_SYSTEM_SearchPosEvent(d,w,p,f) ((void)(d), (void)(w), (void)(p), ++searches, (f) == match)
+#define FIELD_PLAYER_GetDirDisp(p) ((void)(p), current)
+#define EVENT_FIELD_PROCLINK_CreateObjAnimEvent(g,f,id,list) ((void)(g), (void)(f), (void)(id), selected = (list), ++created)
+#define SCRIPT_SYS_CallEvent(w,e) ((void)(w), (void)(e), ++calls)
+''' + function + r'''
+int main(void) {
+    ScriptVm vm = 0; ScrcmdWork work = 0;
+    if (SCRCMD_FLDMMDL_TurnPlayerToFrontEvent(&vm, &work) != 0 || searches != 4 || calls || created) return 1;
+    u8 *lists[] = {gScrcmdFldmmdlTurnUpAcmdList, gScrcmdFldmmdlTurnDownAcmdList,
+                   gScrcmdFldmmdlTurnLeftAcmdList, gScrcmdFldmmdlTurnRightAcmdList};
+    for (match = 0; match < 4; ++match) {
+        current = (match + 1) % 4; calls = created = 0;
+        if (SCRCMD_FLDMMDL_TurnPlayerToFrontEvent(&vm, &work) != 1 || calls != 1 || created != 1 || selected != (char *)lists[match]) return 2;
+        current = match; calls = created = 0;
+        if (SCRCMD_FLDMMDL_TurnPlayerToFrontEvent(&vm, &work) != 0 || calls || created) return 3;
+    }
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            source_file = os.path.join(tmp, "event_direction.c")
+            binary_file = os.path.join(tmp, "event_direction")
+            with open(source_file, "w", encoding="utf-8") as stream:
+                stream.write(harness)
+            subprocess.run(["cc", "-std=c99", "-O2", "-Wall", "-Wextra",
+                            "-Wno-unused-parameter", "-Werror", source_file,
+                            "-o", binary_file], check=True)
+            subprocess.run([binary_file], check=True)
 
     def test_arc_runtime_prefix_tracks_pointer_width(self):
         source = "struct ArcFile {\n    u8 file[0x48];\n    u32 imageBase;\n};\n"
@@ -200,6 +1213,224 @@ class NativeTypes(unittest.TestCase):
         self.assertIn("bw_ds_wire_addr((uintptr_t)(d_021BD8E8))", native)
         self.assertIn("bw_ds_wire_addr((uintptr_t)(&g_02146948.f04))", native)
         self.assertEqual(dsaddr.native_matched_types(source, path, 4), source)
+
+
+# what the tool also looks for in the trainer AI source (the VM parameters)
+AI_ANCHORS = ('#include "../arm9/vm.h"\n'
+              "static ScriptVm *mk(u32 heapId) { return VM_Create(heapId, &gTrAiVmParams); }\n")
+
+
+PRINTSYS_CALLBACK = ("struct TextPrinter *PRINTSYS_PrintStreamCallBack(struct Tcbl *tcbl, u32 priority) {\n"
+                     "    task = (struct TcblNode *)TCBL_AddTask((struct TcblSystem *)tcbl, PRINTSYS_Task, 0x50, priority);\n}\n")
+# the print stream's delete, as printsys.c has it (the rewrite looks for it)
+PRINTSYS_DELETE = ("void PRINTSYS_PrintStreamDelete(struct TextPrinter *printer)\n{\n"
+                   "    if (printer->task != 0) {\n"
+                   "        TCBL_DeleteTask((struct TcblTask *)printer->task);\n"
+                   "        printer->task = 0;\n    }\n}\n")
+
+
+class Lp64PathRules(unittest.TestCase):
+    """The rewrites dsaddr.main applies to one named source at 8-byte
+    pointers.  Each was a fault found running the game: the source is put
+    where the rule looks for it, the tool run as the build runs it."""
+
+    def run_tool(self, relpath, source, width=8):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, relpath)
+            os.makedirs(os.path.dirname(src))
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(source)
+            out = os.path.join(tmp, "out.c")
+            rc = dsaddr.main([src, "-o", out, "--pointer-width", str(width)])
+            text = ""
+            if os.path.exists(out):
+                with open(out, encoding="utf-8") as f:
+                    text = f.read()
+            return rc, text
+
+    def test_battle_cry_uses_native_pointer_output_storage(self):
+        # -O2 trainer battle: GetVoiceOfSlot wrote eight bytes into buf's
+        # four-byte DS word and tripped the caller's stack canary.
+        src = ("void f(void) {\n    u32 buf;\n    u32 *out;\n"
+               "    out = &buf;\n"
+               "    BTL_MAIN_GetVoiceOfSlot(main, pos, (struct PerapVoice **)out);\n"
+               "    voice = PM_VOICE_Play(work->sprites[idx].identity.species, "
+               "form, id, chorus, a, b, chorusParamC, (void **)out);\n}\n")
+        rc, out = self.run_tool("src/game/ov094/btlv_mcss.c", src)
+        self.assertEqual(rc, 0)
+        self.assertIn("struct PerapVoice *buf = 0;", out)
+        self.assertIn("BTL_MAIN_GetVoiceOfSlot(main, pos, out)", out)
+        self.assertIn("recordedVoice = buf;", out)
+        self.assertIn("out != 0 ? &recordedVoice : 0", out)
+        self.assertNotIn("(void **)out", out)
+        rc, out = self.run_tool("src/game/ov094/btlv_mcss.c", src, width=4)
+        self.assertEqual(rc, 0)
+        self.assertIn("u32 buf;", out)
+        self.assertIn("(void **)out", out)
+
+    def test_matched_heap_reporter_logs_before_legacy_queries(self):
+        src = ("typedef unsigned int u32;\n"
+               "void GFL_HEAP_ReportOutOfMemory(u32 heapId, u32 size, const char *site, int tag)\n"
+               "{\n    void *arena;\n    sub_02060E6C(arena);\n}\n")
+        rc, out = self.run_tool("src/matched/arm9/sub_02030958.c", src)
+        self.assertEqual(rc, 0)
+        self.assertIn("#include <stdio.h>", out)
+        self.assertLess(out.index("heap allocation failed:"), out.index("sub_02060E6C(arena)"))
+        rc, out = self.run_tool("src/matched/arm9/sub_02030958.c", src, width=4)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("heap allocation failed:", out)
+
+    def test_ai_script_jumps_are_signed_at_lp64(self):
+        # A script jump is a signed 32-bit offset from the cursor.  Added as
+        # u32 to a 64-bit pointer, a backward jump lands 4 GiB ahead (the
+        # trainer AI faulted in bw_vm_read_u16).
+        src = (AI_ANCHORS +
+               "void f(ScriptVm *vm) {\n"
+               "    u32 jumpOffset; jumpOffset = VM_GetU32(vm);\n"
+               "    VM_Jump(vm, (u8 *)vm->pc + jumpOffset);\n"
+               "    VM_Jump(vm, (u8 *)(vm->pc + tableOffset));\n"
+               "}\n")
+        rc, out = self.run_tool("src/game/ov096/tr_ai.c", src)
+        self.assertEqual(rc, 0)
+        self.assertIn("vm->pc + (int)jumpOffset", out)
+        self.assertIn("vm->pc + (int)tableOffset", out)
+        self.assertNotIn("vm->pc + jumpOffset", out)
+
+    def test_ai_script_jumps_are_left_at_ds_width(self):
+        src = AI_ANCHORS + "void f(ScriptVm *vm) { VM_Jump(vm, (u8 *)vm->pc + jumpOffset); }\n"
+        rc, out = self.run_tool("src/game/ov096/tr_ai.c", src, width=4)
+        self.assertEqual(rc, 0)
+        self.assertIn("vm->pc + jumpOffset", out)
+        self.assertNotIn("(int)jumpOffset", out)
+
+    def test_ai_script_without_offsets_is_an_error_not_a_silent_pass(self):
+        # a changed upstream source must not quietly lose the rule
+        with self.assertRaises(SystemExit):
+            self.run_tool("src/game/ov096/tr_ai.c", AI_ANCHORS + "void f(void) {}\n")
+
+    def test_other_sources_keep_their_offsets(self):
+        src = "void f(ScriptVm *vm) { VM_Jump(vm, (u8 *)vm->pc + jumpOffset); }\n"
+        rc, out = self.run_tool("src/game/ov010/other.c", src)
+        self.assertEqual(rc, 0)
+        self.assertIn("vm->pc + jumpOffset", out)
+
+    def test_effect_registries_are_read_as_ds_words(self):
+        # ov095's field/position/side registries are rows of two DS words
+        # (three for the side one: id, getter, layer limit); a native struct
+        # row is twice as wide, so the 2nd row's id was read from the 1st
+        # row's getter (the ability getter fault at the first battle).
+        for kind, words in (("field", 2), ("pos", 2), ("side", 3)):
+            table = "gHand%sEffectTable" % kind.title()
+            body = ("int f(int i) { return %s[i].effectId + %s[i].getHandlers"
+                    % (table, table))
+            if kind == "side":
+                body += " + %s[i].maxLayers" % table
+            body += "; }\n"
+            rc, out = self.run_tool("src/game/ov095/hand_%s.c" % kind, body)
+            self.assertEqual(rc, 0, kind)
+            self.assertIn('#include "battle_registry.h"', out)
+            self.assertIn("BW_BTL_KEY(%s, i, %du, effectId)" % (table, words), out)
+            self.assertIn("BW_BTL_GETTER(%s, i, %du)" % (table, words), out)
+            if kind == "side":
+                self.assertIn("bw_btl_registry_word(%s, i * 3u + 2u)" % table, out)
+
+    def test_registry_rewrite_is_not_applied_at_ds_width(self):
+        rc, out = self.run_tool("src/game/ov095/hand_field.c",
+                                "int f(int i){return gHandFieldEffectTable[i].effectId;}\n", 4)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("BW_BTL_KEY", out)
+
+    def test_music_switch_set_is_allocated_at_its_native_size(self):
+        # 0x3c is the DS size; with 8-byte pointers the set is 0x60 and
+        # ISS_SWITCH_SET_Init wrote past the block (ASan; the game's
+        # switch-driven music).
+        src = ("struct IssSwitchSet *ISS_SWITCH_SET_Alloc(u32 heapId) {\n"
+               "    return GFL_HEAP_Alloc(heapId, 0x3c, 0, IssSwitchSetFileName, 0x12a);\n}\n")
+        rc, out = self.run_tool("src/game/arm9/iss_switch_set.c", src)
+        self.assertEqual(rc, 0)
+        self.assertIn("sizeof(struct IssSwitchSet)", out)
+        self.assertNotIn("0x3c", out)
+        rc, out = self.run_tool("src/game/arm9/iss_switch_set.c", src, width=4)
+        self.assertIn("0x3c", out)
+
+    def test_print_stream_task_work_is_the_native_printer_size(self):
+        # the TextPrinter was 0x50 bytes of task work; native it is larger,
+        # and PRINTSYS_SetupJob wrote past it (the intro's text, the heap
+        # error, and the yellow streaks in every text box).
+        src = PRINTSYS_CALLBACK + PRINTSYS_DELETE
+        rc, out = self.run_tool("src/game/arm9/printsys.c", src)
+        self.assertEqual(rc, 0)
+        self.assertIn("sizeof(struct TextPrinter)", out)
+        rc, out = self.run_tool("src/game/arm9/printsys.c", src, width=4)
+        self.assertIn("PRINTSYS_Task, 0x50", out)
+
+    def test_print_stream_delete_does_not_write_after_the_free(self):
+        # the printer is the task's own work area: deleting the task frees
+        # it, so printer->task is cleared first (ASan: heap-use-after-free in
+        # PRINTSYS_PrintStreamDelete; the console's libc heap error).
+        src = PRINTSYS_CALLBACK + PRINTSYS_DELETE
+        rc, out = self.run_tool("src/game/arm9/printsys.c", src)
+        self.assertEqual(rc, 0)
+        self.assertLess(out.index("printer->task = 0;"), out.index("TCBL_DeleteTask(bw_task)"))
+        rc, out = self.run_tool("src/game/arm9/printsys.c", src, width=4)
+        self.assertNotIn("bw_task", out)
+
+    SND_BANK = ("void SND_AssignWaveArc(SNDBankData *bank, int index, SNDWaveArc *waveArc)\n{\n    x;\n}\n"
+                "void SND_DestroyBank(SNDBankData *bank)\n{\n    y;\n}\n"
+                "void SND_DestroyWaveArc(SNDWaveArc *waveArc)\n{\n    z;\n}\n")
+
+    def test_bank_wave_links_reach_the_sound_driver_through_the_ds_slot(self):
+        # The native bank links live in a side table, not in the bank file.
+        # The sound driver finds a bank's wave archives only in the file's
+        # DS-width slots (+0x18 + 8*i), so each assign and destroy keeps the
+        # slot in step.  Without it no bank had a wave archive: every
+        # instrument note was silent (the intro music, all of it).
+        rc, out = self.run_tool("src/game/arm9/snd_bank.c", self.SND_BANK)
+        self.assertEqual(rc, 0)
+        self.assertIn("bw_bank_ds_slot(bank, index, bw_ds_addr_of(waveArc))", out)
+        self.assertIn("bw_bank_ds_slot(bank, index, 0)", out)
+        self.assertIn("bw_bank_ds_slot(bank, i, 0)", out)
+        # the slot is the 32-bit word at +0x18 + 8 * index, little endian
+        self.assertIn("(unsigned char *)bank + 0x18 + 8u * (unsigned int)index", out)
+
+    def test_bank_wave_links_are_untouched_in_the_four_byte_branch(self):
+        # at 4-byte pointers the game's own links ARE the file's slots: the
+        # branch the C code takes there never writes the DS slot by hand
+        rc, out = self.run_tool("src/game/arm9/snd_bank.c", self.SND_BANK)
+        self.assertEqual(rc, 0)
+        marker = "if (sizeof(void *) == 4) {"
+        for fn in ("void SND_AssignWaveArc(", "void SND_DestroyBank("):
+            body = out[out.index(fn):]
+            four = body[body.index(marker):body.index("return;", body.index(marker))]
+            self.assertNotIn("bw_bank_ds_slot", four, fn)
+
+    def test_font_state_is_native_storage_not_the_ds_object(self):
+        # gFontState's DS slot is 16 bytes; with a pointer in the bit reader
+        # it is 24, and the extra 8 landed on gGlyphExpandTable[0..3]: colour
+        # 8 in every blank pixel group of every glyph (the yellow dashes).
+        src = "extern struct FontState gFontState;\nvoid f(void) { gFontState.textColor[0] = 1; }\n"
+        rc, out = self.run_tool("src/game/arm9/gf_font.c", src)
+        self.assertEqual(rc, 0)
+        self.assertIn("static struct FontState gFontState;", out)
+        self.assertIn("#undef gFontState", out)
+
+    def test_other_sources_keep_their_font_state(self):
+        src = "extern struct FontState gFontState;\n"
+        rc, out = self.run_tool("src/game/arm9/other.c", src)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("static struct FontState", out)
+
+    def test_battle_event_state_is_native_storage_owned_by_one_unit(self):
+        # btl_event.c's list and variable stack are two DS objects that
+        # native pointers enlarge; they become the unit's own storage.
+        src = ("extern struct BtlEventFactor gBtlEventFactorStorage[BTL_EVENT_FACTOR_MAX];\n"
+               "extern struct BtlEventFactorList gBtlEventFactorList;\n"
+               "extern struct BtlEventFactor *gBtlEventFactorFreePool[BTL_EVENT_FACTOR_MAX];\n"
+               "extern struct BtlEventVarStack gBtlEventVarStack;\n")
+        rc, out = self.run_tool("src/game/ov093/btl_event.c", src)
+        self.assertEqual(rc, 0)
+        self.assertIn("static struct BtlEventFactorList gBtlEventFactorList;", out)
+        self.assertIn("static struct BtlEventVarStack gBtlEventVarStack;", out)
 
 
 class LeftAlone(unittest.TestCase):

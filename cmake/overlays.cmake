@@ -109,6 +109,10 @@ else()
         # deprecated-non-prototype: the `int name();` ovlink declares for a
         # call mwcc compiled with no declaration in scope.
         list(APPEND EIDOS_OVL_MATCHED_OPTIONS
+            # A narrow parameter immediately before ... makes va_start
+            # undefined. Native ABI shims in dsaddr.py remove the known
+            # instances; never allow this class to regress quietly.
+            -Werror=varargs
             -Wno-incompatible-library-redeclaration -Wno-pointer-sign
             -Wno-tautological-constant-out-of-range-compare
             -Wno-deprecated-non-prototype)
@@ -260,7 +264,10 @@ function(eidos_overlays name)
         set(copy ${dir}/src/${rel})
         get_filename_component(src_dir "${src}" DIRECTORY)
         set(src_includes "${src_dir}")
-        if(rel STREQUAL "port/patch_ov194_namein_main.c")
+        if(rel STREQUAL "port/patch_ov194_namein_main.c" OR
+           rel STREQUAL "port/patch_ov094_btlv_input.c" OR
+           rel STREQUAL "port/patch_ov094_btlv_gauge.c" OR
+           rel STREQUAL "port/patch_ov094_btlv_ballbar.c")
             list(APPEND src_includes "${A_ROOT}/src")
         endif()
         # A src/game unit's copy has its asm bodies cut (docs/game-tree.md).
@@ -280,7 +287,8 @@ function(eidos_overlays name)
         endif()
         add_custom_command(
             OUTPUT ${copy}
-            COMMAND ${Python3_EXECUTABLE} ${EIDOS_DSADDR_TOOL} ${src} -o ${copy} --name ${src} ${cut_args}
+            COMMAND ${Python3_EXECUTABLE} ${EIDOS_DSADDR_TOOL} ${src} -o ${copy} --name ${src}
+                    --pointer-width ${CMAKE_SIZEOF_VOID_P} ${cut_args}
             DEPENDS ${src} ${EIDOS_DSADDR_TOOL} ${cut_dep}
             COMMENT "dsaddr ${rel} (overlays ${name})"
             VERBATIM)

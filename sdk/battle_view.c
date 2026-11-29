@@ -726,6 +726,12 @@ static void camera_clearance(G3dBackdrop *out)
         g_nclr = 0;                     /* (a cut: a new shot) */
     }
     memcpy(g_clr_eye, out->eye, sizeof g_clr_eye);
+    if (getenv("BMAP_CLEAR_LOG") != NULL) {
+        /* (research: what the clearance has to go by each frame) */
+        fprintf(stderr, "clear: frame %u sprites %u nearest %.2f eye %.2f %.2f %.2f places %u\n", (unsigned)bw_input_frame_number(),
+                (unsigned)out->n_poke, nearest > 1e29f ? -1.0 : (double)nearest, (double)out->eye[0], (double)out->eye[1],
+                (double)out->eye[2], g_nclr);
+    }
     if (nearest > 1e29f) {
         out->n_clear = 0;
         return;
@@ -1986,6 +1992,12 @@ static void capture(uintptr_t eff, int warp)
             for (k = 0; k < 3; k++) {
                 g_frame.poke[g_frame.n_poke][k] = rdfx(mc, MCSSW_POS + 4u * k);
             }
+            if (getenv("EIDOS_BATTLE_SPRITE_LOG") != NULL && pos <= 7u) {
+                /* (research: a Pokemon's sprite each frame: its place, its scale and its offset) */
+                fprintf(stderr, "battle_view: sprite %u at %.3f %.3f %.3f scale %.3f %.3f ofs %.3f %.3f %.3f\n", (unsigned)pos,
+                        (double)rdfx(mc, 0xE0u), (double)rdfx(mc, 0xE4u), (double)rdfx(mc, 0xE8u), (double)rdfx(mc, 0xECu),
+                        (double)rdfx(mc, 0xF0u), (double)rdfx(mc, 0x11Cu), (double)rdfx(mc, 0x120u), (double)rdfx(mc, 0x124u));
+            }
             /* how far around a sprite the map in front of it is drawn again:
              * only over the game's own pixels (plat_gl3d.c's stencil), so the
              * box may be loose: twice a Pokemon's size, a trainer taller */
@@ -2364,6 +2376,8 @@ typedef struct { uint16_t magic; GRender *render; GAnime **anm; uint16_t nanm; }
 extern int G3D_SYSTEM_GetObjectAnimeFrame(void *obj, uint32_t idx, int32_t *frame) WEAK;
 int __real_G3D_SYSTEM_DrawObjectCulling(void *obj, void *status);
 
+extern void *GAMESYSTEM_GetFieldMap(const void *gameSystem) WEAK;
+extern uint16_t ov021_FIELDMAP_GetZoneId(void *fieldMap) WEAK;
 extern void *ov021_FIELDMAP_GetCamera(void *fieldMap) WEAK;
 extern uint16_t ov021_FIELD_CAMERA_GetPitch(void *camera) WEAK;
 
@@ -2421,23 +2435,21 @@ static void field_note(void *obj_, const void *status_)
     const int32_t *st = (const int32_t *)status_;
     FieldObj *e = NULL;
     BmapLive *l;
-    uintptr_t gs, fm, gd, pw;
+    const void *gs;
+    void *fm;
     unsigned zone, k, a, b;
 
-    if (&bw_dsref__GameSystemGlobal == NULL || bw_dsref__GameSystemGlobal == NULL || o == NULL || st == NULL) {
+    if (&bw_dsref__GameSystemGlobal == NULL || bw_dsref__GameSystemGlobal == NULL
+        || GAMESYSTEM_GetFieldMap == NULL || ov021_FIELDMAP_GetZoneId == NULL
+        || o == NULL || st == NULL || battle_on()) {
         return;
     }
-    gs = (uintptr_t)*(void **)bw_dsref__GameSystemGlobal;
-    fm = field_map_from_system(gs);
-    if (fm == 0 || battle_on() || o->render == NULL || o->render->mdl == NULL) {
-        return;                         /* (not in the field) */
-    }
-    gd = game_data_from_system(gs);
-    pw = player_work_from_data(gd);
-    if (!gptr_ok(pw)) {
+    gs = *(void **)bw_dsref__GameSystemGlobal;
+    fm = gs != NULL ? GAMESYSTEM_GetFieldMap(gs) : NULL;
+    if (fm == NULL || o->render == NULL || o->render->mdl == NULL) {
         return;
     }
-    zone = player_zone(pw);
+    zone = ov021_FIELDMAP_GetZoneId(fm);
     if (zone != g_fo_zone) {            /* another place: its objects are other objects */
         g_fo_zone = zone;
         g_nfo = 0;

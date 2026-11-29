@@ -1021,6 +1021,277 @@ def _read(path: str) -> str:
         return f.read().decode("latin-1")
 
 
+# --- calls through DS-bound function tables (LP64) -----------------------
+#
+# A name the data loader binds BW_DATA_BIND_DS is the raw DS bytes, and on
+# LP64 bw_data_relocate leaves its code words as the DS wrote them: 4-byte
+# addresses at a 4-byte stride (sdk/armdata.h).  A matched call
+# `TABLE[i](...)` would read an 8-byte slot at the native stride and jump to
+# junk.  Rewrite each such call to read the DS word and resolve it
+# (sdk/overlay_image.c bw_ds_code_word), the convention the hand-converted
+# sites (wipe.c, arc_util.c, intro_cmd.c) already follow.  Struct tables
+# (`TABLE[i].fn(...)`) need the DS element layout and are not touched here.
+
+_DS_BIND_RE = re.compile(r'\{\s*"(\w+)",\s*0x[0-9A-Fa-f]+u?,\s*&bw_dsref_\w+,\s*BW_DATA_BIND_DS\b')
+_DS_FN_CALL_RE = re.compile(
+    r"\b([A-Za-z_]\w*)\s*\[([^\[\]]+)\](?:\s*\[([^\[\]]+)\])?\s*(?=\()")
+# DS-bound records retain ARM EABI strides and field offsets. The entries
+# below come from compiler record layouts of their canonical declarations;
+# they are deliberately separate from the native sizeof/offsetof values.
+# Kinds: code = stored DS code address; data = stored DS data address;
+# u8/u16/u32 = little-endian scalar. Only fields consumed in compiled LP64
+# source are listed. Re-run detect_ds_fntable.py --record-accesses on changes.
+_DS_RECORD_FIELDS = {
+    "FieldLinkEventTable": (8, {"create": ("code", 0), "id": ("u32", 4)}),
+    "IRC_COMPATIBLE_StepTable": (16, {"overlayId": ("u32", 0), "procData": ("data", 4),
+                                      "createArgs": ("code", 8), "destroyArgs": ("code", 12)}),
+    "d_021B8228": (8, {"a": ("code", 0), "b": ("code", 4)}),
+    "d_021C1E80": (12, {"collect": ("code", 0), "wordIds": ("data", 4),
+                         "wordCount": ("u32", 8)}),
+    "d_021C7D68": (8, {"onFirst": ("code", 0), "onSecond": ("code", 4)}),
+    "d_021C7D78": (12, {"start": ("code", 0)}),
+    "d_021C7D7C": (12, {"onFinish": ("code", 0), "result": ("u32", 4)}),
+    "d_021E37A8": (12, {"init": ("code", 0), "update": ("code", 4),
+                         "finish": ("code", 8)}),
+    "d_021EFA4C": (8, {"a": ("code", 0), "b": ("code", 4)}),
+    "g3dSceneHandlers": (8, {"fn": ("code", 0)}),
+    "g3dStateCallbacks": (8, {"call": ("code", 0)}),
+    "gBagItemEffectTable": (8, {"itemId": ("u16", 0), "useMode": ("u8", 2),
+                                "matchExactId": ("u8", 3), "effectFunc": ("code", 4)}),
+    "gItemMenuUseRanges": (8, {"firstItemId": ("u16", 0), "itemCount": ("u16", 2),
+                               "useHandler": ("code", 4)}),
+    "g_021B7398": (8, {"init": ("code", 0), "update": ("code", 4)}),
+    "sFieldGimmickBsubwayZoneHandlers": (12, {"init": ("code", 0),
+                                                "update": ("code", 4),
+                                                "exit": ("code", 8)}),
+    "sUnionSubEventTable": (8, {"func": ("code", 0), "startStatus": ("u8", 4),
+                                "endStatus": ("u8", 5)}),
+}
+_DS_RECORD_MEMBER_RE = re.compile(
+    r"\b([A-Za-z_]\w*)\s*\[([^\[\]]+)\]\s*\.\s*([A-Za-z_]\w*)")
+_WIDE_IF_RE = re.compile(r"__SIZEOF_POINTER__\s*>\s*4|UINTPTR_MAX\s*>\s*UINT32_MAX")
+_NARROW_IF_RE = re.compile(r"__SIZEOF_POINTER__\s*(?:<=|==)\s*4|UINTPTR_MAX\s*<=\s*UINT32_MAX")
+
+
+def _build_root(path: str):
+    d = os.path.dirname(os.path.abspath(path))
+    while True:
+        if os.path.exists(os.path.join(d, "CMakeCache.txt")):
+            return d
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None
+        d = parent
+
+
+def _ds_bound_names(output_path: str):
+    """{region: set(names)} bound BW_DATA_BIND_DS; region 'arm9' or 'NNN'.
+    Cached in <build>/lp64/ds_bound.json, rebuilt when a link table changes."""
+    import glob, json
+    root = _build_root(output_path)
+    if root is None:
+        return None
+    files = (glob.glob(os.path.join(root, "ovl", "*", "ov[0-9][0-9][0-9]_link.c"))
+             + glob.glob(os.path.join(root, "armdata", "*.c")))
+    if not files:
+        return None
+    newest = max(os.path.getmtime(f) for f in files)
+    cache = os.path.join(root, "lp64", "ds_bound.json")
+    try:
+        if os.path.getmtime(cache) >= newest:
+            with open(cache, encoding="utf-8") as fh:
+                return {k: set(v) for k, v in json.load(fh).items()}
+    except (OSError, ValueError):
+        pass
+    regions = {}
+    for f in files:
+        m = re.search(r"ov(\d{3})_link\.c$", f)
+        key = m.group(1) if m else "arm9"
+        with open(f, encoding="utf-8", errors="replace") as fh:
+            regions.setdefault(key, set()).update(_DS_BIND_RE.findall(fh.read()))
+    os.makedirs(os.path.dirname(cache), exist_ok=True)
+    tmp = "%s.%d.tmp" % (cache, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump({k: sorted(v) for k, v in regions.items()}, fh)
+    os.replace(tmp, cache)
+    return regions
+
+
+def _code_spans(text: str):
+    """Char ranges that are comments, string or char literals, or lines in a
+    branch compiled only for 4-byte pointers: never rewritten."""
+    spans, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            spans.append((i, j))
+            i = j
+        elif text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            spans.append((i, j))
+            i = j
+        elif c in "\"'":
+            j = i + 1
+            while j < n and text[j] != c and text[j] != "\n":
+                j += 2 if text[j] == "\\" else 1
+            spans.append((i, j + 1))
+            i = j + 1
+        else:
+            i += 1
+    stack, pos = [], 0
+    for line in text.splitlines(True):
+        s = line.strip()
+        if s.startswith("#if"):
+            stack.append("w" if _WIDE_IF_RE.search(s) else "n" if _NARROW_IF_RE.search(s) else "")
+        elif s.startswith("#el") and stack:
+            stack[-1] = {"w": "n", "n": "w"}.get(stack[-1], "")
+        elif s.startswith("#endif") and stack:
+            stack.pop()
+        elif "n" in stack:
+            spans.append((pos, pos + len(line)))
+        pos += len(line)
+    spans.sort()
+    return spans
+
+
+def _ds_fntable_rewrite(text: str, output_path: str, name: str):
+    """Rewrite calls through DS-bound function tables.  Returns (text, n, skipped)."""
+    regions = _ds_bound_names(output_path)
+    if not regions:
+        return text, 0, []
+    m = re.search(r"/ov(\d{3})/", output_path.replace("\\", "/"))
+    names = set(regions.get("arm9", ()))
+    if m:
+        names |= regions.get(m.group(1), set())
+    if not names or not any(n in text for n in names):
+        return text, 0, []
+    spans = _code_spans(text)
+
+    def in_span(p):
+        lo, hi = 0, len(spans)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if spans[mid][1] <= p:
+                lo = mid + 1
+            else:
+                hi = mid
+        return lo < len(spans) and spans[lo][0] <= p < spans[lo][1]
+
+    out, last, count, skipped = [], 0, 0, []
+    for mt in _DS_FN_CALL_RE.finditer(text):
+        sym, i1, i2 = mt.group(1), mt.group(2), mt.group(3)
+        if sym not in names or in_span(mt.start()):
+            continue
+        before = text[max(0, mt.start() - 2):mt.start()]
+        if before.endswith(".") or before.endswith("->"):
+            continue                    # a member that happens to share the name
+        # The source must declare the name an array with exactly this many
+        # dimensions: a 2D call through an array of row pointers, or a
+        # pointer-typed name, is not contiguous code words.
+        dims = r"\s*\[[^\]]*\]" * (2 if i2 else 1)
+        if not re.search(r"(?:\bextern\b|\(\s*\*\s*(?:const\s+)?)[^;{}]*?\b%s%s(?!\s*\[)"
+                         % (re.escape(sym), dims), text):
+            skipped.append(sym)
+            continue
+        if i2:
+            idx = ("(unsigned long)(%s) * (sizeof(%s[0]) / sizeof(%s[0][0])) + (unsigned long)(%s)"
+                   % (i1, sym, sym, i2))
+            elem = "%s[0][0]" % sym
+        else:
+            idx, elem = "(unsigned long)(%s)" % i1, "%s[0]" % sym
+        out.append(text[last:mt.start()])
+        out.append("((__typeof__(%s))bw_ds_code_word((const void *)%s, %s))" % (elem, sym, idx))
+        last = mt.end()
+        count += 1
+    if not count:
+        return text, 0, skipped
+    out.append(text[last:])
+    text = "".join(out)
+    proto = ("/* tools/dsaddr.py: calls through DS-bound function tables */\n"
+             "void (*bw_ds_code_word(const void *, unsigned long))(void);\n")
+    if text.startswith("/* tools/dsaddr.py:"):
+        text = proto + text           # the existing prelude carries #line 1
+    else:
+        text = proto + '#line 1 "%s"\n' % name.replace("\\", "/") + text
+    return text, count, skipped
+
+
+def _ds_record_rewrite(text: str, output_path: str, name: str):
+    """Decode indexed DS records using their wire layout, never native stride."""
+    regions = _ds_bound_names(output_path)
+    if not regions:
+        return text, 0
+    m = re.search(r"/ov(\d{3})/", output_path.replace("\\", "/"))
+    names = set(regions.get("arm9", ()))
+    if m:
+        names |= regions.get(m.group(1), set())
+    names &= _DS_RECORD_FIELDS.keys()
+    if not names or not any(sym in text for sym in names):
+        return text, 0
+    if "gBagItemEffectTable" in names and name.replace("\\", "/").endswith("/ov093/btl_server_flow.c"):
+        # The bag handler uses a local row pointer in two loops. Normalize
+        # both to indexed accesses before applying the same wire decoder as
+        # the direct-access loop. The callback occupies one DS word.
+        decl = text.index("  const BagItemEffectEntry *e;")
+        end = text.index("\n}", decl)
+        body = text[decl:end]
+        body = _need(body, "  const BagItemEffectEntry *e;\n", "")
+        body = _need(body, "      e = gBagItemEffectTable;\n      e = e + i;\n", "")
+        body = _need(body, "    e = gBagItemEffectTable + i;\n", "")
+        body = re.sub(r"\be->", "gBagItemEffectTable[i].", body)
+        text = text[:decl] + body + text[end:]
+    spans = _code_spans(text)
+
+    def in_span(p):
+        lo, hi = 0, len(spans)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if spans[mid][1] <= p:
+                lo = mid + 1
+            else:
+                hi = mid
+        return lo < len(spans) and spans[lo][0] <= p < spans[lo][1]
+
+    out, last, count = [], 0, 0
+    for mt in _DS_RECORD_MEMBER_RE.finditer(text):
+        sym, idx, member = mt.groups()
+        if sym not in names or in_span(mt.start()):
+            continue
+        stride, fields = _DS_RECORD_FIELDS[sym]
+        if member not in fields:
+            raise SystemExit("DS record %s.%s has no verified wire layout (%s)" %
+                             (sym, member, name))
+        kind, offset = fields[member]
+        byte = "((const u8 *)%s + (unsigned long)(%s) * %du + %du)" % (
+            sym, idx, stride, offset)
+        typ = "__typeof__(%s[0].%s)" % (sym, member)
+        if kind == "code":
+            assert stride % 4 == 0 and offset % 4 == 0
+            val = "bw_ds_code_word((const void *)%s, (unsigned long)(%s) * %du + %du)" % (
+                sym, idx, stride // 4, offset // 4)
+        elif kind == "data":
+            val = "bw_ds_try_ptr(bw_ds_wire_u32(%s))" % byte
+        elif kind == "u8":
+            val = "(*%s)" % byte
+        elif kind in ("u16", "u32"):
+            val = "bw_ds_wire_%s(%s)" % (kind, byte)
+        else:
+            raise AssertionError(kind)
+        out.append(text[last:mt.start()])
+        out.append("((%s)%s)" % (typ, val))
+        last = mt.end()
+        count += 1
+    if not count:
+        return text, 0
+    out.append(text[last:])
+    proto = ("/* tools/dsaddr.py: DS-bound record fields */\n"
+             '#include "ds_record.h"\n')
+    return proto + '#line 1 "%s"\n' % name.replace("\\", "/") + "".join(out), count
+
+
 def _write(path: str, text: str) -> None:
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     data = text.encode("latin-1")
@@ -1595,6 +1866,697 @@ def _replace_body(source: str, signature: str, body: str) -> str:
     raise SystemExit("dsaddr.py: unterminated function body: %r" % signature)
 
 
+def native_game_allocations(source: str, path: str) -> str:
+    """Replace DS-sized native object allocations in generated game copies.
+
+    Aletheia remains the byte-matching ARM input. Generated native copies
+    allocate from their native declaration, not a historical DS byte count.
+    """
+    normalized = path.replace("\\", "/")
+    if normalized.endswith("/src/game/ov009/gpibuddy.c"):
+        # This mutable callback record is currently three 32-bit scalar
+        # fields. A fixed 0x0c extent would silently overflow as soon as any
+        # member becomes native-width, while sizeof preserves today's layout.
+        source = _need(
+            source,
+            "anArg = (GPRecvBuddyStatusArg *)gsimalloc(0xc);",
+            "anArg = (GPRecvBuddyStatusArg *)gsimalloc(sizeof(*anArg));",
+        )
+    return source
+
+
+def native_nns_cell_draw(source: str, path: str, pointer_width: int) -> str:
+    """Read live NNS cell animations through their native LP64 type.
+
+    The upstream renderer's CellDrawCmd is a DS-offset view into CellAnim.
+    On LP64 its pointer-bearing AnimCtrl grows, so that view reads unrelated
+    controller fields instead of the current cell and SRT state. Stage the
+    read-only draw arguments from the canonical native object; its cell and
+    resource ownership remain with the original animation.
+    """
+    if (not pointer_width or pointer_width <= 4 or not
+            path.replace("\\", "/").endswith("/src/game/arm9/nns_g2d_renderer.c")):
+        return source
+    source = _need(source, '#include "nns_g2d_renderer_types.h"',
+                   '#include "nns_g2d_renderer_types.h"\n'
+                   '#include "nns_g2d_anim_types.h"')
+    # The inputs are signed 16-bit SRT or hierarchy coordinates. Negating a
+    # coordinate can produce +32768, so multiplication by FX32_ONE remains
+    # in range while left-shifting a negative value would be undefined C.
+    shift = "NNS_G2dTranslate(x << 12, y << 12, 0);"
+    if source.count(shift) != 3:
+        raise SystemExit("dsaddr.py: unexpected NNS translation sites")
+    source = source.replace(shift, "NNS_G2dTranslate(x * 4096, y * 4096, 0);")
+    source = _need(source, "NNS_G2dTranslate(x_ << 12, y_ << 12, 0);",
+                   "NNS_G2dTranslate(x_ * 4096, y_ * 4096, 0);")
+    return _need(source,
+        "void NNSi_G2dRendererDrawCellTransformed(struct CellDrawCmd *c)\n"
+        "{\n    void *a = c->handle;",
+        "void NNSi_G2dRendererDrawCellTransformed(struct CellDrawCmd *c)\n"
+        "{\n"
+        "    const CellAnim *native = (const CellAnim *)(const void *)c;\n"
+        "    struct CellDrawCmd view = {0};\n"
+        "    view.handle = (void *)native->pCurrentCell;\n"
+        "    view.drawFlag = native->transferStateHandle;\n"
+        "    view.scaleX = native->srtCtrl.scaleX;\n"
+        "    view.scaleY = native->srtCtrl.scaleY;\n"
+        "    view.transX = native->srtCtrl.transX;\n"
+        "    view.transY = native->srtCtrl.transY;\n"
+        "    view.angle = native->srtCtrl.rotZ;\n"
+        "    view.flags = native->srtCtrl.dirtyFlags;\n"
+        "    c = &view;\n"
+        "    void *a = c->handle;")
+
+
+def native_nns_renderer_views(source: str, path: str, pointer_width: int) -> str:
+    """Use native NNS renderer and cell fields at shared LP64 boundaries.
+
+    These upstream views overlay DS offsets on live NNS objects. The native
+    renderer owns the widened pointers, so both the callbacks and CLACT must
+    address its actual members. Serialized cell bounds follow the native cell
+    header constructed by CLACT_CreateNativeCellBankView.
+    """
+    if not pointer_width or pointer_width <= 4:
+        return source
+    path = path.replace("\\", "/")
+
+    # Each file exclusively owns its live singleton pointer. The DS slots
+    # are four bytes wide and abut unrelated globals, so even a NULL native
+    # pointer store into the old binding would overwrite the next slot.
+    for filename, ctype, name in (
+        ("nns_g2d_renderer_core.c", "NNSG2dRndCoreInstance", "sRndCoreInstance"),
+        ("clact.c", "struct ClactSys", "g_ClactSystem"),
+    ):
+        if path.endswith("/src/game/arm9/" + filename):
+            declaration = f"{ctype} *{name};"
+            source = _need(source, "extern " + declaration,
+                           f"#undef {name}\nstatic {declaration}")
+            break
+
+    if path.endswith(("/src/game/arm9/nns_g2d_renderer.c",
+                      "/src/game/arm9/nns_g2d_renderer_mtx_cache.c")):
+        # The DS renderer uses interior symbols for members of one BSS
+        # object. On LP64 the live renderer pointer widens, moving the matrix
+        # stacks. Bind every view to its native member so reset, transform,
+        # and affine-cache code operate on the same storage.
+        owner = path.endswith("/nns_g2d_renderer.c")
+        multicell = ("typedef struct MCRenderState {\n"
+                     "    u16 currentCellAnimIdx;\n"
+                     "    u16 pad16_;\n"
+                     "    void *cellAnimMtxCacheTbl[256];\n"
+                     "    BOOL bDrawMC;\n"
+                     "} MCRenderState;")
+        ownership = (
+            "\n#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4\n"
+            "#undef g_02147B88\n"
+            "#undef g_02147B88_head\n"
+            "#undef g_02147B98\n"
+            "#undef g_02147C18\n"
+            "#undef g_02147D18\n"
+            "#undef g_02148018\n"
+            "#undef g_02148718\n"
+            + ("struct RendererBss bw_nns_renderer_state;\n"
+               "MCRenderState bw_nns_multicell_state;\n"
+               if owner else
+               "extern struct RendererBss bw_nns_renderer_state;\n"
+               "extern MCRenderState bw_nns_multicell_state;\n") +
+            "#define g_02147B88 bw_nns_renderer_state\n"
+            "#define g_02147B88_head bw_nns_renderer_state\n"
+            "#define g_02147B98 bw_nns_renderer_state.fxZStack_\n"
+            "#define g_02147C18 bw_nns_renderer_state.mtxStateStack_\n"
+            "#define g_02147D18 bw_nns_renderer_state.mtxStack_\n"
+            "#define g_02148018 bw_nns_renderer_state.mtxStackFor2DHW_\n"
+            "#define g_02148718 bw_nns_multicell_state\n"
+            "#endif")
+        source = _need(source, multicell, multicell + ownership)
+        declarations = (
+            "extern struct RendererBss g_02147B88;\n",
+            "extern fx32 g_02147B98[];\n",
+            "extern MtxFx32 g_02147D18[];\n",
+            "extern MtxFx32 g_02148018[];\n",
+        )
+        declarations += (
+            "extern struct RendererBssHead g_02147B88_head;\n",
+            "extern MCMMtxState g_02147C18[];\n",
+            "extern MCRenderState g_02148718;\n",
+        ) if owner else ("extern MCMMtxState g_02147C18[32];\n",)
+        for declaration in declarations:
+            source = _need(source, declaration, "")
+        if owner:
+            source = _need(source, "MIi_CpuClearFast(0, g_02147C18, 0x100);",
+                           "MIi_CpuClearFast(0, g_02147C18, sizeof(g_02147C18));")
+    if path.endswith("/src/game/arm9/nns_g2d_renderer_mtx_cache.c"):
+        for value in (0, 1):
+            source = _need(source, "pDrawState->cullResult = %d;" % value,
+                           "((NNSG2dRndCoreInstance *)(void *)pDrawState)"
+                           "->bDrawEnable = %d;" % value)
+    elif path.endswith("/src/game/arm9/nns_g2d_renderer.c"):
+        source = _need_re(r"typedef union \{\n    u32 attr01;.*?\} OamAttr;",
+                          "typedef GXOamAttr OamAttr;", source, re.DOTALL)
+        source = _need(source, "c->oam", "((NNSG2dRndCoreInstance *)"
+                       "(void *)c)->currentOam")
+    elif path.endswith("/src/game/arm9/clact.c"):
+        source = _need_re(
+            r"^struct Renderer \{\n.*?^\};",
+            "struct Renderer {\n"
+            "    NNSG2dRendererInstance native;\n"
+            "    struct Surface *surfaces;\n"
+            "    u32 n_surfaces;\n"
+            "};", source, re.MULTILINE | re.DOTALL)
+        for old, new in (
+            ("cull_reset", "rendererCore.bDrawEnable"),
+            ("active", "spriteZoffsetStep"),
+            ("flags", "overwriteEnableFlag"),
+            ("bg_priority", "overwritePriority"),
+            ("obj_mode", "overwriteObjMode"),
+            ("mosaic", "overwriteMosaicFlag"),
+        ):
+            source = _need(source, "renderer->" + old,
+                           "renderer->native." + new)
+
+        # On ARM the CLACT surface's cull slot aliases the NNS surface's
+        # before-OAM callback. Its first argument is the renderer core, not
+        # the surface. Adapt the original callback to the native signature.
+        source = _need(source,
+            "void CLACT_SetSurfaceCulling(struct Renderer *renderer, int enable)\n{",
+            "static void CLACT_NativeCullOam(void *renderer, void *surface, "
+            "void *cell, void *oam, MtxFx32 *mtx)\n"
+            "{\n"
+            "    (void)cell; (void)oam;\n"
+            "    CLACT_CullOam((struct Surface *)renderer, "
+            "(struct ViewRect *)surface, 0, 0, (struct Affine2D *)(void *)mtx);\n"
+            "}\n\n"
+            "void CLACT_SetSurfaceCulling(struct Renderer *renderer, int enable)\n{")
+        source = _need(source, "renderer->surfaces[i].cull = cull_fn;",
+            "((NNSG2dRenderSurface *)(void *)&renderer->surfaces[i])"
+            "->pBeforeDrawOamBackFunc = cull_fn ? CLACT_NativeCullOam : 0;")
+        cull_signature = ("void CLACT_CullOam(struct Surface *surface, "
+                          "struct ViewRect *view, s32 unused_arg2, "
+                          "s32 unused_arg3, struct Affine2D *affine)")
+        source = _need(source, cull_signature +
+            "\n{\n    s32 shape = surface->oam.attr01 & 0xC000C000;",
+            cull_signature + "\n{\n"
+            "    NNSG2dRndCoreInstance *native = (NNSG2dRndCoreInstance *)(void *)surface;\n"
+            "    struct ViewRect view_copy;\n"
+            "    struct Affine2D affine_copy;\n"
+            "    memcpy(&view_copy, view, sizeof(view_copy));\n"
+            "    memcpy(&affine_copy, affine, sizeof(affine_copy));\n"
+            "    view = &view_copy;\n"
+            "    affine = &affine_copy;\n"
+            "    s32 shape = native->currentOam.attr01 & 0xC000C000;")
+        for axis, size in (("x", "X"), ("y", "Y")):
+            for suffix, extra in (("0", ""), ("1", " + Size%s(shape)" % size)):
+                expr = "Repeat%s(surface->oam.%s)%s" % (size, axis, extra)
+                native_expr = "Repeat%s(native->currentOam.%s)%s" % (size, axis, extra)
+                if extra:
+                    expr, native_expr = "(" + expr + ")", "(" + native_expr + ")"
+                source = _need(source,
+                    "s32 %s%s = %s << 12;" % (axis, suffix, expr),
+                    "s32 %s%s = %s * 4096;" % (axis, suffix, native_expr))
+        source = _need(source, "surface->visible = CLACT_IsRectInView(",
+                       "native->bDrawEnable = CLACT_IsRectInView(")
+
+        attr = "    u16 attr = cell->attr;"
+        branch = "    if (((attr >> 11) & 1) == 1) {\n"
+        if source.count(attr) != 2 or source.count(branch) != 2:
+            raise SystemExit("dsaddr.py: unexpected CLACT cell culling sites")
+        source = source.replace(attr,
+            "    u16 attr;\n"
+            "    memcpy(&attr, (const u8 *)cell + "
+            "offsetof(NNSG2dCellData, cellAttr), sizeof(attr));")
+        source = source.replace(branch, branch +
+            "        s16 bounds[4];\n"
+            "        memcpy(bounds, (const u8 *)cell + "
+            "sizeof(NNSG2dCellData), sizeof(bounds));\n")
+        for field, index in (("max_x", 0), ("max_y", 1),
+                             ("min_x", 2), ("min_y", 3)):
+            old = "cell->%s << 12" % field
+            if source.count(old) != 2:
+                raise SystemExit("dsaddr.py: unexpected CLACT cell bound: " + field)
+            source = source.replace(old, "((s32)bounds[%d] * 4096)" % index)
+        source = _need(source, "(-half_extent) << 12", "(-half_extent) * 4096")
+        source = _need(source, "-half_extent << 12", "-half_extent * 4096")
+    return source
+
+
+def native_variadic_abi(source: str, path: str) -> str:
+    """Promote narrow parameters immediately preceding native varargs.
+
+    C requires va_start's last named parameter to be compatible with its
+    default-promoted type. MWCC accepted u8/u16 here; Clang correctly reports
+    undefined behavior. Native callers must see the promoted declaration too,
+    so generated copies shadow just that declaration while including the
+    original Aletheia header for every other API.
+    """
+    normalized = path.replace("\\", "/")
+    if normalized.endswith("/src/game/arm9/wm_system.c"):
+        source = _need(
+            source,
+            "WMErrCode WMi_SendCommand(WMApiid id, u16 paramNum, ...);",
+            "WMErrCode WMi_SendCommand(WMApiid id, int paramNum, ...);",
+        )
+        source = _need(
+            source,
+            "WMErrCode WMi_SendCommand(WMApiid id, u16 paramNum, ...)\n{",
+            "WMErrCode WMi_SendCommand(WMApiid id, int paramNum, ...)\n{",
+        )
+    elif '#include "wm_system.h"' in source:
+        source = source.replace(
+            '#include "wm_system.h"',
+            '#define WMi_SendCommand WMi_SendCommand_DS_ABI\n'
+            '#include "wm_system.h"\n'
+            '#undef WMi_SendCommand\n'
+            'WMErrCode WMi_SendCommand(WMApiid id, int paramNum, ...);',
+        )
+    elif '#include "../arm9/wm_system.h"' in source:
+        source = source.replace(
+            '#include "../arm9/wm_system.h"',
+            '#define WMi_SendCommand WMi_SendCommand_DS_ABI\n'
+            '#include "../arm9/wm_system.h"\n'
+            '#undef WMi_SendCommand\n'
+            'WMErrCode WMi_SendCommand(WMApiid id, int paramNum, ...);',
+        )
+
+    if normalized.endswith("/src/game/ov093/btl_server_cmd.c"):
+        source = _need(
+            source,
+            '#include "btl_server_cmd_types.h"',
+            '#undef BTL_SERVER_CMD_PushVariable\n'
+            '#define BTL_SERVER_CMD_PushVariable BTL_SERVER_CMD_PushVariable_DS_ABI\n'
+            '#include "btl_server_cmd_types.h"\n'
+            '#undef BTL_SERVER_CMD_PushVariable\n'
+            '#define BTL_SERVER_CMD_PushVariable ov093_BTL_SERVER_CMD_PushVariable',
+        )
+        source = _need(
+            source,
+            "void BTL_SERVER_CMD_PushVariable(BtlServerCmdQueue *queue, u8 id, ...)\n{",
+            "void BTL_SERVER_CMD_PushVariable(BtlServerCmdQueue *queue, int id, ...)\n{",
+        )
+    elif '#include "btl_server_cmd.h"' in source:
+        source = source.replace(
+            '#include "btl_server_cmd.h"',
+            '#undef BTL_SERVER_CMD_PushVariable\n'
+            '#define BTL_SERVER_CMD_PushVariable BTL_SERVER_CMD_PushVariable_DS_ABI\n'
+            '#include "btl_server_cmd.h"\n'
+            '#undef BTL_SERVER_CMD_PushVariable\n'
+            '#define BTL_SERVER_CMD_PushVariable ov093_BTL_SERVER_CMD_PushVariable\n'
+            'void BTL_SERVER_CMD_PushVariable(BtlServerCmdQueue *queue, int id, ...);',
+        )
+    return source
+
+
+def native_defined_locals(source: str, path: str) -> str:
+    """Make selected native control-flow defaults explicit.
+
+    Release builds use -ftrivial-auto-var-init=zero, but that is a diagnostic
+    safety net rather than valid C semantics. These shared subsystems contain
+    reads on paths without a language-level initializer. Give them defined
+    native values, preserving semantic sentinels where the control flow has
+    one.
+    """
+    normalized = path.replace("\\", "/")
+    replacements = {
+        "/src/game/arm9/nns_snd_waveout.c": (
+            ("    int loopStartUnits;", "    int loopStartUnits = 0;"),
+            ("    int loopLength;", "    int loopLength = 0;"),
+        ),
+        "/src/game/arm9/wm_system.c": (
+            ("            u16 state, aid, myAid, reason;",
+             "            u16 state = 0, aid, myAid, reason;"),
+        ),
+        "/src/game/ov093/btl_server_flow.c": (
+            ("    int saved;\n    int ret;",
+             "    int saved = 0;\n    int ret;"),
+            # targetSlot 6 means no position: preserve mon == NULL and make
+            # the state sentinel consumed by the item-command paths explicit.
+            ("  mon = 0;\n  initial = 0;\n  if (targetSlot != 6)",
+             "  mon = 0;\n  initial = 0;\n"
+             "  monId = 0;\n  condition = 0;\n  state = 6;\n"
+             "  if (targetSlot != 6)"),
+        ),
+    }
+    for suffix, edits in replacements.items():
+        if normalized.endswith(suffix):
+            for old, new in edits:
+                source = _need(source, old, new)
+            break
+    return source
+
+
+def native_musical_camera_target(source: str, path: str) -> str:
+    """Only update the musical camera from an actor with a valid position.
+
+    The recovered function deliberately checks whether the selected actor
+    exists, but then consumes the position-derived target even when it does
+    not. Preserve manual scrolling and the existing valid-actor mapping while
+    skipping automatic tracking for an absent actor.
+    """
+    if not path.replace("\\", "/").endswith(
+            "/src/game/ov132/sta_acting.c"):
+        return source
+    source = _need(
+        source,
+        "    signed short target;\n    u8 index;",
+        "    signed short target;\n    int targetValid = 0;\n    u8 index;")
+    source = _need(
+        source,
+        "                target = (float)v.x / 4096.0f - 128.0f;\n"
+        "            }\n"
+        "        } else {\n"
+        "            STA_ACT_LIGHT_GetElemPos((void *)(((struct ActingScene *)p)->charSystem), (char *)(((struct ActingScene *)p)->charSlots[((struct ActingScene *)p)->highlightActor]), (StaActLightVec3 *)&v);\n"
+        "            target = (float)v.x / 4096.0f - 128.0f;\n"
+        "        }\n"
+        "        if (target > 256) target = 256;\n"
+        "        else if (target < 0) target = 0;\n"
+        "        if (target != ((struct ActingScene *)p)->scrollX) ((struct ActingScene *)p)->scrollTargetX = target;",
+        "                target = (float)v.x / 4096.0f - 128.0f;\n"
+        "                targetValid = 1;\n"
+        "            }\n"
+        "        } else {\n"
+        "            STA_ACT_LIGHT_GetElemPos((void *)(((struct ActingScene *)p)->charSystem), (char *)(((struct ActingScene *)p)->charSlots[((struct ActingScene *)p)->highlightActor]), (StaActLightVec3 *)&v);\n"
+        "            target = (float)v.x / 4096.0f - 128.0f;\n"
+        "            targetValid = 1;\n"
+        "        }\n"
+        "        if (targetValid) {\n"
+        "            if (target > 256) target = 256;\n"
+        "            else if (target < 0) target = 0;\n"
+        "            if (target != ((struct ActingScene *)p)->scrollX) ((struct ActingScene *)p)->scrollTargetX = target;\n"
+        "        }")
+    return source
+
+
+def native_wordwin_thumb_row(source: str, path: str) -> str:
+    """Define the row result for every thumb coordinate in the word window.
+
+    The thumb starts at y=18 and every writer clamps it to [18, 149]. The
+    caller's row count is the u16 maxTopRow. Clamp again at this consumer
+    boundary and give the theoretically unreachable interval miss a stable
+    endpoint result, without changing any covered row mapping.
+    """
+    if not path.replace("\\", "/").endswith(
+            "/src/game/ov110/pmsiv_wordwin.c"):
+        return source
+    source = _need(
+        source,
+        "        y = pos.y;\n        do {",
+        "        y = pos.y;\n"
+        "        if (y < 18) y = 18;\n"
+        "        else if (y > 149) y = 149;\n"
+        "        do {")
+    return _need(
+        source,
+        "                    if (lo <= y && y <= hi) { result = (int)i; break; }\n"
+        "                }\n"
+        "            }\n"
+        "            goto end;",
+        "                    if (lo <= y && y <= hi) { result = (int)i; break; }\n"
+        "                }\n"
+        "                if (i > n) result = n;\n"
+        "            }\n"
+        "            goto end;")
+
+
+def native_wifi_report_modes(source: str, path: str) -> str:
+    """Do not submit wireless reports after an invalid peer-mode panic.
+
+    The recovered switches panic for unsupported peer records but then fall
+    through to report construction if the panic routine returns. Terminate
+    that malformed-input path with a nonzero report error; valid enum mappings
+    and the fatal panic behavior are unchanged.
+    """
+    if not path.replace("\\", "/").endswith(
+            "/src/game/ov175/wifibattlematch_net.c"):
+        return source
+    source = _need(
+        source,
+        "#endif\n            break;\n        }\n    }\n"
+        "    if ((result = DWC_ScReportSetPlayerData(ctx->report, 0, ctx->connectionId, 0, mode,",
+        "#endif\n            return -1;\n        }\n    }\n"
+        "    if ((result = DWC_ScReportSetPlayerData(ctx->report, 0, ctx->connectionId, 0, mode,")
+    return _need(
+        source,
+        "#endif\n                break;\n            }\n        }\n"
+        "        if ((result = DWC_ScReportSetPlayerData(ctx->report, 1, other->connectionId, 0, mode2,",
+        "#endif\n                return -1;\n            }\n        }\n"
+        "        if ((result = DWC_ScReportSetPlayerData(ctx->report, 1, other->connectionId, 0, mode2,")
+
+
+def native_itemmenu_control_domains(source: str, path: str) -> str:
+    """Give item-menu loop, button, and resource-selection paths defined behavior.
+
+    The caller domain is a two-valued player sex and documented button/tab
+    values. Preserve valid paths and keep invalid inputs from reaching the
+    recovered code's indeterminate locals.
+    """
+    if not path.replace("\\", "/").endswith("/src/game/ov070/itemmenu.c"):
+        return source
+
+    edits = (
+        (
+            "    u32 step;\n\n    if (TOUCHPANEL_GetPointCont(&touchX, &touchY) == 1) {",
+            "    u32 step = 0;\n\n    if (TOUCHPANEL_GetPointCont(&touchX, &touchY) == 1) {",
+        ),
+        (
+            "    int animSeq;\n    if (button == 4) {",
+            "    int animSeq;\n"
+            "    if (button != 0 && button != 1 && button != 3 && button != 4)\n"
+            "        return;\n"
+            "    if (button == 4) {",
+        ),
+        (
+            "    } else if (button == 0) {\n"
+            "        GFL_USE_PlaySeDefaultVolume(0x7D9);\n"
+            "        animSeq = 0xC;\n"
+            "    }\n"
+            "    work->fadeStep = button;",
+            "    } else if (button == 0) {\n"
+            "        GFL_USE_PlaySeDefaultVolume(0x7D9);\n"
+            "        animSeq = 0xC;\n"
+            "    } else {\n"
+            "        return;\n"
+            "    }\n"
+            "    work->fadeStep = button;",
+        ),
+        (
+            "    int animSeq;\n"
+            "    ITEMMENU_SwitchPocketCursor(work, previousPocket, work->currentPocket);",
+            "    int animSeq;\n"
+            "    if (isNextTab != 0 && isNextTab != 1)\n"
+            "        return;\n"
+            "    ITEMMENU_SwitchPocketCursor(work, previousPocket, work->currentPocket);",
+        ),
+        (
+            "    } else if (isNextTab == 0) {\n"
+            "        GFL_USE_PlaySeDefaultVolume(0x7D9);\n"
+            "        animSeq = 0xC;\n"
+            "    }\n"
+            "    work->fadeStep = isNextTab;",
+            "    } else {\n"
+            "        GFL_USE_PlaySeDefaultVolume(0x7D9);\n"
+            "        animSeq = 0xC;\n"
+            "    }\n"
+            "    work->fadeStep = isNextTab;",
+        ),
+        (
+            "    } else if (gender == 1) {\n"
+            "        paletteFileId = 1;",
+            "    } else {\n"
+            "        paletteFileId = 1;",
+        ),
+        (
+            "    } else if (gender == 1) {\n"
+            "        paletteFileId = 0xc;",
+            "    } else {\n"
+            "        paletteFileId = 0xc;",
+        ),
+    )
+    for old, new in edits:
+        source = _need(source, old, new)
+    return source
+
+
+def native_mystery_gift_pid_domain(source: str, path: str) -> str:
+    """Reject undefined derived personality modes in mystery gift records.
+
+    A supplied PID bypasses pidType. Otherwise the recovered creator defines
+    only modes 0, 1, and 2. Preserve those mappings and reject other record
+    values before allocation or party mutation.
+    """
+    if not path.replace("\\", "/").endswith(
+            "/src/game/ov010/mystery_gift_mon.c"):
+        return source
+
+    source = _need(
+        source,
+        "    if (gift->formatVersion != 1) {\n"
+        "        result = 0;\n"
+        "        goto out;\n"
+        "    }\n"
+        "    if (species > SPECIES_LAST) {",
+        "    if (gift->formatVersion != 1) {\n"
+        "        result = 0;\n"
+        "        goto out;\n"
+        "    }\n"
+        "    if (gift->pid == 0 && gift->pidType > 2) {\n"
+        "        result = 0;\n"
+        "        goto out;\n"
+        "    }\n"
+        "    if (species > SPECIES_LAST) {")
+    return _need(
+        source,
+        "    } else if (gift->pidType == 2) {\n"
+        "        personalRnd = POKE_TOOL_CreatePersonalRnd(otId, (u16)species, "
+        "(u8)gift->form, gender, abilitySlot, 1);\n"
+        "    }\n\n"
+        "    POKE_TOOL_SetupPartyParamEx(mon, gift->species, level, otId64, packedIvs, personalRnd);",
+        "    } else if (gift->pidType == 2) {\n"
+        "        personalRnd = POKE_TOOL_CreatePersonalRnd(otId, (u16)species, "
+        "(u8)gift->form, gender, abilitySlot, 1);\n"
+        "    } else {\n"
+        "        GFL_HEAP_Free(mon);\n"
+        "        result = 0;\n"
+        "        goto out;\n"
+        "    }\n\n"
+        "    POKE_TOOL_SetupPartyParamEx(mon, gift->species, level, otId64, packedIvs, personalRnd);")
+
+
+def native_bg_screen_dimensions(source: str, path: str) -> str:
+    """Give invalid native BG size codes empty dimensions at the shared boundary.
+
+    The recovered ARM routine writes neither out-parameter for codes above
+    five. Native callers otherwise read indeterminate widths and heights in
+    tile fill, blit, and map paths. Zero dimensions clip those paths safely.
+    """
+    if path.replace("\\", "/").endswith("/src/game/arm9/bg_sys.c"):
+        source = _need(
+            source,
+            "    case 5:\n        *a = 0x80;\n        *b = 0x80;\n        break;\n    }\n}",
+            "    case 5:\n        *a = 0x80;\n        *b = 0x80;\n        break;\n"
+            "    default:\n        *a = 0;\n        *b = 0;\n        break;\n    }\n}",
+        )
+    return source
+
+
+def native_namein_mode_conversion(source: str, path: str) -> str:
+    """Enforce the naming grid converter's native call contract.
+
+    Its sole caller converts only between the symbol grid and a text grid.
+    The recovered ARM body falls through with four indeterminate locals for
+    any other pair. Make that impossible path a defined no-op in native code.
+    """
+    if path.replace("\\", "/").endswith(
+            "/src/game/ov194/namein_graphic_field.c"):
+        source = _need(
+            source,
+            "    } else if (newmode == NAMEIN_GRAPHIC_MODE_SYMBOL) {\n"
+            "        from = NAMEIN_GRAPHIC_GridValue;\n"
+            "        to = NAMEIN_GRAPHIC_SymbolGetValue;\n"
+            "        width = 11;\n"
+            "        height = 4;\n"
+            "    }\n"
+            "    result = from(p, 0);",
+            "    } else if (newmode == NAMEIN_GRAPHIC_MODE_SYMBOL) {\n"
+            "        from = NAMEIN_GRAPHIC_GridValue;\n"
+            "        to = NAMEIN_GRAPHIC_SymbolGetValue;\n"
+            "        width = 11;\n"
+            "        height = 4;\n"
+            "    } else {\n"
+            "        return;\n"
+            "    }\n"
+            "    result = from(p, 0);",
+        )
+    return source
+
+
+def native_field_player_attributes(source: str, path: str) -> str:
+    """Return the map's absent-tile sentinel for an invalid movement kind.
+
+    The recovered controller table maps its four valid controller types to
+    grid, nogrid, or the hybrid selector, and normal hybrid transitions write
+    only grid/nogrid. A malformed saved hybrid mode can still escape that
+    domain, leaving these recovered locals indeterminate. 0xFFFFFFFF is the
+    map-attribute subsystem's established no-tile value: IsPresent rejects it
+    and IsBlocked treats it as blocked, so it is the fail-closed native result.
+    """
+    if path.replace("\\", "/").endswith("/src/game/ov021/field_player.c"):
+        source = _need(
+            source,
+            "u32 FIELD_PLAYER_GetNowAttribute(FieldPlayer *player)\n"
+            "{\n"
+            "    u32 attr;",
+            "u32 FIELD_PLAYER_GetNowAttribute(FieldPlayer *player)\n"
+            "{\n"
+            "    u32 attr = 0xFFFFFFFFu;",
+        )
+        source = _need(
+            source,
+            "u32 FIELD_PLAYER_GetFrontAttribute(FieldPlayer *player, u32 dir)\n"
+            "{\n"
+            "    u32 attr;",
+            "u32 FIELD_PLAYER_GetFrontAttribute(FieldPlayer *player, u32 dir)\n"
+            "{\n"
+            "    u32 attr = 0xFFFFFFFFu;",
+        )
+    return source
+
+
+def native_field_model_lookup(source: str, path: str) -> str:
+    """Return NULL when a zone has no eligible field model with the given ID.
+
+    The recovered DS function returns an indeterminate stack value after an
+    exhaustive miss. Both callers pass a nonzero NPC-header count and test
+    the result against NULL before pausing the newly added model, establishing
+    NULL as the native not-found contract.
+    """
+    if path.replace("\\", "/").endswith("/src/game/ov010/fldmmdl.c"):
+        source = _need(
+            source,
+            "Mmdl *FLDMMDL_AddMmdlHeaderById(MmdlSys *sys, const MmdlHeader *header, int zoneId, int count, void *evWork, u32 objId)\n"
+            "{\n"
+            "    Mmdl *mmdl;",
+            "Mmdl *FLDMMDL_AddMmdlHeaderById(MmdlSys *sys, const MmdlHeader *header, int zoneId, int count, void *evWork, u32 objId)\n"
+            "{\n"
+            "    Mmdl *mmdl = 0;",
+        )
+    return source
+
+
+def native_script_talk_target(source: str, path: str) -> str:
+    """Resolve the reserved talk target ID through the script's target model.
+
+    Other field script commands use SCRIPT_WORK_GetTargetObj for this model.
+    The recovered 0xF1 branch discarded the ScriptWork pointer and returned
+    an uninitialized local, breaking movement scripts aimed at the speaker.
+    """
+    if path.replace("\\", "/").endswith("/src/game/ov021/scrcmd_fldmmdl.c"):
+        source = _need(
+            source,
+            "    } else if (objId == 0xf1) {\n"
+            "        SCRCMD_WORK_GetScriptWork(cmdWork);\n"
+            "    } else {\n"
+            "        mmdl = FLDMMDL_SysSearchObjId(mmdlSys, objId);",
+            "    } else if (objId == 0xf1) {\n"
+            "        mmdl = SCRIPT_WORK_GetTargetObj(SCRCMD_WORK_GetScriptWork(cmdWork));\n"
+            "    } else {\n"
+            "        mmdl = FLDMMDL_SysSearchObjId(mmdlSys, objId);",
+        )
+    return source
+
+
+def native_script_event_direction(source: str, path: str) -> str:
+    """Do not turn or wait for animation when the direction search misses."""
+    if path.replace("\\", "/").endswith("/src/game/ov021/scrcmd_fldmmdl.c"):
+        source = _need(
+            source,
+            "    playerFacing = FIELD_PLAYER_GetDirDisp(player);\n"
+            "    if (playerFacing != found) {",
+            "    if (i == 4) {\n        return 0;\n    }\n"
+            "    playerFacing = FIELD_PLAYER_GetDirDisp(player);\n"
+            "    if (playerFacing != found) {",
+        )
+    return source
+
+
 def native_matched_types(source: str, path: str, pointer_width: int) -> str:
     """Keep recovered DS scalar names fixed-width in generated host copies."""
     if pointer_width >= 8:
@@ -1742,8 +2704,339 @@ def main(argv=None) -> int:
     name = a.name or os.path.abspath(src_path)
     source = _read(src_path)
     source = native_game_allocations(source, src_path)
+    source = native_nns_cell_draw(source, src_path, a.pointer_width)
+    source = native_nns_renderer_views(source, src_path, a.pointer_width)
+    source = native_variadic_abi(source, src_path)
+    source = native_defined_locals(source, src_path)
+    source = native_musical_camera_target(source, src_path)
+    source = native_wordwin_thumb_row(source, src_path)
+    source = native_wifi_report_modes(source, src_path)
+    source = native_itemmenu_control_domains(source, src_path)
+    source = native_mystery_gift_pid_domain(source, src_path)
+    source = native_bg_screen_dimensions(source, src_path)
+    source = native_namein_mode_conversion(source, src_path)
+    source = native_field_player_attributes(source, src_path)
+    source = native_field_model_lookup(source, src_path)
+    source = native_script_talk_target(source, src_path)
+    source = native_script_event_direction(source, src_path)
     if "/src/matched/" in os.path.abspath(src_path).replace("\\", "/"):
         source = native_matched_types(source, src_path, a.pointer_width)
+    # convert.c defines GAME_TYPES_U32_LONG, which makes u32/s32 = unsigned/
+    # signed long for mwccarm binary matching.  On LP64 `long` is 8 bytes, so
+    # this TU reads RTCDate's u32 fields at 8-byte strides while every other
+    # TU lays the struct out with 4-byte u32 -- an ASAN-confirmed stack
+    # overflow in RTC_GetDayOfWeek.  Strip the define here so convert.o agrees
+    # with the shared RTCDate layout.  (The other arm9 TUs that set this define
+    # keep it: stripping globally mismatches the heap carve and faults boot.)
+    if (a.pointer_width and a.pointer_width > 4
+            and src_path.replace("\\", "/").endswith("/src/game/arm9/convert.c")):
+        source = source.replace("#define GAME_TYPES_U32_LONG\n", "")
+        source = source.replace("#define GAME_TYPES_S32_LONG\n", "")
+    if (a.pointer_width and a.pointer_width > 4
+            and src_path.replace("\\", "/").endswith("/src/game/ov093/btl_client.c")):
+        source = _need(source, "extern const CodeEntry gServerCommandHandlers[];",
+            "extern const CodeEntry gServerCommandHandlers[];\n"
+            "extern void (*bw_ds_code_word(const void *, unsigned long))(void);")
+        # Server command rows pair one DS opcode word with one code word.
+        source = _need(source,
+            "        for (tableIndex = 0; tableIndex < 0x5D; tableIndex++) {\n"
+            "            if (commandCode == gServerCommandHandlers[tableIndex].code) break;",
+            "        for (tableIndex = 0; tableIndex < 0x5D; tableIndex++) {\n"
+            "            const u32 *codes = (const void *)gServerCommandHandlers;\n"
+            "            if ((u32)commandCode == codes[tableIndex * 2u]) break;")
+        source = _need(source,
+            "client->seqFn = gServerCommandHandlers[tableIndex].fn;",
+            "client->seqFn = (BtlClientSeqFn)bw_ds_code_word(\n"
+            "            gServerCommandHandlers, tableIndex * 2u + 1u);")
+    if (a.pointer_width and a.pointer_width > 4
+            and src_path.replace("\\", "/").endswith("/src/game/arm9/gfl_heap.c")):
+        # The end-only DS mirror has end at 0x20 on LP64, whereas the
+        # canonical native header owns heapEnd at 0x38 (SDK layout dump).
+        # Use the owner type, not a replacement native byte offset.
+        source = '#include "nns_fnd_types.h"\n' + source
+        source = _need(source,
+            "struct ExpHeapHead {\n    u32 head[7];\n    u32 *end;\n};",
+            "/* Arena header is owned by NNSiFndHeapHead. */")
+        source = _need(source, "struct ExpHeapHead *heap;", "NNSiFndHeapHead *heap;")
+        source = _need(source, "u32 end = (uptr)heap->end;",
+                       "uptr end = (uptr)heap->heapEnd;")
+    if (a.pointer_width and a.pointer_width > 4
+            and src_path.replace("\\", "/").endswith("/src/game/ov093/btl_main.c")):
+        # Both the work allocation and its clear must cover the native type.
+        source = _need(source,
+            "main = PROCSYS_AllocProcWork((struct Proc *)proc, 0x474, 0x12);",
+            "main = PROCSYS_AllocProcWork((struct Proc *)proc, sizeof(*main), 0x12);")
+        source = _need(source, "MIi_CpuClear32(0, main, 0x474);",
+                       "MIi_CpuClear32(0, main, sizeof(*main));")
+    if (a.pointer_width and a.pointer_width > 4
+            and src_path.replace("\\", "/").endswith("/src/game/ov094/btlv_mcss.c")):
+        # GetVoiceOfSlot writes a native pointer, not a DS word. Keep its
+        # typed output separate from PM_VOICE_Play's void-pointer input so
+        # neither call aliases a pointer through an incompatible slot type.
+        source = _need(source, "    u32 buf;\n    u32 *out;",
+            "    struct PerapVoice *buf = 0;\n"
+            "    struct PerapVoice **out;\n"
+            "    void *recordedVoice;")
+        source = _need(source,
+            "BTL_MAIN_GetVoiceOfSlot(main, pos, (struct PerapVoice **)out)",
+            "BTL_MAIN_GetVoiceOfSlot(main, pos, out)")
+        source = _need(source,
+            "    voice = PM_VOICE_Play(work->sprites[idx].identity.species,",
+            "    recordedVoice = buf;\n"
+            "    voice = PM_VOICE_Play(work->sprites[idx].identity.species,")
+        source = _need(source, "chorusParamC, (void **)out);",
+            "chorusParamC, out != 0 ? &recordedVoice : 0);")
+    if (a.pointer_width and a.pointer_width > 4
+            and src_path.replace("\\", "/").endswith("/src/game/ov093/btlv_core.c")):
+        # Opening-step rows are a DS state word followed by a DS code word.
+        source = _need(source,
+            "void BTLV_CORE_StartOpening(struct BtlvCore *core, u32 state)\n{",
+            "extern void (*bw_ds_code_word(const void *, unsigned long))(void);\n"
+            "void BTLV_CORE_StartOpening(struct BtlvCore *core, u32 state)\n{")
+        source = _need(source,
+            "        if (state == gBtlvOpeningStepTable[i].state) {\n"
+            "            core->state = state;\n"
+            "            core->stepFn = gBtlvOpeningStepTable[i].step;",
+            "        const u32 *row = (const u32 *)(const void *)gBtlvOpeningStepTable + i * 2u;\n"
+            "        if (state == row[0]) {\n"
+            "            core->state = state;\n"
+            "            core->stepFn = (BtlvCoreStepFn)bw_ds_code_word(row, 1u);")
+    if (a.pointer_width and a.pointer_width > 4
+            and src_path.replace("\\", "/").endswith("/src/game/ov021/fld3d_ci.c")):
+        # The native matrix shim accepts the full address of the destination.
+        source = _need(source, "extern u32 MTX_Identity33_(u32);",
+                       "extern void MTX_Identity33_(void *);")
+        source = _need(source, "MTX_Identity33_((uptr)&ci->status.rotate);",
+                       "MTX_Identity33_(&ci->status.rotate);")
+        # NCGR and TTLP retain their 32-bit offsets after unpacking.
+        source = _need(source, "chrSrc = ci->chr->raw;",
+            "chrSrc = (u8 *)ci->chr + *(const u32 *)((const u8 *)ci->chr + 0x14);")
+        source = _need(source, "ci->pltt->raw, 0x20);",
+            "(u8 *)ci->pltt + *(const u32 *)((const u8 *)ci->pltt + 0x0C), 0x20);")
+    if (a.pointer_width and a.pointer_width > 4
+            and src_path.replace("\\", "/").endswith("/src/game/ov093/btl_event.c")):
+        # These private DS objects are adjacent. Native pointers enlarge
+        # each of them, so keep them in native storage owned by this TU.
+        source = _need(source,
+            "extern struct BtlEventFactor gBtlEventFactorStorage[BTL_EVENT_FACTOR_MAX];",
+            "#undef gBtlEventFactorStorage\n"
+            "static struct BtlEventFactor gBtlEventFactorStorage[BTL_EVENT_FACTOR_MAX];")
+        source = _need(source, "extern struct BtlEventFactorList gBtlEventFactorList;",
+            "#undef gBtlEventFactorList\n"
+            "static struct BtlEventFactorList gBtlEventFactorList;")
+        source = _need(source,
+            "extern struct BtlEventFactor *gBtlEventFactorFreePool[BTL_EVENT_FACTOR_MAX];",
+            "#undef gBtlEventFactorFreePool\n"
+            "#define gBtlEventFactorFreePool (gBtlEventFactorList.freePool)")
+        source = _need(source, "extern struct BtlEventVarStack gBtlEventVarStack;",
+            "#undef gBtlEventVarStack\n"
+            "static struct BtlEventVarStack gBtlEventVarStack;")
+    if (a.pointer_width and a.pointer_width > 4
+            and src_path.replace("\\", "/").endswith("/src/game/ov093/btl_msg.c")):
+        source = _need(source, "extern struct BtlMsgState gBtlMsgState;",
+            "#undef gBtlMsgState\nstatic struct BtlMsgState gBtlMsgState;")
+        source = _need(source, "extern struct BtlMsgBuilder sBtlMsgBuilders[];",
+            "extern struct BtlMsgBuilder sBtlMsgBuilders[];\n"
+            "extern void (*bw_ds_code_word(const void *, unsigned long))(void);")
+        source = _need(source,
+            "        if (msgId == sBtlMsgBuilders[i].tag) {\n"
+            "            sBtlMsgBuilders[i].build(dest, msgId, args);",
+            "        const u8 *row = (const u8 *)sBtlMsgBuilders + i * 8u;\n"
+            "        if (msgId == (u16)(row[0] | ((u16)row[1] << 8))) {\n"
+            "            __typeof__(sBtlMsgBuilders[0].build) build =\n"
+            "                (__typeof__(sBtlMsgBuilders[0].build))bw_ds_code_word(row, 1u);\n"
+            "            build(dest, msgId, args);")
+    if (a.pointer_width and a.pointer_width > 4
+            and src_path.replace("\\", "/").endswith("/src/game/ov096/tr_ai.c")):
+        # Script jumps are signed 32-bit offsets from the cursor.  On the DS
+        # a u32 offset added to a 32-bit pointer wraps, so a backward jump
+        # works; added to a 64-bit pointer it lands 4 GiB ahead.
+        import re as _re
+        source, _n = _re.subn(r"vm->pc \+ (\w+Offset)\b", r"vm->pc + (int)\1", source)
+        if _n == 0:
+            raise SystemExit("dsaddr: tr_ai.c has no cursor-relative offsets to widen")
+    if a.pointer_width and a.pointer_width > 4:
+        # ov095's field and position registries have two DS words per
+        # record. The side registry also stores a third word, maxLayers.
+        for kind, words in (("field", 2), ("pos", 2), ("side", 3)):
+            if src_path.replace("\\", "/").endswith("/src/game/ov095/hand_" + kind + ".c"):
+                table = "gHand" + kind.title() + "EffectTable"
+                source = '#include "battle_registry.h"\n' + source
+                source = _need(source, table + "[i].effectId",
+                               f"BW_BTL_KEY({table}, i, {words}u, effectId)")
+                source = _need(source, table + "[i].getHandlers",
+                               f"BW_BTL_GETTER({table}, i, {words}u)")
+                if kind == "side":
+                    source = _need(source, table + "[i].maxLayers",
+                                   f"bw_btl_registry_word({table}, i * 3u + 2u)")
+        # The effect and trainer AI VMs share an inline DS parameter table.
+        vm_param_sources = {
+            "/src/game/ov094/btlv_effvm.c": "(const struct ScriptVmParams *)d_02209DCC",
+            "/src/game/ov096/tr_ai.c": "&gTrAiVmParams",
+        }
+        for suffix, table in vm_param_sources.items():
+            if not src_path.replace("\\", "/").endswith(suffix):
+                continue
+            source = _need(source, '#include "../arm9/vm.h"',
+                '#include "../arm9/vm.h"\n'
+                "extern void *bw_ds_ptr(unsigned int);\n"
+                "static ScriptVm *bw_vm_create_from_ds(u32 heapId, const void *table)\n"
+                "{\n"
+                "    const u32 *words = table;\n"
+                "    const ScriptVmParams params = {\n"
+                "        (u16)words[0], (u16)(words[0] >> 16),\n"
+                "        bw_ds_ptr(words[1]), words[2]\n"
+                "    };\n"
+                "    return VM_Create(heapId, &params);\n"
+                "}")
+            source = _need(source, f"VM_Create(heapId, {table})",
+                           f"bw_vm_create_from_ds(heapId, {table})")
+    if src_path.replace("\\", "/").endswith("/src/game/arm9/nns_fnd_expheap.c"):
+        # NNSi_FndGetListAllocatableSize views the heap through a simplified
+        # `struct Heap { u8 pad_00[0x24]; struct HeapBlock *head; }` that
+        # pins .head at the DS offset 0x24.  On LP64 the real ExpHeap's
+        # freeList.head is at offset 0x48 (NNSiFndHeapHead grows), so
+        # heap->head reads junk (gdb at the first trainer battle: 0x80000)
+        # and the alignment math faults.  The companion GetListTotalSize
+        # already casts (struct ExpHeap *) and uses `freeList.head`; mirror
+        # that here, then widen the per-iteration address math to uptr so
+        # the pointer-size arithmetic doesn't truncate.
+        source = _need(source,
+            "s32 NNSi_FndGetListAllocatableSize(struct Heap *heap, s32 x)\n"
+            "{\n"
+            "    s32 size = abs(x);\n"
+            "    u32 best = 0;\n"
+            "    u32 ofs = -1;\n"
+            "    struct HeapBlock *blk = heap->head;\n"
+            "\n"
+            "    for (; blk != 0; blk = blk->next) {\n"
+            "        u32 data = (uptr)blk + 0x10;\n"
+            "        u32 start = ((size - 1) + data) & ~(size - 1);\n"
+            "        u32 end = blk->size + data;\n"
+            "\n"
+            "        if (start < end) {\n"
+            "            u32 amt = end - start;\n"
+            "            u32 off = start - data;\n",
+            "s32 NNSi_FndGetListAllocatableSize(struct Heap *heap, s32 x)\n"
+            "{\n"
+            "    s32 size = abs(x);\n"
+            "    u32 best = 0;\n"
+            "    u32 ofs = -1;\n"
+            "    struct MBlock *blk = (struct MBlock *)\n"
+            "        ((struct ExpHeap *)heap)->freeList.head;\n"
+            "\n"
+            "    for (; blk != 0; blk = blk->next) {\n"
+            "        uptr data = (uptr)blk + sizeof(*blk);\n"
+            "        uptr start = ((size - 1) + data) & ~(uptr)(size - 1);\n"
+            "        uptr end = blk->size + data;\n"
+            "\n"
+            "        if (start < end) {\n"
+            "            uptr amt = end - start;\n"
+            "            uptr off = start - data;\n")
+    if (a.pointer_width and a.pointer_width > 4
+            and src_path.replace("\\", "/").endswith((
+                "/src/game/arm9/gfl_heap_wrap.c",
+                "/src/matched/arm9/sub_02030958.c"))):
+        # The library still supplies the matched reporter and cuts the game
+        # copy. Instrument whichever representation is actually compiled.
+        source = '#include <stdio.h>\n' + source
+        source = _need(source,
+            "void GFL_HEAP_ReportOutOfMemory(u32 heapId, u32 size, const char *site, int tag)\n{",
+            "void GFL_HEAP_ReportOutOfMemory(u32 heapId, u32 size, const char *site, int tag)\n{\n"
+            '    fprintf(stderr, "heap allocation failed: heap=%u bytes=%u site=%p tag=%d\\n",\n'
+            "            (unsigned)heapId, (unsigned)size, (const void *)site, tag);")
+    # Aletheia keeps a few pointer globals out of the DS's 4-byte slot on LP64
+    # by shadowing them with a static in the defining TU.  That works while
+    # the global is bound BW_DATA_BIND_DS, but the port owns these symbols
+    # (armdata_exclusions.txt) and the shadow then hides the real storage
+    # from cross-TU readers (watchpoint at GAME_BEACON_Work: zero writes to
+    # the port global while the arm9 TU was writing its shadow).  Replace
+    # each shadow block with a plain extern of the game's own type so this
+    # TU writes the host global.
+    _BEACON_SHADOW = (
+        "#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4\n"
+        "/* This pointer is a 32-bit game global at 0x02146940. Keep the native work\n"
+        " * allocation out of that fixed-width slot on LP64. */\n"
+        "static GameBeaconWork *sGameBeaconWorkNative;\n"
+        "#undef GAME_BEACON_Work\n"
+        "#define GAME_BEACON_Work sGameBeaconWorkNative\n"
+        "#else\n"
+        "extern GameBeaconWork *GAME_BEACON_Work;\n"
+        "#endif")
+    _MT_SHADOW = (
+        "#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4\n"
+        "/* The DS global is a four-byte pointer slot; keep the allocated MT state\n"
+        " * pointer in native storage on LP64. The Mt payload itself is fixed-width. */\n"
+        "static struct Mt *sMtStateNative;\n"
+        "#undef g_021469F8\n"
+        "#define g_021469F8 sMtStateNative\n"
+        "#else\n"
+        "extern struct Mt *g_021469F8;\n"
+        "#endif")
+    _ZONE_SHADOW = (
+        "#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4\n"
+        "/* The original manager pointer occupies a four-byte DS global. */\n"
+        "static struct ZoneDataMgr *sZoneDataMgrNative;\n"
+        "#undef g_ZoneDataMgr\n"
+        "#define g_ZoneDataMgr sZoneDataMgrNative\n"
+        "#else\n"
+        "extern struct ZoneDataMgr *g_ZoneDataMgr;\n"
+        "#endif")
+    if src_path.replace("\\", "/").endswith("/src/game/arm9/game_beacon.c"):
+        source = _need(source, _BEACON_SHADOW, "extern GameBeaconWork *GAME_BEACON_Work;")
+    if src_path.replace("\\", "/").endswith("/src/game/arm9/gf_standard.c"):
+        source = _need(source, _MT_SHADOW, "extern struct Mt *g_021469F8;")
+    if src_path.replace("\\", "/").endswith("/src/game/arm9/zonedata.c"):
+        source = _need(source, _ZONE_SHADOW, "extern struct ZoneDataMgr *g_ZoneDataMgr;")
+    if src_path.replace("\\", "/").endswith("/src/game/arm9/btl_setup.c"):
+        # BTL_SETUP_SetTrainer indexes param->trainerData, an array of
+        # BattleTrainerData pointers, by byte arithmetic with the DS's
+        # pointer stride (`off = client * 4`, the shape mwccarm matched).
+        # The store through it is pointer-width, so on LP64 client 1 lands
+        # at +4 and straddles entries 0 and 1; the reader then sees junk.
+        source = _need(source,
+                       "off = client * 4;\n    slots = (u8 *)param->trainerData;",
+                       "off = client * sizeof(struct BattleTrainerData *);\n"
+                       "    slots = (u8 *)param->trainerData;")
+    if (a.pointer_width and a.pointer_width > 4
+            and src_path.replace("\\", "/").endswith("/src/game/arm9/gf_font.c")):
+        # gFontState (the text colours and the glyph decoder's bit reader) is
+        # a 16-byte DS object at 0x02146578, directly before the 512-byte
+        # glyph expansion table at 0x02146588.  The bit reader holds a
+        # pointer: natively the object is 24 bytes, and the decoder's writes
+        # fell on the table's first entries, so every blank pixel group of a
+        # glyph came out as colour 8 (yellow dashes above and below all text).
+        source = _need(source, "extern struct FontState gFontState;",
+            "#undef gFontState\n"
+            "static struct FontState gFontState;")
+    if a.pointer_width and a.pointer_width > 4:
+        path = src_path.replace("\\", "/")
+        # Blocks sized for the DS's 32-bit pointers hold the native structs
+        # they are cast to only by luck: the writes ran into the next
+        # block's header (a heap error on the console, ASan on the host).
+        if path.endswith("/src/game/arm9/iss_switch_set.c"):
+            # struct IssSwitchSet is 0x3c on the DS (bgmNo, 9 zones, 9
+            # pointers): 0x60 with 8-byte pointers
+            source = _need(source,
+                "GFL_HEAP_Alloc(heapId, 0x3c, 0, IssSwitchSetFileName, 0x12a)",
+                "GFL_HEAP_Alloc(heapId, sizeof(struct IssSwitchSet), 0, IssSwitchSetFileName, 0x12a)")
+        if path.endswith("/src/game/arm9/printsys.c"):
+            # TCBL_DeleteTask frees the task together with its work area, and
+            # the printer IS that work area: clearing printer->task after the
+            # delete is a write into freed memory (harmless on the DS, a
+            # corrupted free block in the console's libc: "A heap error is
+            # detected" on the next allocation).
+            source = _need(source,
+                "        TCBL_DeleteTask((struct TcblTask *)printer->task);\n"
+                "        printer->task = 0;",
+                "        struct TcblTask *bw_task = (struct TcblTask *)printer->task;\n"
+                "        printer->task = 0;\n"
+                "        TCBL_DeleteTask(bw_task);")
+            # the print stream's task work is a struct TextPrinter (0x50 on
+            # the DS) holding pointers, a function pointer and the job
+            source = _need(source,
+                "TCBL_AddTask((struct TcblSystem *)tcbl, PRINTSYS_Task, 0x50, priority)",
+                "TCBL_AddTask((struct TcblSystem *)tcbl, PRINTSYS_Task, sizeof(struct TextPrinter), priority)")
     if src_path.replace("\\", "/").endswith("/src/game/arm9/tcb_list.c"):
         source = "#include <stddef.h>\n" + source
         source = _need(source, "return (idx << 5) + 0x38;",
@@ -1775,6 +3068,19 @@ def main(argv=None) -> int:
         source = _need(source, "struct DList *list, u32 val", "struct DList *list, uptr val")
         source = _need(source, "NNSi_FndFindListContainHeap(u32 a)", "NNSi_FndFindListContainHeap(uptr a)")
         source = _need(source, "NNSi_FndInitMBlock(int *p", "NNSi_FndInitMBlock(sptr *p")
+        # NNSi_FndGetMBlockRegion writes pointer-arithmetic (sptr) values
+        # into its output pair.  The parameter, the struct, and every local
+        # that receives the two words must be pointer-width on LP64.
+        source = _need(source, "struct MemRegion {\n    int start;\n    int end;\n};",
+                                "struct MemRegion {\n    sptr start;\n    sptr end;\n};")
+        source = _need(source, "NNSi_FndGetMBlockRegion(int *out, int *blk)",
+                                "NNSi_FndGetMBlockRegion(sptr *out, int *blk)")
+        source = source.replace("NNSi_FndGetMBlockRegion(int *out, int *blk);",
+                                "NNSi_FndGetMBlockRegion(sptr *out, int *blk);")
+        source = source.replace("NNSi_FndGetMBlockRegion((int *)(&rgnFree)",
+                                "NNSi_FndGetMBlockRegion((sptr *)(&rgnFree)")
+        source = source.replace("    int            start;\n",
+                                "    sptr           start;\n")
         source = _need(source, "int  pair[2];", "sptr pair[2];")
         # MemRegion contains native-width addresses after the structure
         # promotion above.  Preserve the DS source casts, but make every
@@ -1819,6 +3125,37 @@ def main(argv=None) -> int:
         source = _need(source, "const void *table_def;", "u32 table_def;")
         source = _need(source, "(struct SaveBlockDef *)param->table_def",
                        "(struct SaveBlockDef *)bw_ds_ptr(param->table_def)")
+    if src_path.replace("\\", "/").endswith("/src/game/arm9/nvram.c"):
+        # NVRAMi_Read/Write/Erase pass (OSMessage *)&result to
+        # OS_ReceiveMessage.  OSMessage is void * (8 bytes on LP64), but
+        # NVRAMResult is u32 (4 bytes) — the receive writes 8 bytes into 4,
+        # overflowing the stack.  Receive into a pointer-width local.
+        source = "#include <stdint.h>\n" + source
+        source = source.replace(
+            "    NVRAMResult result;\n"
+            "    OSMessageQueue msgQ;\n"
+            "    OSMessage msg[1];",
+            "    NVRAMResult result;\n"
+            "    OSMessageQueue msgQ;\n"
+            "    OSMessage msg[1];\n"
+            "    OSMessage _msg_rcv;")
+        source = source.replace(
+            "OS_ReceiveMessage(&msgQ, (OSMessage *)&result, 1)",
+            "OS_ReceiveMessage(&msgQ, &_msg_rcv, 1)")
+        # After each receive block, truncate the pointer-width message
+        # back to NVRAMResult before the caller reads `result`.
+        source = source.replace(
+            "if (!OS_ReceiveMessage(&msgQ, &_msg_rcv, 1)) {\n"
+            "            OS_Terminate();\n"
+            "        }\n"
+            "    }\n"
+            "    return result;",
+            "if (!OS_ReceiveMessage(&msgQ, &_msg_rcv, 1)) {\n"
+            "            OS_Terminate();\n"
+            "        }\n"
+            "        result = (NVRAMResult)(uintptr_t)_msg_rcv;\n"
+            "    }\n"
+            "    return result;")
     if src_path.replace("\\", "/").endswith("/src/game/arm9/arc_tool.c"):
         # FSFile expands with native pointer fields. Both disk-backed and
         # memory-backed archive handles must reserve the complete object.
@@ -1953,6 +3290,17 @@ static BwNativeBankWaveLink *bw_native_bank_link(SNDBankData *bank, int index)
             if (link->bank == bank && link->index == index) return link;
     return 0;
 }
+extern unsigned int bw_ds_addr_of(const void *);
+/* The sound driver (sdk/arm7/snd_driver.c, bank_of) finds a bank's wave
+ * archives in the bank FILE: waveArcLink[i].waveArc is a 32-bit DS address
+ * at +0x18 + 8 * i.  The native links above live outside the file, so the
+ * slot is kept in step with them. */
+static void bw_bank_ds_slot(SNDBankData *bank, int index, unsigned int value)
+{
+    unsigned char *p = (unsigned char *)bank + 0x18 + 8u * (unsigned int)index;
+    p[0] = (unsigned char)value; p[1] = (unsigned char)(value >> 8);
+    p[2] = (unsigned char)(value >> 16); p[3] = (unsigned char)(value >> 24);
+}
 static void bw_native_unlink_bank(BwNativeBankWaveLink *link)
 {
     BwNativeWaveArcTop *top = bw_native_wave_top(link->waveArc, 0);
@@ -1989,6 +3337,7 @@ static void bw_native_unlink_bank(BwNativeBankWaveLink *link)
     SNDi_LockMutex(); link = bw_native_bank_link(bank, index);
     if (link && link->waveArc == waveArc) { SNDi_UnlockMutex(); return; }
     if (link) bw_native_unlink_bank(link);
+    bw_bank_ds_slot(bank, index, 0);
     if (!waveArc) { free(link); SNDi_UnlockMutex(); return; }
     if (!link) {
         link = (BwNativeBankWaveLink *)calloc(1, sizeof(*link));
@@ -1997,6 +3346,7 @@ static void bw_native_unlink_bank(BwNativeBankWaveLink *link)
     }
     top = bw_native_wave_top(waveArc, 1); link->waveArc = waveArc;
     link->next = top->head; top->head = link;
+    bw_bank_ds_slot(bank, index, bw_ds_addr_of(waveArc));
     SNDi_UnlockMutex();""")
         source = _replace_body(source, "void SND_DestroyBank(SNDBankData *bank)", r"""    int i;
     if (sizeof(void *) == 4) {
@@ -2017,6 +3367,7 @@ static void bw_native_unlink_bank(BwNativeBankWaveLink *link)
     SNDi_LockMutex();
     for (i = 0; i < 4; i++) {
         BwNativeBankWaveLink *link = bw_native_bank_link(bank, i);
+        bw_bank_ds_slot(bank, i, 0);
         if (link) { bw_native_unlink_bank(link); free(link); }
     }
     SNDi_UnlockMutex();""")
@@ -2059,6 +3410,29 @@ static void bw_native_unlink_bank(BwNativeBankWaveLink *link)
         source = _need(source,
                        "sFreeList.freeListEnd = &sCommandArray[SND_COMMAND_NUM - 1];",
                        "sFreeList.freeListEnd = &sCommandArray[SND_COMMAND_NUM - 1];\n    bw_arm7_snd_bind_pool(sCommandArray, SND_COMMAND_NUM, sizeof(sCommandArray[0]));")
+    if (a.pointer_width and a.pointer_width > 4
+            and src_path.replace("\\", "/").endswith("/src/game/arm9/particle.c")):
+        # Obj3D is a view of the native SPLEmitter in spl_emitter.c.
+        # Its resource follows two link pointers and two particle lists.
+        source = _need(source, "struct Obj3D {\n    u8      pad00[0x20];",
+            "struct Obj3D {\n"
+            "    void *next, *prev;\n"
+            "    struct { void *first; int count; void *last; } particles[2];")
+        # The behavior array follows the resource header and five optional
+        # animation/child pointers in SPLResource.
+        source = _need(source, "u8               pad04[0x14];",
+                       "void            *optional[5];")
+    if (a.pointer_width and a.pointer_width > 4
+            and src_path.replace("\\", "/").endswith("/src/game/arm9/palanm.c")):
+        # The unpacker leaves TTLP's 32-bit block-relative data offset intact.
+        source = _need(source, "    u16 *data;\n};\n\n#include \"os_tick.h\"",
+            "    u32 dataOffset;\n};\n\n"
+            "static const u16 *bw_palanm_data(const struct PalAnmRes *res)\n"
+            "{\n"
+            "    return (const u16 *)((const u8 *)res + res->dataOffset);\n"
+            "}\n\n"
+            "#include \"os_tick.h\"")
+        source = source.replace("res->data + srcOffset", "bw_palanm_data(res) + srcOffset")
     if src_path.replace("\\", "/").endswith("/src/game/arm9/arc_util.c"):
         source = _need(source, "    void *data;\n};\n\nstruct UnpackedPalette",
                        "    u32 data;\n};\n\nstatic void *bw_unpacked_gfx_data(const struct UnpackedGfxBlock *res)\n{\n    if (sizeof(void *) == 4) return (void *)(uptr)res->data;\n    return (u8 *)res + res->data;\n}\n\nstruct UnpackedPalette")
@@ -2253,11 +3627,32 @@ static void (*bw_save_callback(unsigned int address))(void)
 
             source = _LOCAL_INCLUDE_RE.sub(_host_include, source)
             text = _rewrite_with_defines(source, name, src_path)
-            _write(a.output, text)
+            _write(a.output, _ds_fntables(a, text, name))
             return 0
     text, _, _ = rewrite(source, name)
-    _write(a.output, text)
+    _write(a.output, _ds_fntables(a, text, name))
     return 0
+
+
+def _ds_fntables(a, text: str, name: str) -> str:
+    if not (a.pointer_width and a.pointer_width > 4):
+        return text
+    if name.replace("\\", "/").endswith("src/game/ov070/itemmenu.c"):
+        # The one local alias to a DS record is not a direct `.member` read.
+        # Keep the range scan in wire bytes, before the generic member pass.
+        text = _need(text, "    const ItemUseRange *range;\n",
+                     "    const u8 *range;\n")
+        text = _need(text,
+            "        range = &gItemMenuUseRanges[rangeIndex];\n"
+            "        if (itemId >= range->firstItemId && itemId < range->firstItemId + range->itemCount)",
+            "        range = (const u8 *)gItemMenuUseRanges + rangeIndex * 8u;\n"
+            "        if (itemId >= bw_ds_wire_u16(range) && itemId < bw_ds_wire_u16(range) + bw_ds_wire_u16(range + 2u))")
+    text, _record_count = _ds_record_rewrite(text, a.output, name)
+    text, _n, skipped = _ds_fntable_rewrite(text, a.output, name)
+    for sym in sorted(set(skipped)):
+        sys.stderr.write("dsaddr.py: %s: call through DS table %s not rewritten "
+                         "(no array declaration in the file)\n" % (name, sym))
+    return text
 
 
 _NUM_DEFINE_RE = re.compile(r"(?m)^[ \t]*#[ \t]*define[ \t]+[A-Za-z_]\w*[ \t]+\(?\s*0[xX][0-9A-Fa-f]+[uUlL]*\s*\)?[ \t]*$")

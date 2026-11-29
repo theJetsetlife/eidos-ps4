@@ -28,6 +28,7 @@
 #include "input.h"
 #include "textbox.h"
 #include "choice_list.h"
+#include "dsmem.h"
 
 #if defined(__GNUC__) || defined(__clang__)
 #define MG_WEAK __attribute__((weak))
@@ -104,7 +105,7 @@ enum { DLG_NONE = -1, DLG_MENU = 0, DLG_RECEIVE = 1, DLG_GIFT = 2, DLG_INFO = 3 
 static u32 rd32(const void *p, u32 off) { return *(const u32 *)((const u8 *)p + off); }
 static u32 rd16(const void *p, u32 off) { return *(const u16 *)((const u8 *)p + off); }
 static u32 rd8(const void *p, u32 off) { return *((const u8 *)p + off); }
-static void *rdp(const void *p, u32 off) { return (void *)(uintptr_t)rd32(p, off); }
+static void *rdp(const void *p, u32 off) { u32 v = rd32(p, off); return v != 0 ? bw_ds_try_ptr(v) : NULL; }
 
 /* Mystery Gift is a proc of overlay 121, once MYSTERY_Create has run. */
 static void *mg_work_of(void *cur)
@@ -269,9 +270,14 @@ static int g_back_have;
 
 static void mg_backdrop(EidosUiCtx *c, const EidosUiFrame *in, int cw, int ch, int take)
 {
+    static u32 gen;
     const u8 *scr;
     int k, s;
 
+    if (gen != eidos_ui_data_generation()) {
+        gen = eidos_ui_data_generation();       /* the other version's data: its own screen, taken again */
+        g_back_have = 0;
+    }
     /* the backdrop is the cyan screen (the game swaps which one that is):
      * green and blue well above red, and bright enough not to be in a
      * fade */

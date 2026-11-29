@@ -4,18 +4,28 @@
 // master brightness.  Every picture here is top-down (GL flipped its own
 // frames).  The vertex shader is present.hlsl's.
 
+#ifdef EIDOS_PSSL
+#define SV_Position S_POSITION
+#define SV_Target0 S_TARGET_OUTPUT0
+#endif
+
 struct VSOut
 {
     float4 pos : SV_Position;
     float2 uv : TEXCOORD0;
 };
 
+#ifdef EIDOS_PSSL
+Texture2D<float4> A : register(t0); SamplerState s0 : register(s0);
+Texture2D<float4> B : register(t1); SamplerState s1 : register(s1);
+ConstantBuffer FragmentUniforms : register(b0)
+#else
 [[vk::combinedImageSampler]] Texture2D<float4> A : register(t0, space2);
 [[vk::combinedImageSampler]] SamplerState s0 : register(s0, space2);
 [[vk::combinedImageSampler]] Texture2D<float4> B : register(t1, space2);
 [[vk::combinedImageSampler]] SamplerState s1 : register(s1, space2);
-
 cbuffer FragmentUniforms : register(b0, space3)
+#endif
 {
     float4 ev;          // eva, evb, bfac
     int4 m;             // mode, bmode
