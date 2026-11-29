@@ -168,6 +168,30 @@ class Forms(unittest.TestCase):
 
 
 class NativeTypes(unittest.TestCase):
+    def test_arcutil_character_upload_respects_resource_extent_on_lp64(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        path = os.path.join(CFG.aletheia_root, "src/game/arm9/arc_util.c")
+        with open(path, encoding="utf-8") as stream:
+            original = stream.read()
+        native = dsaddr.native_arcutil_character_upload(original, path, 8)
+        self.assertIn("if (sizeof(void *) > 4 && size > res->size)", native)
+        self.assertIn("size = res->size;", native)
+        self.assertIn("BG_SYS_LoadTileData((u8)bgId, (const void *)res->data, size, tileOffset);", native)
+        self.assertEqual(dsaddr.native_arcutil_character_upload(original, path, 4), original)
+
+    def test_nns_sound_sequence_blocks_validate_header_before_dispatch(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        path = os.path.join(CFG.aletheia_root, "src/game/arm9/nns_snd_arcplayer.c")
+        with open(path, encoding="utf-8") as stream:
+            original = stream.read()
+        native = dsaddr.native_nns_snd_sequence_extent(original, path, 8)
+        self.assertIn("static int bw_native_sseq_valid", native)
+        self.assertIn("dataOffset < fileSize", native)
+        self.assertEqual(native.count("!bw_native_sseq_valid(block)"), 2)
+        self.assertEqual(dsaddr.native_nns_snd_sequence_extent(original, path, 4), original)
+
     def _native_source(self, name):
         if not CFG.aletheia_root:
             self.skipTest("requires the Aletheia source checkout")

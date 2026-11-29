@@ -1890,6 +1890,86 @@ def native_game_allocations(source: str, path: str) -> str:
     return source
 
 
+def native_arcutil_character_upload(source: str, path: str, pointer_width: int) -> str:
+    """Keep graphics uploads inside the raw character payload on LP64."""
+    normalized = path.replace("\\", "/")
+    if pointer_width <= 4 or not normalized.endswith("/src/game/arm9/arc_util.c"):
+        return source
+    return _need(source,
+        "        if (size == 0) {\n"
+        "            size = res->size;\n"
+        "        }\n"
+        "        BG_SYS_LoadTileData((u8)bgId, (const void *)res->data, size, tileOffset);",
+        "        if (size == 0) {\n"
+        "            size = res->size;\n"
+        "        }\n"
+        "        /* The native block keeps its DS byte count and relative data\n"
+        "         * offset. Never let an LP64 DMA read beyond that payload: on\n"
+        "         * the DS adjacent heap bytes were mapped, while host blocks\n"
+        "         * end at allocation boundaries. */\n"
+        "        if (sizeof(void *) > 4 && size > res->size) {\n"
+        "            size = res->size;\n"
+        "        }\n"
+        "        BG_SYS_LoadTileData((u8)bgId, (const void *)res->data, size, tileOffset);")
+
+
+def native_nns_snd_sequence_extent(source: str, path: str, pointer_width: int) -> str:
+    """Reject malformed SSEQ blocks before they become host command pointers."""
+    normalized = path.replace("\\", "/")
+    if pointer_width <= 4 or not normalized.endswith("/src/game/arm9/nns_snd_arcplayer.c"):
+        return source
+    source = _need(source,
+        "struct SndArcPlayerEntry {\n"
+        "    u32 seqOffset;      /* 0x0: FAT offset, 0xffffffff marks a free record */\n"
+        "    u16 bankNo;         /* 0x4 */\n"
+        "    u8  initialVolume;  /* 0x6 */\n"
+        "    u8  pauseFlag;      /* 0x7 */\n"
+        "    u8  priority;       /* 0x8 */\n"
+        "    u8  playerNo;       /* 0x9 */\n"
+        "    u8  padA[2];\n"
+        "};",
+        "struct SndArcPlayerEntry {\n"
+        "    u32 seqOffset;      /* 0x0: FAT offset, 0xffffffff marks a free record */\n"
+        "    u16 bankNo;         /* 0x4 */\n"
+        "    u8  initialVolume;  /* 0x6 */\n"
+        "    u8  pauseFlag;      /* 0x7 */\n"
+        "    u8  priority;       /* 0x8 */\n"
+        "    u8  playerNo;       /* 0x9 */\n"
+        "    u8  padA[2];\n"
+        "};\n\n"
+        "static int bw_native_sseq_valid(const struct SndBlock *block)\n"
+        "{\n"
+        "    const u8 *p = (const u8 *)block;\n"
+        "    u32 fileSize = *(const u32 *)(p + 8);\n"
+        "    u32 dataOffset = *(const u32 *)(p + 0x18);\n"
+        "    return p[0] == 'S' && p[1] == 'S' && p[2] == 'E' && p[3] == 'Q'\n"
+        "        && fileSize >= 0x1c && dataOffset >= 0x1c\n"
+        "        && dataOffset < fileSize;\n"
+        "}")
+    source = _need(source,
+        "    if (NNSi_SndArcLoadSeq(seqNo, 1, heap, 0, (void **)(&block)) != 0) {\n"
+        "        NNSi_SndPlayerFreeSeqPlayer(seqPlayer);\n"
+        "        return 0;\n"
+        "    }\n"
+        "    NNSi_SndPlayerStartSeqPlayer(seqPlayer, (void *)((u8 *)block + block->dataOffset), 0, slot);",
+        "    if (NNSi_SndArcLoadSeq(seqNo, 1, heap, 0, (void **)(&block)) != 0) {\n"
+        "        NNSi_SndPlayerFreeSeqPlayer(seqPlayer);\n"
+        "        return 0;\n"
+        "    }\n"
+        "    if (sizeof(void *) > 4 && !bw_native_sseq_valid(block)) {\n"
+        "        NNSi_SndPlayerFreeSeqPlayer(seqPlayer);\n"
+        "        return 0;\n"
+        "    }\n"
+        "    NNSi_SndPlayerStartSeqPlayer(seqPlayer, (void *)((u8 *)block + block->dataOffset), 0, slot);")
+    return _need(source,
+        "    NNSi_SndPlayerStartSeqPlayer(seqPlayer, (void *)((u8 *)block + block->dataOffset), entry->seqOffset, slot);",
+        "    if (sizeof(void *) > 4 && !bw_native_sseq_valid(block)) {\n"
+        "        NNSi_SndPlayerFreeSeqPlayer(seqPlayer);\n"
+        "        return 0;\n"
+        "    }\n"
+        "    NNSi_SndPlayerStartSeqPlayer(seqPlayer, (void *)((u8 *)block + block->dataOffset), entry->seqOffset, slot);")
+
+
 def native_mystery_palette_resource(source: str, path: str, pointer_width: int) -> str:
     """Resolve Mystery Gift's NCLR payload without widening its DS record."""
     normalized = path.replace("\\", "/")
@@ -3227,6 +3307,8 @@ def main(argv=None) -> int:
     name = a.name or os.path.abspath(src_path)
     source = _read(src_path)
     source = native_game_allocations(source, src_path)
+    source = native_arcutil_character_upload(source, src_path, a.pointer_width)
+    source = native_nns_snd_sequence_extent(source, src_path, a.pointer_width)
     source = native_mystery_palette_resource(source, src_path, a.pointer_width)
     source = native_mystery_util_layouts(source, src_path, a.pointer_width)
     source = native_mystery_graphic_layouts(source, src_path, a.pointer_width)

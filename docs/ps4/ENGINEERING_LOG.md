@@ -3412,3 +3412,26 @@ in title logo BG DMA (`bw_dma_run` -> `GX_LoadBG1Char` ->
 source was `0x7fffd015e000`; root cause is unresolved. Do not mark Quit/reset
 fixed. Mystery Gift Info subentries/back navigation and Album Back remain to
 be runtime-checked. No source change to reset/DMA behavior is justified yet.
+
+## 2026-11-29 — Keep Mystery Gift soft reset from crashing the host run
+
+Reproduced Quit's reset into overlay 88. The logo asked for a 32 KiB
+character upload from an NCGR block whose declared raw payload was 0xC00
+bytes; the LP64 host allocation ended at its real boundary, so the DMA read
+past it and faulted. The generated `arc_util.c` copy now caps only LP64
+character uploads at the block's declared payload size. DS/ILP32 behavior is
+unchanged. The following title sound path exposed a second unsafe assumption:
+a loaded SSEQ block had heap fill bytes instead of an SSEQ header, and its
+unchecked data offset became a noncanonical host pointer. The generated sound
+arc-player copy now validates SSEQ magic, file size, and data offset before
+queueing that pointer; invalid blocks use the existing load-failure return.
+Two focused generator tests pass.
+
+In the isolated Black host profile, Quit reached the restarted title past the
+former logo DMA fault. The scripted input is reloaded after each reset, so the
+test automatically repeats the same route and reset; repeated returns ran
+without the prior crash until the test process was stopped. This is host-only
+evidence. It also revealed unresolved invalid SSEQ content for the title's
+selection sound, which is now rejected safely and may leave that sound absent.
+Trace the sound-archive load/cache across reset separately before claiming
+audio is fixed. No PS4 runtime evidence was collected.
