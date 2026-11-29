@@ -3330,6 +3330,25 @@ existing Orbis ELF link command succeeds after regenerating `btl_event.c`
 with its original asm cut list; `nm -S eidos_boot.elf` reports one 0x438 list
 and one 0x728 stack under the shared names. Generic DS binding records remain
 in the overlay ELF but are not referenced from the dispatcher patch object.
-No focused event-handler execution or natural battle was run, so this closes
-the object ownership split but does not prove battle mechanics or campaign
-progression.
+At this link checkpoint no focused event-handler execution or natural battle
+had been run. The host integration test below now exercises handler dispatch
+and `MultiplyVar`; it still does not prove campaign progression or PS4 runtime
+behavior.
+
+## 2026-11-29 — Exercise the generated LP64 battle event dispatcher
+
+Added `tests/test_btl_event_lp64.py` and its C harness. The test regenerates
+`btl_event.c` with the production LP64 transform and asm cut list, compiles it
+with `patch_ov093_btl_event.c` and the production overlay symbol headers, then
+runs `BTL_EVENT_InitFactorList`, registers a one-row handler with
+`BTL_EVENT_AddFactor`, and dispatches its event. It also uses the real
+`BTL_EVENT_SetVarRanged` and patched `BTL_EVENT_MultiplyVar` path to assert the
+shared native stack changes from 100 to 200. A mutant that restores the old
+private static objects must fail to link against the patch.
+
+The test passed on the host using `/tmp/eidos-host-a1a6`'s generated ov093
+headers and clean pinned Aletheia. The 17 focused `Lp64PathRules` tests pass.
+CTest registers this integration test for 64-bit host builds that include
+overlay 93. This is the first execution evidence for the corrected dispatcher
+and multiply path, but remains a host test: it does not traverse a natural
+field encounter, validate battle outcomes, or establish PS4 runtime behavior.

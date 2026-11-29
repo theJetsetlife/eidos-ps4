@@ -3673,6 +3673,20 @@ if(NOT _eidos_ovls STREQUAL "")
     target_compile_definitions(eidos_boot PRIVATE EIDOS_OVERLAYS=1)
     message(STATUS "EIDOS_OVERLAYS: ${_eidos_ovls}, ${boot_OVL_UNITS} matched sources")
 
+    # Exercise the real LP64 battle event manager and its replacement
+    # dispatcher together. The harness compiles the generated ov093 sources
+    # on the host; the Orbis cross build cannot execute this test binary.
+    if(NOT PS4 AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND
+       ("ALL" IN_LIST _eidos_ovls OR "93" IN_LIST _eidos_ovls))
+        add_test(NAME test_btl_event_lp64
+            COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_btl_event_lp64.py
+                --build-dir=${CMAKE_BINARY_DIR}
+                --aletheia-root=${ALETHEIA_ROOT}
+                --cc=${CMAKE_C_COMPILER})
+        set_tests_properties(test_btl_event_lp64 PROPERTIES TIMEOUT 30)
+    endif()
+
     # test_ovlink_title: every overlay of the set loaded from the extract in
     # turn, its tables checked against the player's files.  Without the
     # boot only: with it the overlays' ARM9 callees are the boot's, and

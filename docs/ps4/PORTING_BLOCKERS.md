@@ -27,8 +27,15 @@ list reflects unresolved product blockers; historical build facts are in
    objects while the replacement dispatcher read DS-bound objects. The
    generator and dispatcher now share compiler-asserted canonical native
    objects; both Orbis objects compile, and the full ELF link succeeds with
-   one object of each expected native size. Handler execution and natural
-   battle validation remain outstanding (see F1 in `AUDIT_REPORT.md`).
+   one object of each expected native size. Hardware handler execution and
+   natural battle validation remain outstanding (see F1 in
+   `AUDIT_REPORT.md`). A host integration regression now links the generated
+   manager and dispatcher, registers and runs a handler, checks
+   `MultiplyVar`, and confirms the former private-storage mutant fails to
+   link. This validates the corrected object handoff on host, not a natural
+   battle or console behavior. The separate
+   host campaign crash at frame 12839 during a later story/map transition is
+   still undiagnosed and should be traced before campaign coverage expands.
 2. **Native 3D/2D production renderer.** Release `c0ab099` selects
    the experimental native game snapshot path and GPU layer composition by
    default, with `--ps4-compat-renderer` retained as a diagnostic override.
