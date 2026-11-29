@@ -2607,3 +2607,23 @@ checkout contains pre-existing untracked user artifacts. This link proves the
 current source compiles and links with the official toolchain; it is not a
 clean-tree reproducibility result or hardware evidence. The ELF was not
 packaged or run on console.
+
+## 2026-11-28 — Reject the stale host overlay build as audit evidence
+
+The separate `release` worktree's existing `build-host-boot` cache is
+configured with `ALETHEIA_ROOT=/home/majorxghost/aletheia` at revision
+`f15bb66a81bd0d234dece1e9111eefd6ba4c5954`; that checkout is extensively
+modified and does not match the required clean pin. Its generated overlay
+source has cut the two duplicated `ov021/field_event_check.c` definitions,
+while retaining their forward declarations as expected. The old wait command
+could not report completion: its `pgrep -f` matched its own command line, and
+its function search also matched those retained declarations. The wait shell
+was stopped after confirming both false conditions. Do not use that build as
+dependency-clean validation.
+
+The reusable `/tmp/eidos-host-a1a6` build is configured against the clean
+pinned Aletheia revision and the primary Eidos checkout. Its incremental
+`eidos_boot` build reports no work to do. This confirms the build configuration
+is reusable, but adds no new compile or runtime evidence. No source code,
+ROM, or save was changed in this audit; no package or console operation was
+performed.
