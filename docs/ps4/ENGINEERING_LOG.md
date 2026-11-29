@@ -2571,3 +2571,23 @@ is absent in this environment, and the dependency extraction has no playable
 game data. No user save was touched. The callback bridge therefore has current
 host link evidence, but no new runtime battle evidence. PS4 runtime and
 particle rendering remain unverified; no package was built.
+
+## 2026-11-28 — Battle-only host trace on Black and White
+
+The user supplied both original ROM paths. Read-only extraction to separate
+temporary directories identified known-good Black (`IRBO`) and White (`IRAO`)
+dumps. With Eidos `cdd777a`, a host `eidos_boot` built from the pinned clean
+Aletheia revision `995615a30f1b1d47109d435a7cb355983ec32e18` ran one isolated
+240-frame `EIDOS_BATTLE_ONLY=1`, trainer-18 scenario for each game. Each used
+its own empty `BW_SAVE_DIR` under `/tmp`; the ROMs and primary saves were not
+modified.
+
+Both runs loaded overlays `10 11 93 94 95 96` and completed without the prior
+`PARTICLE_EMITTER_SetEmitPos` fault. White's `EIDOS_BATTLE_PROC_TRACE` reported
+overlay 93 sequence 2 through frame 240, with non-null `viewCore`, `server`,
+and `tick`, task step 0, and no current or queued task. This is current host
+runtime evidence that both title variants reach the battle main loop and that
+the previous initialization crash did not recur in this bounded scenario. It
+does not prove the story-event handoff, a complete natural battle, particle
+image correctness, or PS4 runtime behavior. No package or hardware run was
+made.
