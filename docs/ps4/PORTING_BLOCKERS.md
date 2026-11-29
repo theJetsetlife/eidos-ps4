@@ -93,10 +93,11 @@ impact.
    battle return, save/reload, audio, lifecycle, and campaign coverage are not
    fully validated on PS4. The first-playable acceptance criteria remain unmet.
 11. **Performance and delivery.** No current physical evidence proves sustained
-    60 FPS or native-detail 1080p. One FPKG is explicitly requested after the
-    source/regression audit; it has not been built. Further package generation
-    remains deferred until later notice. No package has been installed or
-    uploaded from this source tree.
+    60 FPS or native-detail 1080p. One dev FPKG from clean source commit
+    `d8b8680` has been built, passed 29 `pkg_validate` checks and
+    `verify_fpkg`, and was copied to the requested Documents folder. It has not
+    been installed or uploaded, and gameplay remains unvalidated. Further
+    package generation is deferred until later user notice.
 
 ## Development discipline
 

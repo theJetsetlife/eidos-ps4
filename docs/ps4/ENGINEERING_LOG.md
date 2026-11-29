@@ -2864,3 +2864,32 @@ of that wait. The same host `eidos_platform` target was rebuilt after this
 extension and linked successfully with only the three unrelated
 `ui_script_step` format-truncation warnings above. This is still diagnostic
 preparation; it does not establish a natural field battle result.
+
+## 2026-11-29 — Build the single Black/White milestone FPKG
+
+After the source and focused regression audit, built the one package the user
+authorized from a clean detached clone of Eidos commit
+`d8b8680c7af113e90376c9d775bba76ebcfbf4c5`. The CMake `ps4-game-release`
+configuration used `EIDOS_OVERLAYS=ALL` (970 matched sources), Release
+`-O2 -DNDEBUG`, `EIDOS_RELEASE=OFF` (development package), the clean Aletheia
+pin `995615a30f1b1d47109d435a7cb355983ec32e18`, and official Orbis SDK
+12.508.041 (`/tmp/eidos-orbis-sdk-zvjgnvre`). The full boot closure linked
+`eidos_boot.elf`, SHA-256
+`6a2c371a3287b3bcaa6b2a582d7ba59a22d68892baa99b1b04e6db86a1a38d17`.
+Compilation emitted non-fatal warnings in upstream/generated sources; the
+build and link completed successfully. The extracted game-data test inputs
+were unavailable, so data-driven tests were disabled.
+
+The resulting FPKG is 24,707,072 bytes, SHA-256
+`3b4cbe02551a96a386839881962f452152c684c8c68c5bd9e178e44cbc4a3c54`, with
+content ID `IV0000-EIDP90002_00-EIDOSGAME0000001`. `pkg_validate` passed 29
+checks and `verify_fpkg` passed. The package includes `ICON0_PNG`; the staged
+`sce_sys/icon0.png` is PNG, 512x512 RGB. The package was copied without
+overwriting existing files to
+`/home/majorxghost/Documents/eidos-release/EIDOS-PS4-dev-d8b8680.pkg`; the
+copied file's size and SHA-256 match the build output. This is one package
+build, not a reproducibility comparison. No upload, installation, console
+access, or gameplay test was performed. Physical USB import, game selection,
+the vertical presentation, White save/reload, and save durability remain
+unverified. Further package generation is deferred until the user gives
+notice.

@@ -107,8 +107,8 @@
       "subsystem": "ROM install",
       "acceptance": "Choose a user ROM from USB and relaunch from installed data",
       "status": "blocked-hardware",
-      "commit": "56294ee (installer implementation in working tree)",
-      "evidence": "A native controller installer now scans bounded USB and internal roots, supports Black/White selection and repeat installation, and passes the host-injected scanner regression. The earlier hardware log reported inaccessible USB mounts; the new route has no physical-console evidence.",
+      "commit": "d8b8680",
+      "evidence": "A native controller installer scans bounded USB and internal roots, supports Black/White selection and repeat installation, and passes the host-injected scanner regression. The source is included in the full-overlay dev FPKG (29 pkg_validate checks and verify_fpkg pass); physical USB mount visibility, controller flow, and user-ROM extraction remain unverified.",
       "remaining": "Verify mount visibility, controller import flow, and extraction from a user-supplied ROM on PS4."
     },
     {
@@ -116,8 +116,8 @@
       "subsystem": "PS4 dual-screen presentation",
       "acceptance": "Default to vertically stacked top and bottom DS screens at 4:3 per screen",
       "status": "verified-host-layout",
-      "commit": "56294ee (presentation change in working tree)",
-      "evidence": "Default is both screens stacked at 720x540 each, centered in 1920x1080; the PSSL composite and native game target share the layout helper. The host geometry test passes and the Orbis shader/executable compile/link; no physical visual capture.",
+      "commit": "d8b8680",
+      "evidence": "Default is both screens stacked at 720x540 each, centered in 1920x1080; the PSSL composite and native game target share the layout helper. The host geometry test passes, and the full-overlay Orbis dev package builds and validates; no physical visual capture.",
       "remaining": "Check physical output, safe areas, touch alignment, and visual usability on an authorized PS4."
     },
     {
@@ -125,8 +125,8 @@
       "subsystem": "saves",
       "acceptance": "Write, restart and load each game independently",
       "status": "unverified",
-      "commit": "56294ee (save fix in working tree)",
-      "evidence": "The prior hardware log identifies IRAO/White while writing pokeblack.sav.tmp. Game identity now comes from the known ROM SHA in the extraction manifest with header agreement; slot 1 routes to pokewhite.sav for White. Legacy pokeblack.sav is copied without removal or overwrite when safe. Host save/profile tests pass, and host plus selected-overlay Orbis eidos_boot links succeed with clean Aletheia pin and SDK 12.508.041. No package or hardware test.",
+      "commit": "d8b8680",
+      "evidence": "The prior hardware log identifies IRAO/White while writing pokeblack.sav.tmp. Game identity now comes from the known ROM SHA in the extraction manifest with header agreement; slot 1 routes to pokewhite.sav for White. Legacy pokeblack.sav is copied without removal or overwrite when safe. Focused host save/profile tests pass; the full-overlay official SDK dev package builds and validates against clean pinned Aletheia and SDK 12.508.041. No physical save/reload or durability test.",
       "remaining": "Verify White and Black write/restart/load independently with disposable save copies; confirm SaveData mount and sync durability without touching primary saves."
     },
     {
@@ -174,10 +174,10 @@
     {
       "id": "package",
       "subsystem": "native packaging",
-      "status": "reproducible-build",
-      "evidence": "Two independent GoldHEN FPKGs from the optimized ELF compare byte-for-byte (23,920,640 bytes; SHA-256 1a4bda971a3537465c703ab5a7ca7f78a0a6b2e2799dabd5b63b105180220341); both passed 29 pkg_validate checks and verify_fpkg.",
-      "commit": "189edef",
-      "remaining": "Physical installation and end-to-end gameplay validation on the identified build."
+      "status": "verified-package",
+      "evidence": "One dev FPKG from clean source commit d8b8680, full overlays (970 matched sources), Release -O2 -DNDEBUG, EIDOS_RELEASE=OFF, clean Aletheia 995615a30f1b1d47109d435a7cb355983ec32e18, and official SDK 12.508.041. The ELF SHA-256 is 6a2c371a3287b3bcaa6b2a582d7ba59a22d68892baa99b1b04e6db86a1a38d17. The 24,707,072-byte FPKG SHA-256 is 3b4cbe02551a96a386839881962f452152c684c8c68c5bd9e178e44cbc4a3c54; 29 pkg_validate checks and verify_fpkg passed. Copied to /home/majorxghost/Documents/eidos-release/EIDOS-PS4-dev-d8b8680.pkg; staged sce_sys/icon0.png is 512x512 RGB.",
+      "commit": "d8b8680",
+      "remaining": "No install, upload, gameplay, or hardware evidence. The user deferred any further package generation until later notice."
     },
     {
       "id": "musical-camera-control-flow",
