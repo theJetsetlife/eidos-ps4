@@ -1,7 +1,7 @@
 # Eidos PS4 — agent handoff
 
-Checkpoint: 2026-11-29, source-trace follow-up `057d9a0` is on
-`origin/release`.
+Checkpoint: 2026-11-29, LP64 battle-event ownership fix and host integration
+regression are on `origin/release` through `fc3889b`.
 The product goal remains open and this is not a playable alpha. Verify the
 release head before future release operations.
 
@@ -9,9 +9,10 @@ release head before future release operations.
 
 - Repository: `https://github.com/theJetsetlife/eidos-ps4`.
 - The source checkout and Aletheia pin are recorded below. The latest
-  authorized milestone was pushed directly to the existing `release` branch:
-  the static overlay hook/import audit (`3c2a63c`), refreshed handoff evidence
-  (`b6925ca`), and traced the optional camera stub failure path (`057d9a0`).
+  milestones pushed directly to the existing `release` branch are the LP64
+  event-state ownership correction (`ab37543`) and its host integration
+  regression (`fc3889b`), after the static overlay audit (`3c2a63c`), handoff
+  refresh (`b6925ca`), and optional camera failure-path trace (`057d9a0`).
   Earlier milestones include New Game slot selection (`83ad4cc`), the native
   UI/script ABI checkpoint (`6d18dfa`), and its Hall of Fame overlay compile
   fix (`6a055a1`). No branch or PR was created.
@@ -62,6 +63,14 @@ release head before future release operations.
   that source worktree, not as a clean-commit provenance artifact. No tests,
   host runtime, hardware, gameplay, visual-parity, sustained-performance, or
   package evidence came from this build.
+- The F1 correction rebuilt both ov093 translation units with Orbis SDK
+  12.508.041 and relinked `/tmp/eidos-native-default-full/eidos_boot.elf`
+  (SHA-256 `d10723da449e6c098a79be90fd4eeefed3ab3d738f34143dd9d88db551e915fa`).
+  `nm -S` shows one native factor list (0x438) and variable stack (0x728);
+  the patch object references those shared objects. The host integration
+  regression in `fc3889b` executes factor dispatch and `MultiplyVar`, and the
+  old private-storage mutant fails to link. This does not validate a natural
+  battle or PS4 runtime behavior.
 - Aletheia is clean at `995615a30f1b1d47109d435a7cb355983ec32e18`.
 - The committed Eidos milestone `d8b8680` links host `eidos_boot` against the
   full overlay graph. Its official Orbis package build used the clean detached

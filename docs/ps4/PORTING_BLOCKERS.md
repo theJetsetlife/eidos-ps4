@@ -1,7 +1,7 @@
 # PS4 porting blockers
 
 Updated 2026-11-29 against `origin/release`
-`3c2a63c3ef8381ba1bbe17d6889c4b70a65bef49`. The save-name, installer,
+`fc3889be076afd8688f159126667313b39c40106`. The save-name, installer,
 vertical-presentation, icon, and one-package milestones are committed. This
 list reflects unresolved product blockers; historical build facts are in
 `ENGINEERING_LOG.md`. Order follows dependencies and observed impact.
@@ -146,9 +146,11 @@ list reflects unresolved product blockers; historical build facts are in
     which terminates when TWL is unavailable; later camera operations also use
     network-idle state rather than pointer ownership. The current PS4 patch
     selects the original no-signal images and guards camera calls and child
-    heap cleanup with explicit view ownership; it now compiles and links in
-    the full Orbis target. This optional path remains runtime-unverified and
-    is not established as generally reachable. The broader 72-name inventory also mixes
+    heap cleanup with explicit view ownership. An LP64 `_Static_assert` now
+    pins the ownership byte to `CtvtCamView.pad2` offset 2, and the patch
+    compiles with the Orbis compiler. This optional path remains
+    runtime-unverified and is not established as generally reachable. The
+    broader 72-name inventory also mixes
     boot-defined symbols, trampolines, compile-time macros and unsupported
     service imports. No successful runtime path is inferred from the full
     link. Details and exact generated report path are in `ENGINEERING_LOG.md`.

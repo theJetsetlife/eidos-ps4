@@ -13,6 +13,7 @@
 #include "../sdk_ioreg.h"
 #include "ctvt_camera.h"
 #include "ctvt_camera_types.h"
+#include <stddef.h>
 #include "comm_tvt_sys.h"
 #include "camera_system.h"
 #include "../arm9/gfl_heap.h"
@@ -70,6 +71,11 @@ extern void GFL_HEAP_DeleteChecked(u32 heapId);
 extern u32 GFL_HEAP_Free(void *block);
 extern int OS_IsRunOnTwl(void);
 extern void *bw_ds_ptr(u32 addr);
+
+#if __SIZEOF_POINTER__ > 4
+_Static_assert(offsetof(CtvtCamView, pad2) == 0x02,
+               "CtvtCamView camera ownership byte offset");
+#endif
 
 static int eidos_ctvt_camera_owned(const CtvtCamView *view)
 {

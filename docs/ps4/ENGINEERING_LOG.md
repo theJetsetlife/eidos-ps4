@@ -3352,3 +3352,14 @@ CTest registers this integration test for 64-bit host builds that include
 overlay 93. This is the first execution evidence for the corrected dispatcher
 and multiply path, but remains a host test: it does not traverse a natural
 field encounter, validate battle outcomes, or establish PS4 runtime behavior.
+
+## 2026-11-29 — Assert the C-Gear camera ownership byte layout
+
+The PS4 no-camera fallback stores its explicit ownership bit in
+`CtvtCamView.pad2[0]`, which is padding before the first native pointer. Added
+an LP64 compile-time assertion that the canonical Aletheia structure places
+`pad2` at offset 2. This prevents future structure edits from silently moving
+the feature-state byte into a live pointer or another member. The camera patch
+compiled with Orbis SDK 12.508.041 against the pinned Aletheia headers. This is
+layout and compile evidence only; C-Gear camera-path reachability and teardown
+remain runtime-unverified.
