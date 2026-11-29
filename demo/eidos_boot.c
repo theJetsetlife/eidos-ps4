@@ -183,7 +183,10 @@ static int g_ps4_video_ready;
 static int g_ps4_video_failure_reported;
 static int g_ps4_audio_failure_reported;
 static int g_ps4_gpu_snapshot_flat;
-static int g_ps4_gpu_native;
+/* Native GNMX is the intended PS4 renderer. Keep the compatibility presenter
+ * available as an explicit diagnostic override while native coverage grows. */
+static int g_ps4_gpu_native = 1;
+static int g_ps4_renderer_selection_explicit;
 static unsigned g_ps4_gpu_native_reported;
 static int g_ps4_gpu_snapshot_reported;
 typedef enum BootPs4NativeState {
@@ -4379,7 +4382,8 @@ static void usage(void)
     fputs("  --rom PATH         import a user-supplied Pokémon Black/White ROM\n"
           "  --data-root PATH   use an existing extracted game data folder\n"
           "  --g3d-snapshot-flat  overlay bounded flat-color game geometry for GNMX diagnostics\n"
-          "  --ps4-native-3d      experimental native 3D and 2D composition (CPU reference retained)\n",
+          "  --ps4-native-3d      select native 3D and 2D composition (default on PS4)\n"
+          "  --ps4-compat-renderer  select the DS compatibility presenter for diagnostics\n",
           stderr);
 #endif
 }
@@ -5497,6 +5501,10 @@ int main(int argc, char **argv)
             g_ps4_gpu_snapshot_flat = 1;
         } else if (strcmp(argv[i], "--ps4-native-3d") == 0) {
             g_ps4_gpu_native = 1;
+            g_ps4_renderer_selection_explicit = 1;
+        } else if (strcmp(argv[i], "--ps4-compat-renderer") == 0) {
+            g_ps4_gpu_native = 0;
+            g_ps4_renderer_selection_explicit = 1;
 #endif
         } else if (strcmp(argv[i], "--screenshot-dir") == 0 && i + 1 < argc) {
             g_shot_dir = argv[++i];
@@ -5545,15 +5553,23 @@ int main(int argc, char **argv)
     }
 
 #if EIDOS_BOOT_PS4
-    /* Retail launches do not normally supply argv. A developer can opt in
-     * locally without rebuilding the package; absence or any other value
-     * keeps the existing renderer. No game or save data is modified. */
-    const char *native_selection = g_ps4_gpu_native ? "command-line" : "default";
-    if (!g_ps4_gpu_native) {
+    /* Native GNMX is the default renderer. A local marker can select the
+     * compatibility presenter without rebuilding; command-line selection
+     * takes precedence. */
+    const char *native_selection = g_ps4_renderer_selection_explicit
+        ? (g_ps4_gpu_native ? "command-line-native" : "command-line-compatibility")
+        : "native-default";
+    if (!g_ps4_renderer_selection_explicit) {
         FILE *flag = fopen("/data/eidos/native-3d.enable", "rb");
         if (flag != NULL) {
-            g_ps4_gpu_native = fgetc(flag) == '1';
-            native_selection = g_ps4_gpu_native ? "native-3d.enable=1" : "native-3d.enable-invalid";
+            const int selection = fgetc(flag);
+            if (selection == '0' || selection == '1') {
+                g_ps4_gpu_native = selection == '1';
+                native_selection = selection == '1'
+                    ? "native-3d.enable=1" : "native-3d.enable=0";
+            } else {
+                native_selection = "native-3d.enable-invalid-default-native";
+            }
             fclose(flag);
         }
     }
@@ -5566,7 +5582,7 @@ int main(int argc, char **argv)
     }
     if (g_ps4_gpu_native) {
         fprintf(stderr,
-                "runtime option: --ps4-native-3d enabled (experimental; supported frames defer CPU raster after successful native submission)\n");
+                "runtime option: native GNMX renderer selected (experimental; unsupported and failed frames retain CPU presentation)\n");
     }
 #endif
     if (g_mod_log != NULL) {

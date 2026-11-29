@@ -1,7 +1,7 @@
 # PS4 porting blockers
 
 Updated 2026-11-29 against `origin/release`
-`e08bb37d4b7801ec32e1698ead5053a77857490b`. The save-name, installer,
+`46d19ad5ffe4ed40f21d53434bbc36ef7f61f80c`. The save-name, installer,
 vertical-presentation, icon, and one-package milestones are committed. This
 list reflects unresolved product blockers; historical build facts are in
 `ENGINEERING_LOG.md`. Order follows dependencies and observed impact.
@@ -16,10 +16,15 @@ list reflects unresolved product blockers; historical build facts are in
    natural field-event handoff. Natural encounter entry, full player-controlled
    battle progression, and return to the field remain unverified. Use source
    and existing evidence before scheduling any integrated runtime run.
-2. **Native 3D/2D production renderer.** Current HEAD has an opt-in
-   experimental game snapshot path and GPU layer composition, with eligible
-   CPU rasterization/main-screen composition deferral and fallback. It is not
-   hardware-validated. An experimental mapped battle backdrop subset records
+2. **Native 3D/2D production renderer.** Current uncommitted source selects
+   the experimental native game snapshot path and GPU layer composition by
+   default, with `--ps4-compat-renderer` retained as a diagnostic override.
+   Eligible frames defer CPU rasterization/main-screen composition. The full
+   all-overlay `eidos_boot.elf` linked with clean pinned Aletheia and SDK
+   12.508.041 (SHA-256
+   `6db48dc7121641b01d71eb8081a25875e6a96f2f66067654f45ce1e2909a518c`), but
+   this is compile/link evidence only, not hardware validation. A mapped
+   battle backdrop subset records
    sky and opaque scene draws, textures/mips, UV animation, camera/billboard/bob
    transforms, fog, sprite depth, sprite fog, stencil-constrained front
    occlusion, and shared-planner leaf depth ordering. Front-only and
@@ -33,16 +38,23 @@ list reflects unresolved product blockers; historical build facts are in
    Complete semantic rendering for world and battle geometry,
    textures, state, depth/transparency, sky/fog, front layers, leaves, both
    screens, and unified composition. Validate native output against CPU
-   reference and original assets before removing fallback.
-3. **Renderer activation and observability.** User-supplied hardware evidence
-   for `af885df` with dirty Aletheia `f15bb66` reported zero `ps4rec3d`/
-   `ps4rec2d`, zero VRAM, software raster peak 239.72 ms, slow-interval
-   average 17.94 ms, main 2D average up to 10.60 ms, and roughly 30 engine
-   frames/s in the slow interval. These do not characterize current pinned
-   HEAD. Confirm actual requested/selected backend, fallback category, GNM
-   allocation/residency, command acceptance, GPU execution duration,
-   synchronization and presentation. Recording counters are not GPU timing;
-   engine frames are not displayed FPS.
+   reference and original assets before removing the temporary compatibility
+   path. The product direction is full native rendering; CPU output remains
+   only for unsupported content, capture, failures, and parity validation
+   during migration.
+3. **Renderer activation and observability.** All seven launches in the
+   supplied 2026-11-29 d8 log selected `requested=GNMX-DS-composite
+   source=default`; the previous binary did not select native mode, so these
+   runs do not test native submission under the new native-default source. The
+   summaries correctly report that binary's selection.
+   GNM accepted display-only submissions, not game rendering. Full-overlay
+   native-default compilation is complete, but hardware validation remains
+   outstanding. Older evidence for
+   `af885df` and dirty Aletheia `f15bb66` reported
+   zero native recording/VRAM, 239.72 ms software-raster peak, and roughly 30
+   engine frames/s in a slow interval. Activate and validate the native-default
+   path, and keep renderer counters separate from GPU execution and displayed
+   FPS.
 4. **Provenance/dependency isolation.** PS4 configuration rejects dirty,
    off-pin or unverifiable Aletheia by default; an explicit development
    override exists. The intended pin is clean
@@ -69,22 +81,28 @@ list reflects unresolved product blockers; historical build facts are in
    software rendering as a significant bottleneck, but there is no current
    pinned-build physical timing. Instrument representative stages and eliminate
    redundant CPU work only after the GPU result and fallback are validated.
-8. **Native storage.** SaveData mount failure `0x809f000f` persists in supplied
-   reports; earlier log reports temporary-file sync `errno 9`. Validate mount
+8. **Native storage.** The supplied d8 hardware log confirms SaveData mount
+   failure `0x809f000f` and fallback to `/data/eidos/saves`. It also confirms
+   successful Black/White installation through that fallback. An earlier log
+   reports temporary-file sync `errno 9`. Validate mount
    contract, descriptor ownership, atomic replacement and durability without
    destructive experiments on primary saves. Historical runs used the
    generic `pokeblack.sav` name for IRAO White; the current working tree
    selects a version-specific slot-1 name from the known SHA in the
-   extraction manifest and copies the legacy file without removing it. Host
-   coverage and executable links pass; versioned save/reload and durability
-   still need isolated hardware evidence.
+   extraction manifest and copies the legacy file without removing it. The
+   d8 console log confirms White migration to `pokewhite.sav` while retaining
+   `pokeblack.sav`; it does not verify save bytes or reload. Versioned
+   save/reload and durability still need isolated hardware evidence.
 9. **ROM import and USB access.** A native controller installer now offers
    Black/White selection, bounded discovery across USB and internal roots,
    rescan/cancel, capacity checks, progress, recovery, and per-version
    transactional extraction. The production scanner passes its host root
    injection tests and the Orbis boot executable links. Physical USB mount
    visibility, controller flow, and installation from a real user ROM remain
-   unverified; the previous hardware report could not access USB mounts.
+   partly demonstrated by the d8 log: the installer browsed `/data/eidos/rom`,
+   verified and extracted both Black and White, and reached success/startup.
+   USB mount visibility and broader controller-flow acceptance remain
+   unverified; the earlier hardware report could not access USB mounts.
 10. **Whole-game acceptance.** Core progression, menus, complete battle formats,
    battle return, save/reload, audio, lifecycle, and campaign coverage are not
    fully validated on PS4. The first-playable acceptance criteria remain unmet.

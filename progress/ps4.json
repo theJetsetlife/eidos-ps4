@@ -63,7 +63,7 @@
       "acceptance": "Compile and index every program currently bound by the PS4 backend",
       "status": "verified-build",
       "commit": "76efb0f",
-      "evidence": "Official SDK builds and embeds 11 PSSL programs, including shared upstream 3D polygon and 2D layer shaders. The optimized game ELF links; the combined native path is experimental and opt-in.",
+      "evidence": "Official SDK builds and embeds 24 PSSL programs, including shared upstream 3D polygon and 2D layer shaders. Full all-overlay eidos_boot.elf linked with native as default using clean pinned Aletheia and SDK 12.508.041 (SHA-256 6db48dc7121641b01d71eb8081a25875e6a96f2f66067654f45ce1e2909a518c). Hardware validation remains outstanding.",
       "remaining": "Validate PSSL output and bindings on hardware; implement missing fog, edge marking, shadows, enhanced backdrops and remaining presentation shaders."
     },
     {
@@ -72,7 +72,7 @@
       "acceptance": "Present native game layers at 1920x1080",
       "status": "partial",
       "commit": "76efb0f",
-      "evidence": "The experimental --ps4-native-3d path records game G3dSnapshot polygons to native GNMX targets and composes the main screen with the upstream 2D layer shader. CPU rasterization and CPU capture remain active; unsupported features fall back to CPU presentation. Host Vulkan GPU 2D and CPU pixels agree across four synthetic scenes; official SDK compilation and ELF linking pass.",
+      "evidence": "The PS4 source records game G3dSnapshot polygons to native GNMX targets and composes the main screen with the upstream 2D layer shader. Current source selects this native path by default. CPU reconstruction remains for unsupported features, capture, failed commands, and validation during migration. Host Vulkan GPU 2D and CPU pixels agree across four synthetic scenes. Full all-overlay Orbis ELF linked (SHA-256 6db48dc7121641b01d71eb8081a25875e6a96f2f66067654f45ce1e2909a518c); physical hardware validation remains outstanding.",
       "remaining": "Validate actual PS4 pixels and command/resource lifetime, support missing 3D effects and remastered presentation, optimize CPU and GPU work, and measure displayed cadence on physical hardware."
     },
     {
@@ -296,7 +296,7 @@
   ],
   "renderer_investigation": {
     "date": "2026-11-28",
-    "question": "What is the smallest production path for native PS4 drawing of G3dSnapshot data while preserving the current CPU fallback and DS composition semantics?",
+    "question": "How do we complete native PS4 drawing of G3dSnapshot data and DS composition, using CPU output only as a migration safety path until native parity is proven?",
     "scope": [
       "engine/g3d/hw3d.h and engine/g3d/hw3d.c snapshot contract",
       "engine/platform/plat_gl3d.c and engine/platform/plat_sdlgpu3d.c feature and fallback behavior",
@@ -309,7 +309,7 @@
       "The PS4 boot path does not create EidosPlatform: boot_render_ps4 calls g2d_hw_render_dsmem and draws the resulting 256x192 DS images through a final GNMX compatibility pass.",
       "The official SDK sample archive includes GNMX vertex-buffer, vertex-shader, depth-target, indexed-draw, and submit examples; the current PS4 backend only binds pixel shaders for fullscreen compatibility passes."
     ],
-    "decision": "Keep the PS4 frame path and CPU rasterizer intact while prototyping a dedicated GNMX snapshot adapter. Do not advertise snapshot features as GPU-supported or enable raster skipping until feature coverage and fallback boundaries are proven.",
+    "decision": "Make the GNMX snapshot renderer the PS4 default and retain CPU reconstruction for unsupported content, capture, submission failures, and parity validation during the migration. Remove the compatibility presenter only after native feature, pixel, ownership, synchronization, and failure-path equivalence is established.",
     "implemented_slice": "Added checked triangle/quad-fan conversion from G3dSnapshot clip-space fixed-point vertices and RGB bytes into a linear float vertex stream in engine/platform/ps4/snapshot_vertices_ps4.c. The helper rejects malformed indices/counts and insufficient capacity before writing. It is compiled into the PS4 platform target and covered by a host CTest regression. Added two official PSSL shader sources for the converted flat-color vertex format, registered offline compilation and embedding, and added shader-blob accessors. They are prototypes and are not yet bound to GNMX. Added GNMX vertex shader parsing/relocation, fetch shader and input-offset setup, interleaved vertex-buffer binding, and a flat triangle-list scanout draw. The standalone minimal diagnostic now exercises it; the game path remains unchanged.",
     "validation": "Strict host C99 test passes; CMake configured the full 427-unit boot and 976-source overlay graph and built test_ps4_snapshot_vertices (1/1 passed); official Orbis clang compiled the new helper with -Wall -Wextra -Werror. Official PSSL compiler generated 404-byte VS and 312-byte PS; an isolated seven-program manifest verified source/binary hashes and sizes; Orbis C++ compiled shader_blobs_ps4.cpp with generated headers. Official CMake built eidos_platform_ps4 and linked eidos_ps4_minimal.elf with all seven PSSL programs. ELF SHA-256 ab2199325c28b3d77532d9daf25ab9218aa6b440d2b7e39a33bba80aad4a45d7. Seven manifest source/binary hashes and sizes match. No hardware capture.",
     "missing_evidence": [
@@ -317,8 +317,8 @@
       "Game boot path connection to actual G3dSnapshot frames.",
       "Texture/material/depth/blend semantics, explicit capability classifier, and CPU fallback behavior for partially supported frames."
     ],
-    "next_experiment": "After a physical capture confirms the diagnostic pipeline, connect a bounded set of real snapshot primitives behind an explicit diagnostic switch, and compare their raster output against the CPU renderer before enabling any GPU feature flags.",
+    "next_experiment": "Use an authorized hardware run with native renderer telemetry and captures to check actual supported-frame submission, fallback reasons, resource lifetime, and pixels against the CPU reference. Continue adding shared native feature semantics before reducing compatibility coverage.",
     "effort_budget": "One bounded implementation checkpoint; stop after the isolated target build and conversion evidence, or record the exact SDK/API blocker and next discriminating check.",
-    "stopping_condition": "Do not enable g3d_hw_skip_raster or claim production renderer coverage without physical image evidence, semantic differential checks, feature classification, and a whole-frame fallback for unsupported content."
+    "stopping_condition": "Do not claim production renderer acceptance or remove the remaining compatibility/CPU safety paths until physical image evidence, semantic differential checks, feature classification, resource ownership, synchronization, and whole-frame recovery for unsupported content are established."
   }
 }

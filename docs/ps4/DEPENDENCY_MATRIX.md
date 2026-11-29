@@ -6,8 +6,8 @@
 | DS SDK replacement | Eidos `sdk/` | Retain and extend behind PS4 guards |
 | Overlay linkage | Generated static overlay tables/trampolines | Retain; no ARM execution |
 | DS address space | Eidos virtual memory and address translation | Retain; never map arbitrary physical addresses |
-| 2D engine | Portable C compositor plus experimental PS4 GNMX layer composition | CPU remains reference/fallback; eligible main-screen CPU compose can be deferred only on the opt-in native path; secondary screen remains CPU-composed; physical output is unverified |
-| 3D engine | Portable C software pipeline plus experimental PS4 snapshot-to-GNMX path | CPU raster fallback/reconstruction remains; backdrop snapshots are rejected; production world/battle renderer and hardware correctness remain open |
+| 2D engine | Portable C compositor plus PS4 GNMX layer composition | Current source selects GNMX by default; eligible main-screen composition can be deferred; secondary screen remains CPU-composed. Compatibility presentation is a temporary diagnostic and migration path; physical output is unverified |
+| 3D engine | Portable C reference rasterizer plus PS4 GNMX snapshot renderer | Current source selects GNMX by default for supported snapshots; CPU reconstruction remains for unsupported features, capture, failures, and parity validation. Full world/battle semantics and hardware correctness remain open |
 | Audio synthesis | Portable C SDAT sequencer/mixer and frame-clocked ARM7 sound backend | Retain; the PS4 path now sends its 32768 Hz PCM through a 48 kHz resampler and bounded AudioOut worker; target validation pending |
 | Frame timing | Portable frame layer plus host pacer | Retain simulation clock; replace presentation pacer |
 | SDL3 | Desktop/Switch/Vita platform layer | Disable on PS4 |
@@ -23,13 +23,16 @@
 | Saves/settings | Portable serialization plus host paths | Save serialization is retained on a separate 8 MiB per-user SaveData mount; settings and user-facing storage UI still need Orbis providers |
 | Python generators | Host Python | Retain as host-only build tools |
 
-At the 2026-11-28 `release` checkpoint, the experimental native rendering
-path is opt-in and has not been validated on hardware. GPU recording counters
-do not establish GPU execution or displayed performance. The user-reported
-hardware run used dirty/off-pin Aletheia and is not evidence for the clean
-dependency pin; see `AGENT_HANDOFF.md` and `ENGINEERING_LOG.md`. Keep LP64
-native object correctness, resource ownership, and the 2D/3D renderer in the
-same integration analysis.
+The user-supplied 2026-11-29 hardware log for Eidos `d8b8680` and clean pinned
+Aletheia selects `GNMX-DS-composite source=default` in every launch; the
+older binary did not select native mode, so the log does not test game rendering
+under the current native-default source. Display-only GNM submissions are not
+game-rendering validation. GPU recording
+counters do not establish GPU execution or displayed
+performance. Older runs used dirty/off-pin Aletheia and do not characterize
+the clean dependency pin; see `AGENT_HANDOFF.md` and `ENGINEERING_LOG.md`. Keep
+LP64 native object correctness, resource ownership, and the 2D/3D renderer in
+the same integration analysis.
 
 ## Native boundaries already present
 

@@ -4,10 +4,11 @@
 
 The paragraphs below describe the compatibility architecture and design intent;
 they are not a claim that production rendering is complete. At release
-`e5497b592d7583f563d63f0a64f8b50e9fde0bc9`, an opt-in experimental path can
+`e5497b592d7583f563d63f0a64f8b50e9fde0bc9`, an experimental path can
 record supported game 3D snapshots and compose them through the upstream GPU
 2D layer shader. Eligible frames can defer CPU 3D rasterization and main-screen
-2D composition, retaining CPU reconstruction/reference output for fallback;
+2D composition, retaining CPU reconstruction during migration for unsupported
+frames, capture, failed commands, and parity validation;
 valid scene-less battle backdrops also defer and render their sky-color clear
 on the native path, with matching CPU reconstruction;
 the secondary screen still uses CPU composition. The per-frame CPU-skip state
@@ -18,11 +19,22 @@ textures/mips, UV animation, camera/billboard/bob transforms, fog, sprite
 depth/fog, stencil-constrained front occlusion, and shared-planner leaf depth
 ordering. Leaf depth is compile-only and unverified on hardware.
 
-This is not evidence of physical GPU activation or correctness. The latest
-user-provided hardware profile, from a different Eidos revision and dirty
-Aletheia dependency, reported zero native recording counters and zero VRAM.
-No current pinned-build hardware result is available. Keep software output and
-fallback until native pixels and resource behavior are validated. Measure
+The current PS4 source selects this path by default and offers
+`--ps4-compat-renderer` as an explicit diagnostic override. This source change
+compiled in the boot unit and linked with the full all-overlay graph using the
+clean pin and official SDK 12.508.041. ELF SHA-256 is
+`6db48dc7121641b01d71eb8081a25875e6a96f2f66067654f45ce1e2909a518c`. It has
+not been run on hardware. The
+d8 log described below predates it. This is not evidence of physical GPU
+activation or correctness.
+The latest user-supplied hardware log for clean Eidos `d8b8680` and clean
+pinned Aletheia `995615a` selects `GNMX-DS-composite source=default` in all
+seven launches, and GNM submissions were display-only. It does not validate
+the current source selection.
+Keep CPU reconstruction for unsupported content, capture, command failures,
+and parity validation during the migration. The long-term target is native
+rendering; remove compatibility presentation only after native pixel coverage,
+resource ownership, synchronization, and failure handling match. Measure
 requested and selected paths, categorized fallbacks, resource allocation and
 residency, accepted submissions, GPU execution, synchronization, and actual
 presentation separately. CPU raster/composition time reduction alone does not

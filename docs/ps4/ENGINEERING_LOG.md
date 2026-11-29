@@ -1,5 +1,119 @@
 # PS4 engineering log
 
+## 2026-11-29 — Make native GNMX the PS4 renderer default
+
+In response to the product direction that compatibility rendering is a
+transition path, changed PS4 renderer selection so native GNMX 3D/2D is the
+default. Added `--ps4-compat-renderer` as an explicit compatibility diagnostic
+override; `--ps4-native-3d` explicitly selects native mode. The existing
+`/data/eidos/native-3d.enable` marker accepts `0` or `1` when no command-line
+selection is given, and its current first byte wins. Startup reports the
+selected mode and source.
+
+This selection change does not broaden native feature support or prove image
+parity. Active mapped backdrops and unsupported snapshot features continue
+through the CPU renderer; display capture and failed native record/composite
+paths reconstruct CPU output before compatibility presentation. CPU output is
+retained temporarily for these exceptions and validation while native coverage
+expands, with the long-term direction to remove the compatibility presenter
+once equivalent native output and resource/synchronization behavior are
+established. The changed PS4 boot translation unit compiled with the official
+Orbis compiler, and the configured game ELF linked against clean pinned
+Aletheia. That cache covers seven overlays only and the Eidos tree is dirty;
+this is not the full-overlay release build. It has not been run on hardware;
+no package was generated, and additional package generation remains deferred.
+
+The supplied d8 hardware log predates this selection change and explicitly
+selected `GNMX-DS-composite source=default`. Its renderer-disabled summaries
+are therefore not a test of the new native default.
+
+The full official Orbis build used `EIDOS_OVERLAYS=ALL`, 970 matched overlay
+sources across 180 overlays, EIDOS_BOOT enabled, clean pinned Aletheia
+`995615a30f1b1d47109d435a7cb355983ec32e18`, and SDK 12.508.041. The resulting
+`eidos_boot.elf` is 25,207,628 bytes, SHA-256
+`6db48dc7121641b01d71eb8081a25875e6a96f2f66067654f45ce1e2909a518c`.
+This establishes object compilation and full executable link only. Existing
+typedef-redefinition and other warnings remain; no tests or runtime were run,
+and no hardware behavior is established.
+
+The full build exposed inconsistent recovered K&R signatures in
+`src/game/ov010/symbol_map.c`: `SYMBOL_MAP_GetNeighborCellId` called the
+two-argument `SYMBOL_MAP_FindGridIndex` with four arguments, while its own
+four-argument definition had only a three-argument call site. The unused
+parameter and excess arguments were corrected in the generated LP64 consumer
+through `tools/dsaddr.py`, not by editing disposable generated output or the
+clean Aletheia/32-bit sources. Regenerated code compiled, and the full target
+relinked. This correction does not audit unrelated compiler warnings.
+
+The user supplied `/home/majorxghost/Downloads/FULLYTPLAY.mp4` as an emulator
+playthrough reference for campaign flow and original screens. It is
+2,876,990,144 bytes, 47,730.381 seconds, 640x360 H.264 at 30 fps, SHA-256
+`589a40b197bc5830b783aaa68653b5988bace1c915b874e44a4e581ccc0b3489`. Sparse
+samples include the intro, early/late battles, party screens, and overworld
+scenes. There are no chapter markers, and the sampled last frame is an
+overworld interior, so the samples do not independently establish credits or
+completion. It is a game reference, not Eidos execution evidence. The video
+was not copied into the repository.
+
+The user also supplied a 13-hour full-playthrough video as a possible campaign
+reference: <https://www.youtube.com/watch?v=seFqHJQzm-Y>. Its public title and
+game version could not be retrieved in this session, so it has not yet been
+mapped to Black/White campaign checkpoints. Video duration alone is not Eidos
+campaign acceptance evidence.
+
+## 2026-11-29 — Supplied d8 PS4 installer and runtime log
+
+Read the user-supplied mounted log at
+`/run/user/1000/gvfs/ftp:host=10.0.0.9,port=2121/data/eidos/EIDOS_LOG.txt`
+without opening a new network connection. It is 65,650 bytes, timestamped
+2026-11-29 03:24:30 -0800, SHA-256
+`c6026d2932db2f613e285610857e568c65c5f1e90dea378ac02ecf8cb45edc9f`.
+Seven concatenated launches report clean Eidos `d8b8680c7af113e90376c9d775bba76ebcfbf4c5`,
+clean Aletheia `995615a30f1b1d47109d435a7cb355983ec32e18`, and Orbis SDK
+12.508.041. This is valid hardware evidence for that build and dependency,
+not for later source changes.
+
+The controller installer browsed `/data/eidos/rom`, fully verified and
+extracted Black to `/data/eidos/game-data/extract`, and White to
+`/data/eidos/game-data/extract-IRAO`; both reached installer `success` and
+`game-startup`. On a subsequent White launch Eidos logged that it copied the
+legacy slot-1 save to `pokewhite.sav` while keeping `pokeblack.sav`. This
+confirms those install flows and the filename-routing/copy decision on the
+console. It does not verify save contents, raw 512 KiB format, save writes,
+reload, durability, or round-trip compatibility. `cartridge IRAO` was laid
+out with the English Black code and White map (1,573 rows), as expected for
+the shared game code and version-specific resources.
+
+SaveData mount returned `0x809f000f` in each launch and the application used
+`/data/eidos/saves` file storage. The installer was exercised successfully
+through that fallback; the SaveData mount issue and durable-save acceptance
+remain open. A first installer-only launch explicitly exited status 0 with a
+VideoOut shutdown warning `0x80290009`.
+
+Every runtime summary reports `PS4 native renderer: disabled`; at 600-frame
+intervals `submitted=0` and `disabled` equals the frame count. GNM accepted
+display-only submissions, which are not game renderer submissions. Measured
+wall intervals vary by scene/run: the White log reports 19.96, 16.66, and
+16.66 ms/frame over successive 600-frame intervals in one run, and 19.97,
+20.28, and 21.41 ms/frame in another; Black intervals include 16.65, 22.03,
+and 16.74 ms/frame. These short intervals do not establish sustained 60 FPS.
+Reported ~0.34 ms GPU execution is for the submitted display-only workload,
+not native game rendering. The White run was backgrounded after frame 2,400;
+other gameplay logs end without an explicit orderly exit. No battle, complete
+gameplay, visual-parity, native-renderer, or sustained-performance acceptance
+is demonstrated. Do not infer a crash from the truncated run tails.
+
+Renderer selection in the d8 binary is explicit in all seven launch headers:
+`requested=GNMX-DS-composite source=default`. The provenance list includes
+`--ps4-native-3d` and `/data/eidos/native-3d.enable` as available options; it
+does not mean either was selected. Source confirms both are opt-ins, and the
+marker must contain `1` as its first byte. Therefore this log does not show a
+failed native submission or current renderer regression: native mode was not
+requested. Keep this experimental mode opt-in until feature coverage and
+fallback are validated. The existing frame path defers CPU raster only for
+supported snapshots without mapped backdrops; capture and native recording or
+composition failures reconstruct CPU output before compatibility presentation.
+
 ## 2026-11-29 — Black/White install, save, and vertical presentation milestone
 
 The user asked for simultaneous Black and White installs, a native PS4 import
@@ -2893,3 +3007,38 @@ access, or gameplay test was performed. Physical USB import, game selection,
 the vertical presentation, White save/reload, and save durability remain
 unverified. Further package generation is deferred until the user gives
 notice.
+# Native renderer default and emulator campaign reference (2026-11-29)
+
+Changed the PS4 boot selection so native GNMX 3D/2D is the default. The old
+compatibility presenter remains available only through the diagnostic
+`--ps4-compat-renderer` option. CPU reconstruction remains as exception and
+validation coverage while native handling is completed. This is a source
+selection change, not proof that native frames render correctly on a console.
+
+The official Orbis build was configured for all overlays, with EIDOS_BOOT on,
+clean pinned Aletheia `995615a30f1b1d47109d435a7cb355983ec32e18`, and Sony SDK
+12.508.041. The full `eidos_boot` target completed, including 970 matched
+overlay sources across 180 overlays and the boot closure. The resulting ELF is
+25,207,628 bytes, SHA-256
+`6db48dc7121641b01d71eb8081a25875e6a96f2f66067654f45ce1e2909a518c`.
+Compiler warnings remain, including typedef redefinitions in reconstructed
+sources. This is full executable compile/link evidence only; no automated test,
+runtime, hardware, visual, gameplay, or packaging claim follows from it.
+
+The build exposed mismatched recovered K&R call signatures in
+`src/game/ov010/symbol_map.c`: `SYMBOL_MAP_GetNeighborCellId` called the
+two-argument `SYMBOL_MAP_FindGridIndex` with four arguments, and its own
+four-argument definition had a three-argument caller. The unused parameter and
+extra call arguments were normalized only in the LP64 generated consumer via
+`tools/dsaddr.py`; clean Aletheia and 32-bit sources were not edited. The
+regenerated consumer compiled with unrelated typedef warnings.
+
+The supplied `/home/majorxghost/Downloads/FULLYTPLAY.mp4` is the user's
+emulator-playthrough reference, not Eidos runtime evidence. It is 2,876,990,144
+bytes, 47,730.381 seconds, 640x360 H.264 at 30 fps, SHA-256
+`589a40b197bc5830b783aaa68653b5988bace1c915b874e44a4e581ccc0b3489`. Sparse
+sampled frames show the intro, early and late battles, party screens, and
+overworld scenes. There are no chapter markers; the sampled last frame shows
+an overworld interior, so these samples do not independently verify credits or
+completion. Use it to compare campaign flow and expected screens only. No video
+was copied into the repository.

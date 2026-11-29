@@ -2303,6 +2303,34 @@ def native_lp64_pointer_arrays(source: str, path: str) -> str:
     return source
 
 
+def native_symbol_map_calls(source: str, path: str) -> str:
+    """Match recovered symbol-map declarations to their actual consumers.
+
+    The ARM source has K&R declarations that leave the signatures unspecified;
+    one recovered helper also carries an unused fourth parameter, while its
+    only caller supplies three. Another call passes four values to a two-
+    argument grid lookup. Normalize only the LP64 generated copy so compiler
+    diagnostics expose real signature disagreements elsewhere in the closure.
+    """
+    if not path.replace("\\", "/").endswith("/src/game/ov010/symbol_map.c"):
+        return source
+    source = _need(source, "u8 SYMBOL_MAP_FindGridIndex();",
+                   "u8 SYMBOL_MAP_FindGridIndex(u8 *grid, int id);")
+    source = _need(source, "int SYMBOL_MAP_GetNeighborCellId();",
+                   "int SYMBOL_MAP_GetNeighborCellId(u8 *grid, int cellId, unsigned dir);")
+    source = _need(
+        source,
+        "int SYMBOL_MAP_GetNeighborCellId(grid, cellId, dir, extra)\n"
+        "u8 *grid;\nint cellId;\nunsigned dir;\nint extra;",
+        "int SYMBOL_MAP_GetNeighborCellId(grid, cellId, dir)\n"
+        "u8 *grid;\nint cellId;\nunsigned dir;")
+    source = _need(
+        source,
+        "SYMBOL_MAP_FindGridIndex((u8 *)grid, cellId, dir, extra)",
+        "SYMBOL_MAP_FindGridIndex((u8 *)grid, cellId)")
+    return source
+
+
 def native_particle_callback_view(source: str, path: str,
                                   pointer_width: int) -> str:
     """Keep the DS Obj3D callback contract at the native particle boundary.
@@ -3013,6 +3041,7 @@ def main(argv=None) -> int:
     source = native_musical_camera_target(source, src_path)
     if a.pointer_width and a.pointer_width > 4:
         source = native_lp64_pointer_arrays(source, src_path)
+        source = native_symbol_map_calls(source, src_path)
     source = native_wordwin_thumb_row(source, src_path)
     source = native_wifi_report_modes(source, src_path)
     source = native_itemmenu_control_domains(source, src_path)

@@ -60,9 +60,21 @@ playable alpha. The blocker-evidence correction in this handoff was pushed to
 - Host `eidos_platform` rebuilt after event-trace changes. It links with three
   pre-existing `-Wformat-truncation` warnings in `ui_script_step`; no warning
   is from the trace code. The PS4 boot target does not compile `engine/ui/ui.c`.
-- No current-revision hardware run, installation, or gameplay run. Do not claim
-  GPU activation, pixel correctness, save durability, frame rate, or hardware
-  readiness from these builds or the package validation.
+- The user supplied a mounted hardware log dated 2026-11-29 for clean Eidos
+  `d8b8680c7af113e90376c9d775bba76ebcfbf4c5`, clean pinned Aletheia
+  `995615a30f1b1d47109d435a7cb355983ec32e18`, and SDK 12.508.041. It confirms
+  on-console Black and White ROM verification/extraction and White legacy save
+  filename migration to `pokewhite.sav` while retaining `pokeblack.sav`.
+  SaveData still failed with `0x809f000f`, using `/data/eidos/saves`. Every
+  launch in that old binary explicitly selected
+  `requested=GNMX-DS-composite source=default`; the current uncommitted source
+  now selects native by default, so those runs do not test the new selection.
+  GNM work was display-only. Short frame intervals ranged roughly
+  16.65–22.03 ms and do not establish sustained 60 FPS. The log does not
+  establish save contents, writes/reload/durability, battle, visual parity,
+  gameplay acceptance, native rendering, or sustained performance. Its run
+  tails are incomplete/backgrounded and do not prove a crash. Full identity,
+  hash, and run details are in `ENGINEERING_LOG.md`.
 
 ## Recent implementation
 
@@ -93,6 +105,21 @@ playable alpha. The blocker-evidence correction in this handoff was pushed to
 - Both-screen presentation now defaults to a centered vertical top-over-
   bottom stack: 720x540 per screen, preserving each screen's 4:3 aspect in
   1920x1080 output. Touchpad cycling to single-screen modes remains available.
+- Current uncommitted source makes native GNMX rendering the default PS4
+  selection and adds `--ps4-compat-renderer` for explicit compatibility
+  diagnostics. The previous d8 hardware log predates this change and selected
+  the old default compatibility path. The changed boot unit compiled with the
+  official Orbis compiler. The full all-overlay `eidos_boot.elf` then linked
+  with clean pinned Aletheia and SDK 12.508.041; SHA-256
+  `6db48dc7121641b01d71eb8081a25875e6a96f2f66067654f45ce1e2909a518c`.
+  This is compile/link evidence only; it has not been run on hardware. Native
+  coverage, secondary-screen composition, visual
+  parity, and performance remain unverified; compatibility output remains a
+  temporary safety path for capture, unsupported frames, failures, and parity
+  validation, with eventual removal contingent on equivalent native behavior.
+- User supplied `/home/majorxghost/Downloads/FULLYTPLAY.mp4` as an emulator
+  campaign/visual reference. Sparse samples and evidence limits are recorded
+  in `ENGINEERING_LOG.md`; it is not Eidos runtime evidence.
 - The one authorized FPKG was built from the clean committed source and copied
   to `/home/majorxghost/Documents/eidos-release/EIDOS-PS4-dev-d8b8680.pkg`.
   Further package generation is deferred until the user gives notice. Do not
@@ -131,11 +158,12 @@ are not proven complete.
   defect was found there. The reported natural battle stall is unresolved.
   `EIDOS_EVENT_LOG` and `EIDOS_BATTLE_PROC_TRACE` can expose host event/proc
   state; they are not compiled into the PS4 boot target.
-- **Hardware evidence:** supplied results are from Eidos `af885df` with dirty,
-  off-pin Aletheia `f15bb66`. They report starter graphics/secondary-screen
-  defects, slow intro/selection, zero native recording/VRAM counters, and a
-  prior battle-init failure. Do not attribute those results to current pinned
-  source. No current hardware evidence establishes readiness.
+- **Hardware evidence:** the supplied d8 log is the latest clean-pin hardware
+  evidence. Its renderer remained disabled, and it does not demonstrate
+  gameplay acceptance. Older results from Eidos `af885df` with dirty, off-pin
+  Aletheia `f15bb66` report starter graphics/secondary-screen defects, slow
+  intro/selection, zero native recording/VRAM counters, and a prior
+  battle-init failure. Do not attribute those older results to the clean pin.
 - **Storage:** supplied logs show SaveData `0x809f000f` (`BROKEN` per SDK
   header) and older `fsync` `errno 9`. Existing file-storage fallback and
   `sceLibcGetFD` fix are in source. Do not delete/recreate user SaveData; exact
