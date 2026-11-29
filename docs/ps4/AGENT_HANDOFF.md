@@ -1,6 +1,6 @@
 # Eidos PS4 — agent handoff
 
-Checkpoint: 2026-11-29, hook-audit milestone `3c2a63c` is on
+Checkpoint: 2026-11-29, hook-audit follow-up `b6925ca` is on
 `origin/release`.
 The product goal remains open and this is not a playable alpha. Verify the
 release head before future release operations.
@@ -10,10 +10,10 @@ release head before future release operations.
 - Repository: `https://github.com/theJetsetlife/eidos-ps4`.
 - The source checkout and Aletheia pin are recorded below. The latest
   authorized milestone was pushed directly to the existing `release` branch:
-  the static overlay hook/import audit (`3c2a63c`). Earlier milestones include
-  New Game slot selection (`83ad4cc`), the native UI/script ABI checkpoint
-  (`6d18dfa`), and its Hall of Fame overlay compile fix (`6a055a1`). No branch
-  or PR was created.
+  the static overlay hook/import audit (`3c2a63c`) and refreshed handoff
+  evidence (`b6925ca`). Earlier milestones include New Game slot selection
+  (`83ad4cc`), the native UI/script ABI checkpoint (`6d18dfa`), and its Hall
+  of Fame overlay compile fix (`6a055a1`). No branch or PR was created.
 - Active checkout: `/home/majorxghost/eidos-ps4`, local branch
   `port/ps4-orbis-sdk1250`; the tracked tree is clean. The working tree
   contains the committed save, installer, icon integration, and
@@ -141,6 +141,16 @@ release head before future release operations.
   flows remain runtime-unverified. See the 2026-11-29 hook-audit entry in
   `ENGINEERING_LOG.md`. No code change or runtime check was made for that
   audit.
+- Follow-up source inspection at the clean Aletheia pin traced the camera/DSP
+  concern to overlay 172's C-Gear video-chat camera view. The PS4 reset image
+  leaves SCFG clear, so `OS_IsRunOnTwl()` is false; if the local-camera branch
+  is entered, `CTVT_CAMERA_Create` calls `OS_Terminate`. The no-signal branch
+  is selected using network-idle state, while later camera operations and
+  teardown use that state rather than camera-pointer ownership. A safe fallback
+  must preserve child-heap and buffer ownership; simply returning null from
+  camera creation would leave invalid calls or mismatched cleanup. This
+  optional path was not run and has no implementation change. Natural battle
+  lifecycle remains the highest-priority gameplay investigation.
 - Current save fix: game identity is resolved from the known ROM
   SHA recorded in the extraction manifest and checked against `header.bin`;
   slot 1 selects `pokeblack.sav` or `pokewhite.sav`. A White run may copy the

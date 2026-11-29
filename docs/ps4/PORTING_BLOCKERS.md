@@ -119,9 +119,14 @@ list reflects unresolved product blockers; historical build facts are in
     replacements correspond to implementations already in `src/game`; seven
     current-tree title-settings/multiplayer-settings patches are intentionally
     skipped in the `no_platform_ui` configuration. The generated panic stubs
-    are for TWL camera/DSP, AES/JPEG and wireless NWM services; source call
-    sites were identified, but their PS4 gates and user-facing behavior have
-    not been validated at runtime. The broader 72-name inventory also mixes
+    are for TWL camera/DSP, AES/JPEG and wireless NWM services. Static
+    inspection confirms `OS_IsRunOnTwl()` reads SCFG from the reset-cleared PS4
+    DS register image and no initializer sets it. In overlay 172's C-Gear
+    video chat, the local-camera branch can still call `CTVT_CAMERA_Create`,
+    which terminates when TWL is unavailable; later camera operations also use
+    network-idle state rather than pointer ownership. A safe no-signal fallback
+    must account for child-heap and buffer cleanup. This optional path is
+    unrun and not established as generally reachable. The broader 72-name inventory also mixes
     boot-defined symbols, trampolines, compile-time macros and unsupported
     service imports. No successful runtime path is inferred from the full
     link. Details and exact generated report path are in `ENGINEERING_LOG.md`.

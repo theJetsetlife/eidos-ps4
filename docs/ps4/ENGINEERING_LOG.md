@@ -3196,3 +3196,28 @@ No source, generated output, test, build, package, or hardware state changed
 for this audit. Next, trace each external-service call through its owner and
 feature gate; prioritize any reachable startup, field-event, battle, save, or
 ordinary menu call before labeling the import optional.
+
+
+## 2026-11-29 — Trace the remaining TWL camera stubs
+
+At clean Aletheia `995615a30f1b1d47109d435a7cb355983ec32e18`, traced the
+panic-stub owners into `ov172/camera_system.c` and `ov172/ctvt_camera.c`. The
+PS4 register reset clears the DS I/O image, and no source initializer writes
+SCFG; `OS_IsRunOnTwl()` therefore reports false on the inspected path. In the
+C-Gear video-chat view, `CTVT_CAMVIEW_Create` chooses local-camera setup when
+`COMM_TVT_SYS_IsNetIdle() == 1`, creates child heap `0x6e`, and calls
+`CTVT_CAMERA_Create`. That function assigns error 7 on non-TWL systems and
+calls `OS_Terminate`, so a reached local-camera branch is fatal on PS4.
+
+The existing no-signal branch loads placeholder pictures from the parent heap.
+However, update, shutter requests, capture stop, and deletion later choose
+camera operations or camera-heap cleanup by querying network-idle state again,
+not by checking whether a camera exists. Therefore changing camera creation to
+return null alone would introduce null calls and incorrect cleanup. A proper
+fallback needs one consistent camera-ownership condition across creation,
+frame callbacks, shutter/update paths and teardown, while releasing the child
+heap and all camera buffers exactly once. The overlay is an optional network
+video-chat feature, and neither its reachability nor runtime behavior was
+verified. No code, generated source, build, test, package or hardware state
+changed. This finding does not explain the natural battle lifecycle blocker;
+resume the field-event investigation there.
