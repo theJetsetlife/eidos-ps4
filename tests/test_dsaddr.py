@@ -220,6 +220,36 @@ class NativeTypes(unittest.TestCase):
         self.assertNotIn("e = gBagItemEffectTable", native)
         self.assertNotIn("e->effectFunc", native)
         self.assertEqual(native.count("bw_ds_code_word((const void *)gBagItemEffectTable"), 2)
+        # Execute the generated effect loop. Only the last of the 23 wire
+        # rows matches the item, so a native-stride lookup misses the effect.
+        effect_call = native.index("if (result && ((__typeof__(gBagItemEffectTable")
+        start = native.rindex("  for (i = 0; i < 23; i++)", 0, effect_call)
+        end = native.index("\n  }", start) + len("\n  }")
+        loop = native[start:end]
+        program = r'''
+#include <stdint.h>
+typedef unsigned char u8;
+typedef int (*Effect)(void *, void *, int, int, int);
+typedef struct { uint16_t itemId; u8 useMode, matchExactId; Effect effectFunc; } Entry;
+static u8 rows[23 * 8];
+#define gBagItemEffectTable ((const Entry *)(const void *)rows)
+static unsigned bw_ds_wire_u16(const u8 *p) { return p[0] | ((unsigned)p[1] << 8); }
+static int calls;
+static int effect(void *f, void *m, int item, int result, int arg) {
+    calls++;
+    return item == 17 && result == 3 && arg == 4;
+}
+static Effect bw_ds_code_word(const void *base, unsigned word) {
+    return base == rows && word == 45 ? effect : (Effect)0;
+}
+static int BTL_CALC_GetItemParam(int item, int param) { return param == 0x1234 ? 3 : 0; }
+int main(void) {
+    unsigned i, mark = 0;
+    int itemId = 17, result, itemArg = 4;
+    void *flow = 0, *mon = 0;
+    rows[22 * 8] = 0x34; rows[22 * 8 + 1] = 0x12;
+''' + loop + '\nreturn !(mark == 1 && calls == 1);\n}'
+        self._check_native_contract([(program, 0)])
 
     def test_native_nns_matrix_reset_and_affine_read_share_storage(self):
         _, render = self._native_source("nns_g2d_renderer.c")
