@@ -1449,6 +1449,30 @@ static void gpu_pal(G2dGpuFrame *f, u32 row, const G2dPalette *pal)
     }
 }
 
+static void gpu_obj_pixel(u8 *dst, const Engine *e, u32 pixel, int obj_window)
+{
+    const u8 flags = (u8)((e->obj_semi[pixel] ? 1u : 0u) |
+                          (obj_window ? 2u : 0u));
+
+    if (e->obj_index[pixel] != 0 && e->obj_src[pixel] == OBJ_SRC_DIRECT) {
+        const u8 *rgb = e->obj_rgb + (size_t)pixel * 3u;
+        const u32 r = ((u32)rgb[0] * 31u + 127u) / 255u;
+        const u32 g = ((u32)rgb[1] * 31u + 127u) / 255u;
+        const u32 b = ((u32)rgb[2] * 31u + 127u) / 255u;
+        const u16 color = (u16)(r | (g << 5) | (b << 10));
+
+        dst[0] = (u8)color;
+        dst[1] = (u8)(color >> 8);
+        dst[2] = e->obj_prio[pixel];
+        dst[3] = (u8)(G2D_GPU_OBJ_DIRECT_COLOR | flags);
+    } else {
+        dst[0] = e->obj_index[pixel];
+        dst[1] = e->obj_prio[pixel];
+        dst[2] = e->obj_src[pixel];
+        dst[3] = flags;
+    }
+}
+
 /* What compose_px reads, copied out of the engine (the pooled buffers go
  * back after the compose). */
 static void gpu_fill(Engine *e, const G2dWindows *windows, const G2dBlend *blend)
@@ -1458,8 +1482,8 @@ static void gpu_fill(Engine *e, const G2dWindows *windows, const G2dBlend *blend
     int main_on_top = (bw_rd16(e->hw->io + REG_POWCNT1) & 0x8000u) != 0;
 
     f->valid = 0;
-    if (e->scale != 1u || e->obj_rgb != NULL) {
-        return;     /* (bitmap OBJs: the CPU composes the screen) */
+    if (e->scale != 1u || (e->unsup & G2D_HW_UNSUP_BITMAP_OBJ) != 0) {
+        return;     /* non-DS scale and blended bitmap OBJs stay on the CPU */
     }
     if (f->bgv_cap < need) {
         free(f->bgv);
@@ -1547,17 +1571,11 @@ static void gpu_fill(Engine *e, const G2dWindows *windows, const G2dBlend *blend
 
         if (f->obj_on && win != NULL) {
             for (i = 0; i < SCREEN_PX; i++, o += 4) {
-                o[0] = e->obj_index[i];
-                o[1] = e->obj_prio[i];
-                o[2] = e->obj_src[i];
-                o[3] = (u8)((e->obj_semi[i] ? 1u : 0u) | (win[i] ? 2u : 0u));
+                gpu_obj_pixel(o, e, i, win[i] != 0);
             }
         } else if (f->obj_on) {
             for (i = 0; i < SCREEN_PX; i++, o += 4) {
-                o[0] = e->obj_index[i];
-                o[1] = e->obj_prio[i];
-                o[2] = e->obj_src[i];
-                o[3] = (u8)(e->obj_semi[i] ? 1u : 0u);
+                gpu_obj_pixel(o, e, i, 0);
             }
         } else if (win != NULL) {
             for (i = 0; i < SCREEN_PX; i++, o += 4) {
@@ -1675,7 +1693,7 @@ static int compose_graphics(Engine *e, const u8 *rgba3d, u8 *rgba, u8 *out6)
          * not also composed on the GPU while phase 4 is on */
         /* (bitmap OBJs too: the shader reads OBJ colours through the
          * palettes only, so their screen is the CPU's) */
-        int cpu_too = g_gpu_hold || e->need6 || e->obj_rgb != NULL
+        int cpu_too = g_gpu_hold || e->need6
                       || (e->main && rgba3d != NULL
                           && ((e->layer3d.enabled && !g_gpu_main3d) || g_zero_out != NULL));
 

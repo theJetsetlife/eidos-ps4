@@ -119,6 +119,38 @@ static int compare(EidosGpu *gpu, const char *label, int main_screen)
     return failed;
 }
 
+static int compare_direct_bitmap_obj(EidosGpu *gpu)
+{
+    int failed = 0;
+    const G2dGpuFrame *frame;
+    const unsigned pixel = 48u * W + 64u;
+    unsigned x, y;
+
+    setup();
+    reg32(0x04000000u, 0x10000u | 0x1000u | 0x20u);
+    reg32(0x04001000u, 0x11000u);
+    for (y = 0; y < 64u; ++y) {
+        for (x = 0; x < 64u; ++x) {
+            const unsigned bank = ((x >> 3) + (y >> 3)) % 3u;
+            const uint16_t color = (uint16_t)(0x8000u |
+                (bank == 0 ? 0x001fu : bank == 1 ? 0x03e0u : 0x7c00u));
+            vram16(0x06400000u + (y * 256u + x) * 2u, color);
+        }
+    }
+    bw_wr16(oam, (uint16_t)(0x0c00u | 48u));
+    bw_wr16(oam + 2, (uint16_t)(0xc000u | 64u));
+    bw_wr16(oam + 4, 0xf000u); /* opaque 64x64 direct-colour bitmap OBJ */
+    failed |= compare(gpu, "opaque direct-colour bitmap OBJ", 0);
+    frame = g2d_gpu_frame(0);
+    if (frame == NULL || !frame->valid ||
+        (frame->obj[pixel * 4u + 3u] & G2D_GPU_OBJ_DIRECT_COLOR) == 0 ||
+        frame->obj[pixel * 4u] != 0x1fu || frame->obj[pixel * 4u + 1u] != 0) {
+        fprintf(stderr, "opaque direct-colour OBJ was not exported as BGR555\n");
+        failed = 1;
+    }
+    return failed;
+}
+
 int main(void)
 {
     SDL_Window *window;
@@ -194,6 +226,7 @@ int main(void)
             failed = 1;
         }
     }
+    failed |= compare_direct_bitmap_obj(gpu);
     reg16(0x04000304u, 0); /* main engine moves to bottom */
     failed |= compare(gpu, "main screen swap", 1);
     g2d_gpu_export(0); g2d_gpu_main_3d(0);

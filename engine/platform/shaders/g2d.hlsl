@@ -233,9 +233,20 @@ void walk(int x, int y, int allowed, uint4 o)
 {
     n = 0;
     for (int prio = 0; prio < 4 && n < 2; prio++) {
-        if ((allowed & 0x10) != 0 && u(OBJ_ON) != 0 && o.r != 0u && int(o.g) == prio) {
-            int row = o.b == 0u ? 1 : 1 + int(o.b);
-            push(palc(row, int(o.r)), 0x10, false, 0, (o.a & 1u) != 0u);
+        bool direct = (o.a & 128u) != 0u;
+        int obj_priority = direct ? int(o.b) : int(o.g);
+        if ((allowed & 0x10) != 0 && u(OBJ_ON) != 0 &&
+            (direct || o.r != 0u) && obj_priority == prio) {
+            if (direct) {
+                int color = int(o.r) | (int(o.g) << 8);
+                push(int3(to8(color & 31), to8((color >> 5) & 31),
+                          to8((color >> 10) & 31)),
+                     0x10, false, 0, (o.a & 1u) != 0u);
+            } else {
+                int row = o.b == 0u ? 1 : 1 + int(o.b);
+                push(palc(row, int(o.r)), 0x10, false, 0,
+                     (o.a & 1u) != 0u);
+            }
         }
         for (int bgi = 0; bgi < 8 && n < 2; bgi++) {
             if (bgi < 4 && (allowed & (1 << bgi)) == 0) continue;

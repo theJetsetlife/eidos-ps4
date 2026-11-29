@@ -1082,18 +1082,23 @@ static void test_double_display_objs(void)
         }
     }
     BW_CHECK_EQ("bitmap display renders with GPU export", render(NULL), 0);
-    BW_CHECK_EQ("bitmap sub screen clears previous export", g2d_gpu_frame(1)->valid, 0);
+    BW_CHECK_EQ("opaque bitmap OBJ frame exports", g2d_gpu_frame(1)->valid, 1);
     BW_CHECK_EQ("captured bitmap on bottom", memcmp(g_bottom, expected, sizeof expected), 0);
     BW_CHECK_EQ("isolated bitmap OBJs render", g2d_hw_objs_dsmem(1, isolated), 0);
     BW_CHECK_EQ("isolated bitmap colours", memcmp(isolated, expected, sizeof expected), 0);
 
     io16(0x04000304u, 0); /* sub on top */
-    g2d_gpu_skip_cpu(1);
+    g2d_gpu_skip_cpu(0);
     BW_CHECK_EQ("swapped adaptive display renders",
                 g2d_hw_render_dsmem_adaptive(1, NULL, g_top, g_bottom, g_flags, NULL), 0);
     BW_CHECK_EQ("captured bitmap on top", memcmp(g_top, expected, sizeof expected), 0);
-    BW_CHECK_EQ("bitmap sub screen uses CPU", g2d_gpu_cpu_skipped(1), 0);
-    BW_CHECK_EQ("ordinary main screen still exports", g2d_gpu_cpu_skipped(0), 1);
+    BW_CHECK_EQ("opaque bitmap OBJ has CPU reference while requested",
+                g2d_gpu_cpu_skipped(1), 0);
+    g2d_gpu_skip_cpu(1);
+    BW_CHECK_EQ("swapped bitmap OBJ frame can skip CPU composition",
+                g2d_hw_render_dsmem_adaptive(1, NULL, g_top, g_bottom, g_flags, NULL), 0);
+    BW_CHECK_EQ("opaque bitmap OBJ skips CPU composition", g2d_gpu_cpu_skipped(1), 1);
+    BW_CHECK_EQ("ordinary main screen still skips CPU composition", g2d_gpu_cpu_skipped(0), 1);
     io32(0x04001000u, 0x10000u); /* game disables OBJs on the next frame */
     BW_CHECK_EQ("next ordinary frame renders",
                 g2d_hw_render_dsmem_adaptive(1, NULL, g_top, g_bottom, g_flags, NULL), 0);

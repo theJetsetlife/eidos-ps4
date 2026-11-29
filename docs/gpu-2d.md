@@ -62,7 +62,9 @@ Stays on the CPU (it is cheap and it is the reference):
   text BG through an extended palette, mosaic (`build_raster`,
   `apply_mosaic`).
 - The OBJ line buffer: one OBJ pixel per screen position, with its priority,
-  palette source, semi-transparency and the OBJ window mask.
+  palette source, semi-transparency and the OBJ window mask. Opaque direct-
+  colour bitmap OBJ pixels carry their BGR555 value in that same four-byte
+  record; blended bitmap OBJs remain on the CPU fallback.
 - The whole CPU compositor, as the fallback and as the reference the GPU
   output is checked against.
 
@@ -93,7 +95,7 @@ the first one with its layer inputs.
 | Text BGs (4) | uniforms: enabled, priority, scroll, size, map and tile offsets, colour depth |
 | Affine BGs (2) | uniforms: map and tile offsets, size, matrix, reference point, wrap |
 | Rasters (4) | RGBA8 textures, priority and BG number as uniforms |
-| OBJ line buffer | RGBA8UI texture 256 x 192: index, priority and source, semi, window |
+| OBJ line buffer | RGBA8UI texture 256 x 192: indexed record, or packed BGR555, priority, flags |
 | 3D layer | RGBA8 texture, its scroll |
 | Windows, colour effects, backdrop, master brightness | uniforms |
 

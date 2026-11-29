@@ -16,6 +16,10 @@
 
 #include "g2d.h"
 
+/* G2dGpuFrame.obj pixel flag: bytes 0..1 carry packed BGR555, byte 2
+ * carries priority, and byte 3 carries flags for a direct-colour bitmap OBJ. */
+#define G2D_GPU_OBJ_DIRECT_COLOR 0x80u
+
 typedef struct G2dGpuText {
     int enabled;
     u32 priority;
@@ -58,7 +62,8 @@ typedef struct G2dGpuFrame {
     G2dGpuRaster raster[4];
     int obj_on;
     u8 *obj;                      /* 256 x 192 x 4: index, priority, source,
-                                     bit 0 semi + bit 1 OBJ window          */
+                                     bit 0 semi + bit 1 OBJ window; direct
+                                     pixels use BGR555, priority, flags      */
     int l3_on;
     u32 l3_priority, l3_bg_index;
     s32 l3_hofs;
