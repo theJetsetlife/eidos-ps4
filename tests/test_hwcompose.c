@@ -1277,6 +1277,116 @@ static int load_pose(int engine, const G2dRig *rig, u32 obj_vram)
     return (int)slot;
 }
 
+/* Run the original PSEL starter character and palette assets through the
+ * same DS OAM/VRAM reader as the game, then compare against the parsed-asset
+ * compositor. The 64x64 cells are a renderer fixture; this does not emulate
+ * PSEL's process or its selected-mon affine transition. */
+static int test_starter_resource_render(void)
+{
+    static u8 asset[W * H * 4];
+    static u8 indices[3][64u * 64u];
+    BwArcFile arc;
+    G2dNcgr character[3] = {{0}};
+    G2dPalette palette[3] = {{0}};
+    G2dPose pose[3] = {{0}};
+    G2dObjEntry objects[3] = {{0}};
+    G2dFrameDesc desc = {0};
+    u8 character_data[3][8192];
+    u8 data[8192];
+    unsigned slot;
+    int failures_before = bw_failures;
+    int result = 1;
+
+    if (bw_arc_open(&arc, "a/2/0/5") != 0) {
+        printf("  FAIL open original starter resource archive\n");
+        return 1;
+    }
+    for (slot = 0; slot < 3; ++slot) {
+        long size = bw_arc_read_member(&arc, 12u + slot,
+                                       character_data[slot], sizeof character_data[slot]);
+        unsigned tx, ty;
+
+        if (size <= 0 || g2d_ncgr_parse(&character[slot], character_data[slot],
+                                        (u32)size) != 0 ||
+            character[slot].pixel_fmt != G2D_NCGR_FMT_4BPP ||
+            character[slot].char_format != 0) {
+            printf("  FAIL parse starter character resource %u\n", slot);
+            goto done;
+        }
+        size = bw_arc_read_member(&arc, 2u * slot + (slot == 0 ? 0u : 1u),
+                                  data, sizeof data);
+        if (size <= 0 || g2d_palette_append_nclr(&palette[slot], data,
+                                                 (u32)size) != 0 ||
+            palette[slot].count < 16u) {
+            printf("  FAIL parse starter palette resource %u\n", slot);
+            goto done;
+        }
+        pose[slot].width = pose[slot].height = 64u;
+        pose[slot].indices = indices[slot];
+        for (ty = 0; ty < 8u; ++ty) {
+            for (tx = 0; tx < 8u; ++tx) {
+                u8 block[64];
+                unsigned y;
+                g2d_ncgr_block(&character[slot], ty * 8u + tx, block);
+                for (y = 0; y < 8u; ++y) {
+                    memcpy(indices[slot] + (ty * 8u + y) * 64u + tx * 8u,
+                           block + y * 8u, 8u);
+                }
+            }
+        }
+        objects[slot].pose = &pose[slot];
+        objects[slot].pal = &palette[slot];
+        objects[slot].x = 32 + (s32)slot * 64;
+        objects[slot].y = 64;
+    }
+
+    desc.objs = objects;
+    desc.n_objs = 3;
+    desc.backdrop_pal = &palette[0];
+    g2d_frame_compose_desc(&desc, W, H, asset);
+
+    reset();
+    for (slot = 0; slot < 3; ++slot) {
+        unsigned tile;
+        for (tile = 0; tile < 64u; ++tile) {
+            u8 block[64], packed[32];
+            unsigned p;
+            g2d_ncgr_block(&character[slot], tile, block);
+            for (p = 0; p < 32u; ++p) {
+                packed[p] = (u8)(block[p * 2u] | (block[p * 2u + 1u] << 4));
+            }
+            vram_put(0x06400000u + (slot * 64u + tile) * 32u,
+                     packed, sizeof packed);
+        }
+        for (tile = 0; tile < 16u; ++tile) {
+            pal_set(0, 1, slot * 16u + tile,
+                    to555(palette[slot].colors[tile]));
+        }
+        oam_set(0, slot, (u16)(64u),
+                (u16)(32u + slot * 64u + (3u << 14)),
+                (u16)(slot * 64u | (slot << 12)));
+    }
+    pal_set(0, 0, 0, to555(palette[0].colors[0]));
+    io32(0x04000000u, 0x10000u | 0x1000u | 0x10u);
+    if (render(NULL) != 0) {
+        printf("  FAIL render original starter resource fixture\n");
+        goto done;
+    }
+    BW_CHECK_EQ("starter NCGR/NCLR OAM output matches asset compositor",
+                cmp_screens("PSEL starter resources", g_top, asset), 0);
+    BW_CHECK_EQ("starter resource fixture has visible pixels",
+                non_flat(g_top) > 1000u, 1);
+    result = bw_failures == failures_before ? 0 : 1;
+
+done:
+    for (slot = 0; slot < 3; ++slot) {
+        g2d_ncgr_free(&character[slot]);
+        g2d_palette_free(&palette[slot]);
+    }
+    bw_arc_close(&arc);
+    return result;
+}
+
 static int test_against_assets(void)
 {
     static u8 asset[W * H * 4];
@@ -1301,6 +1411,8 @@ static int test_against_assets(void)
         return 77;
     }
     BW_REQUIRE("archive tree is a directory", bw_plat_path_kind(archives) == BW_PATH_DIR);
+    BW_CHECK_EQ("original starter resources traverse the shared renderer",
+                test_starter_resource_render(), 0);
     BW_REQUIRE("title archive opens", bw_arc_open(&title_arc, "titledemo.narc") == 0);
     memset(&nscr, 0, sizeof(nscr));
     memset(&ncgr, 0, sizeof(ncgr));
