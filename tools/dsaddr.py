@@ -1927,6 +1927,72 @@ def native_nns_renderer_views(source: str, path: str, pointer_width: int) -> str
     if not pointer_width or pointer_width <= 4:
         return source
     path = path.replace("\\", "/")
+
+    # Each file exclusively owns its live singleton pointer. The DS slots
+    # are four bytes wide and abut unrelated globals, so even a NULL native
+    # pointer store into the old binding would overwrite the next slot.
+    for filename, ctype, name in (
+        ("nns_g2d_renderer_core.c", "NNSG2dRndCoreInstance", "sRndCoreInstance"),
+        ("clact.c", "struct ClactSys", "g_ClactSystem"),
+    ):
+        if path.endswith("/src/game/arm9/" + filename):
+            declaration = f"{ctype} *{name};"
+            source = _need(source, "extern " + declaration,
+                           f"#undef {name}\nstatic {declaration}")
+            break
+
+    if path.endswith(("/src/game/arm9/nns_g2d_renderer.c",
+                      "/src/game/arm9/nns_g2d_renderer_mtx_cache.c")):
+        # The DS renderer uses interior symbols for members of one BSS
+        # object. On LP64 the live renderer pointer widens, moving the matrix
+        # stacks. Bind every view to its native member so reset, transform,
+        # and affine-cache code operate on the same storage.
+        owner = path.endswith("/nns_g2d_renderer.c")
+        multicell = ("typedef struct MCRenderState {\n"
+                     "    u16 currentCellAnimIdx;\n"
+                     "    u16 pad16_;\n"
+                     "    void *cellAnimMtxCacheTbl[256];\n"
+                     "    BOOL bDrawMC;\n"
+                     "} MCRenderState;")
+        ownership = (
+            "\n#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4\n"
+            "#undef g_02147B88\n"
+            "#undef g_02147B88_head\n"
+            "#undef g_02147B98\n"
+            "#undef g_02147C18\n"
+            "#undef g_02147D18\n"
+            "#undef g_02148018\n"
+            "#undef g_02148718\n"
+            + ("struct RendererBss bw_nns_renderer_state;\n"
+               "MCRenderState bw_nns_multicell_state;\n"
+               if owner else
+               "extern struct RendererBss bw_nns_renderer_state;\n"
+               "extern MCRenderState bw_nns_multicell_state;\n") +
+            "#define g_02147B88 bw_nns_renderer_state\n"
+            "#define g_02147B88_head bw_nns_renderer_state\n"
+            "#define g_02147B98 bw_nns_renderer_state.fxZStack_\n"
+            "#define g_02147C18 bw_nns_renderer_state.mtxStateStack_\n"
+            "#define g_02147D18 bw_nns_renderer_state.mtxStack_\n"
+            "#define g_02148018 bw_nns_renderer_state.mtxStackFor2DHW_\n"
+            "#define g_02148718 bw_nns_multicell_state\n"
+            "#endif")
+        source = _need(source, multicell, multicell + ownership)
+        declarations = (
+            "extern struct RendererBss g_02147B88;\n",
+            "extern fx32 g_02147B98[];\n",
+            "extern MtxFx32 g_02147D18[];\n",
+            "extern MtxFx32 g_02148018[];\n",
+        )
+        declarations += (
+            "extern struct RendererBssHead g_02147B88_head;\n",
+            "extern MCMMtxState g_02147C18[];\n",
+            "extern MCRenderState g_02148718;\n",
+        ) if owner else ("extern MCMMtxState g_02147C18[32];\n",)
+        for declaration in declarations:
+            source = _need(source, declaration, "")
+        if owner:
+            source = _need(source, "MIi_CpuClearFast(0, g_02147C18, 0x100);",
+                           "MIi_CpuClearFast(0, g_02147C18, sizeof(g_02147C18));")
     if path.endswith("/src/game/arm9/nns_g2d_renderer_mtx_cache.c"):
         for value in (0, 1):
             source = _need(source, "pDrawState->cullResult = %d;" % value,

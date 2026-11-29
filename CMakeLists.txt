@@ -1883,6 +1883,8 @@ add_executable(test_ncgr_blocks ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ncgr_bloc
 target_include_directories(test_ncgr_blocks PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_link_libraries(test_ncgr_blocks PRIVATE eidos)
 add_test(NAME test_ncgr_blocks COMMAND test_ncgr_blocks)
+add_test(NAME test_starter_resources COMMAND test_ncgr_blocks "${BW_DATA_ROOT_ABS}" --starter)
+set_tests_properties(test_starter_resources PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(test_g2d ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_g2d.c)
 target_include_directories(test_g2d PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)

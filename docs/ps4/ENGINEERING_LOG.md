@@ -2267,3 +2267,49 @@ execution accepted clean `995615a` and rejected the dirty local `f15bb66`.
 The official Orbis ELF linked with the timestamp APIs. Startup now logs the
 requested renderer and activation source, including invalid flag content.
 No hardware execution or package was produced for this batch.
+
+### LP64 renderer state ownership
+
+The starter rectangle traced to zero affine coefficients already present in
+the matrix cache. Clang reports `RendererBss.mtxStack_` and
+`mtxStackFor2DHW_` at `0x190` and `0x490` on ARM EABI, and `0x194` and
+`0x494` on x86-64. Reset used the DS interior symbols while subsequent
+transforms and cache reads used native members. Both generated renderer
+units now share a native BSS object and bind their interior aliases to its
+members. The pointer-bearing multicell cache table has native storage, too.
+The adjacent affine cache records contain fixed-width values and retain
+their existing layout. The matched ARM source and asset formats are unchanged.
+
+The focused regression links source-derived reset and affine-read functions
+in separate translation units. It checks identity coefficients, stack-slot
+isolation, and depth reset, then restores the split matrix view and verifies
+that the same assertion detects it. It runs with UBSan on Linux and requires
+no game boot or ROM. This covers the shared state boundary. Direct menu
+asset coverage and validation of both screens remain open.
+
+The same graphics batch found native pointer stores at the four-byte DS
+slots for `g_ClactSystem` (`0x02146A74`) and `sRndCoreInstance`
+(`0x02148B48`). The next addresses are the text printer and 3D global state,
+respectively. Host object references identify one owning translation unit
+for each pointer. Both owners now use typed static storage. A regression
+models the adjacent DS word and verifies that clearing the native singleton
+leaves it intact. The test also detects the old binding for both owners.
+
+Other pointers in the same DS global range include the text printer, fade,
+double-3D capture, and DMA channels. Audit their publishers and users
+together, including reset behavior and direct DS-address consumers.
+
+The original English Black overlay table and archive 205 (`a/2/0/5`)
+explain the dark unselected starters. `PSEL_SetUnitVisible` targets the
+full-color palette for the selected slot and the dark palette for the other
+slots. Palette pairs 0/1, 2/3, and 4/5 peak at RGB555 channel sums of 93/12
+when ignoring transparent index zero. The `test_starter_resources` CTest
+loads the original archive and uses the engine's NCGR and NCLR decoders for
+all three starter tile sets and their palette pairs. It passed 34 checks
+each on English Black and English White extractions. The test explicitly
+skips when extracted data is absent. No game replay is required.
+
+The optimized host executable and the official Orbis ELF linked against
+clean Aletheia `995615a30f`. Host object symbols confirm the sprite singleton
+stores and matrix-cache references use the intended native storage. Hardware
+behavior and the secondary-screen rendering issue remain unverified.

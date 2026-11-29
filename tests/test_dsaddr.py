@@ -188,21 +188,102 @@ class NativeTypes(unittest.TestCase):
 
     def _check_native_contract(self, variants):
         with tempfile.TemporaryDirectory(prefix="eidos-nns-contract-") as tmp:
-            source_file = os.path.join(tmp, "contract.c")
             binary_file = os.path.join(tmp, "contract")
             for program, expected in variants:
-                with open(source_file, "w", encoding="utf-8") as stream:
-                    stream.write(program)
+                sources = (program,) if isinstance(program, str) else program
+                source_files = []
+                for index, source in enumerate(sources):
+                    source_file = os.path.join(tmp, f"contract_{index}.c")
+                    with open(source_file, "w", encoding="utf-8") as stream:
+                        stream.write(source)
+                    source_files.append(source_file)
                 sanitizers = (["-fsanitize=undefined", "-fno-sanitize-recover=all"]
                               if sys.platform.startswith("linux") else [])
                 subprocess.run([CFG.cc or "cc", "-std=c99", "-O2", "-Wall", "-Wextra",
                                 "-Werror", "-Wno-unused-variable", "-Wno-unused-parameter",
                                 "-Wno-sign-compare", *sanitizers,
                                 "-I" + os.path.join(CFG.aletheia_root, "src"),
-                                source_file, "-o", binary_file], check=True)
+                                *source_files, "-o", binary_file], check=True)
                 result = subprocess.run([binary_file], check=False)
                 self.assertEqual(result.returncode, expected,
                                  "native renderer contract returned %d" % result.returncode)
+
+    def test_native_nns_matrix_reset_and_affine_read_share_storage(self):
+        _, render = self._native_source("nns_g2d_renderer.c")
+        _, cache = self._native_source("nns_g2d_renderer_mtx_cache.c")
+
+        def declarations(source):
+            patterns = (r"^struct RendererBss \{.*?^\};",
+                        r"^struct RendererData \{.*?^\};",
+                        r"^typedef struct MCRenderState \{.*?^#endif")
+            return ('#include "game/arm9/nns_g2d_renderer_types.h"\n' +
+                    "\n".join(self._extract(source, pattern) for pattern in patterns) + "\n")
+
+        reader = declarations(cache) + r'''
+static struct RendererData g_020A81F8;
+''' + "\n".join(self._extract(cache, pattern) for pattern in (
+            r"^void NNSi_G2dRendererResetMtxSlot\(void\)\n\{.*?^\}",
+            r"^static inline const MtxFx32 \*NNSi_G2dGetCurrentMtxFor2DHW\(void\)\n\{.*?^\}",
+            r"^static inline void NNSi_G2dGetMtxRS\([^\n]+\)\n\{.*?^\}",
+        )) + r'''
+void read_affine(MtxFx22 *result) {
+    NNSi_G2dGetMtxRS(NNSi_G2dGetCurrentMtxFor2DHW(), result);
+}
+'''
+        owner = declarations(render) + r'''
+void NNSi_G2dRendererResetMtxSlot(void);
+void read_affine(MtxFx22 *result);
+int main(void) {
+    struct RendererBss *state = &bw_nns_renderer_state;
+    MtxFx22 affine;
+    state->stackPos_ = 7;
+    state->fxZStack_[7] = 9;
+    state->fxZStack_[6] = 11;
+    NNSi_G2dRendererResetMtxSlot();
+    read_affine(&affine);
+    if (affine._00 != 0x1000 || affine._11 != 0x1000 || affine._01 || affine._10)
+        return 1;
+    if (state->mtxStack_[7]._00 != 0x1000 || state->mtxStack_[7]._11 != 0x1000 ||
+        state->mtxStack_[6]._00 || state->fxZStack_[7] || state->fxZStack_[6] != 11)
+        return 2;
+    return 0;
+}
+'''
+        # Reintroduce the old split view in the reset writer. The affine
+        # reader must detect it even though both translation units compile.
+        alias = "#define g_02148018 bw_nns_renderer_state.mtxStackFor2DHW_"
+        self.assertIn(alias, reader)
+        split_view = reader.replace(alias, "static MtxFx32 g_02148018[32];")
+        self._check_native_contract([((owner, reader), 0), ((owner, split_view), 1)])
+
+    def test_native_sprite_singletons_do_not_overwrite_adjacent_ds_slots(self):
+        for filename, ctype, name in (
+            ("nns_g2d_renderer_core.c", "NNSG2dRndCoreInstance", "sRndCoreInstance"),
+            ("clact.c", "struct ClactSys", "g_ClactSystem"),
+        ):
+            with self.subTest(name=name):
+                _, native = self._native_source(filename)
+                declaration = self._extract(
+                    native, rf"^#undef {name}\nstatic {re.escape(ctype)} \*{name};")
+                prologue = f'''
+#include <string.h>
+#include "game/arm9/nns_g2d_renderer_types.h"
+union {{ {ctype} *pointer; unsigned char bytes[sizeof(void *)]; }} ds_slot;
+#define {name} (ds_slot.pointer)
+'''
+                # Clearing the native pointer used to write zero across the
+                # neighboring four-byte global as well as the DS slot.
+                main = f'''
+int main(void) {{
+    const unsigned char neighbor[] = {{0x12, 0x34, 0x56, 0x78}};
+    memcpy(ds_slot.bytes + 4, neighbor, sizeof(neighbor));
+    {name} = 0;
+    return memcmp(ds_slot.bytes + 4, neighbor, sizeof(neighbor)) != 0;
+}}
+'''
+                self._check_native_contract([
+                    (prologue + declaration + "\n" + main, 0), (prologue + main, 1),
+                ])
 
     def test_native_nns_callbacks_preserve_core_and_change_current_oam(self):
         original, native = self._native_source("nns_g2d_renderer.c")
