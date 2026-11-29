@@ -1,8 +1,8 @@
 # Eidos PS4 — agent handoff
 
-Checkpoint: 2026-11-29, LP64 battle-event ownership fix, host integration
-regression, and camera ownership layout assertion are on `origin/release`
-through `bf04053`.
+Checkpoint: 2026-11-29, natural battle investigation notes and a missing
+optional game import declaration are saved on `origin/release`; the UI-kit
+form-aware Hall of Fame sprite helpers remain a host link blocker.
 The product goal remains open and this is not a playable alpha. Verify the
 release head before future release operations.
 

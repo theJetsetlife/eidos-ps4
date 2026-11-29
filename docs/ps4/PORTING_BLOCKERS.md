@@ -1,7 +1,6 @@
 # PS4 porting blockers
 
-Updated 2026-11-29 against `origin/release`
-`bf04053887f6eb5938f6b4090b942fc107184cdb`. The save-name, installer,
+Updated 2026-11-29 against the current release checkpoint. The save-name, installer,
 vertical-presentation, icon, and one-package milestones are committed. This
 list reflects unresolved product blockers; historical build facts are in
 `ENGINEERING_LOG.md`. Order follows dependencies and observed impact.
@@ -126,6 +125,11 @@ list reflects unresolved product blockers; historical build facts are in
 10. **Whole-game acceptance.** Core progression, menus, complete battle formats,
    battle return, save/reload, audio, lifecycle, and campaign coverage are not
    fully validated on PS4. The first-playable acceptance criteria remain unmet.
+    A fresh all-overlay host build compiled the game closure but failed at
+    executable link because Hall of Fame rendering references the declared but
+    unimplemented `ui_mon_front_form_draw_at` and `ui_mon_front_form_size` UI
+    helpers. Implement these in the shared sprite asset path before using this
+    executable for the isolated natural-battle checkpoint.
 11. **Performance and delivery.** No current physical evidence proves sustained
     60 FPS or native-detail 1080p. One dev FPKG from clean source commit
     `d8b8680` has been built, passed 29 `pkg_validate` checks and

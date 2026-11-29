@@ -1,5 +1,30 @@
 # PS4 engineering log
 
+## 2026-11-29 — Save the natural battle investigation checkpoint
+
+The supplied `/home/majorxghost/Downloads/EMULATORPLAY.mp4` is the same
+reference recording already cataloged below (SHA-256
+`589a40b197bc5830b783aaa68653b5988bace1c915b874e44a4e581ccc0b3489`). It is
+campaign and screen reference only, not Eidos runtime evidence.
+
+Prepared an isolated host profile from the preserved Black gameplay checkpoint
+and identified matching extracted Black data under `/tmp`; the console save,
+ROM and extracted data remain untouched. Configuring the current tree with all
+overlays produced 180 overlays and 979 matched translation units. The host
+build first exposed a missing weak declaration for the canonical game import
+`u32 POKE_TOOL_IsBoxShiny(struct BoxPokemon *)`; added its weak declaration to
+the UI menu consumer. Rebuilding compiled the full overlay set, then the
+executable link stopped on two unresolved UI-kit calls:
+`ui_mon_front_form_draw_at` and `ui_mon_front_form_size`. They are declared in
+`kit.h` and used by Hall of Fame rendering, but no implementation exists in
+the current asset layer. No substitute was added: form-aware front sprites
+need the shared asset implementation. No Eidos run from the checkpoint was
+made, so natural field-to-battle progression remains unverified.
+
+The declaration correction and this investigation note are checkpointed in
+the release branch. The four existing untracked user artifacts were left
+untouched.
+
 ## 2026-11-29 — Relink the full PS4 overlay target after the menu checkpoint
 
 The first full Orbis build stopped while compiling the maintained

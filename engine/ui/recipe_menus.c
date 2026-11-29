@@ -110,6 +110,7 @@ extern void  *GAME_DATA_GetMyParty(const void *gd) MN_WEAK;
 extern u32    POKEPARTY_GetCount(const void *party) MN_WEAK;
 extern void  *POKEPARTY_GetMember(void *party, u32 pos) MN_WEAK;
 extern u32    POKE_TOOL_GetPartyValue(void *pp, u32 param, u32 arg) MN_WEAK;
+extern u32    POKE_TOOL_IsBoxShiny(void *box) MN_WEAK;
 extern u8     APP_TASKMENU_GetCursorPos(const void *menu) MN_WEAK;
 extern s16    CLACT_GetActorSurfacePosAxis(const void *actor, u32 space, u32 axis) MN_WEAK;
 extern void   STRBUF_ToChars(void *strbuf, u16 *out, u32 max) MN_WEAK;
