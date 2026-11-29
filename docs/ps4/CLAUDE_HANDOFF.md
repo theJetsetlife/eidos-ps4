@@ -113,7 +113,8 @@ diagnostic flat triangle is not production rendering. At this checkpoint:
   `--ps4-native-3d` or `/data/eidos/native-3d.enable` containing byte `1`.
 - Supported-frame CPU 3D rasterization can be deferred and reconstructed from
   snapshot data as fallback. Unsupported snapshot features, mapped battle
-  backdrops, capture, and failure cases retain/use CPU output. Valid
+  backdrop features outside the experimental subset, capture, and failure
+  cases retain/use CPU output. Valid
   scene-less battle backdrops use a sky-color clear and have matching CPU
   reconstruction if native submission falls back.
 - The main-screen CPU 2D composition can be deferred for eligible native
@@ -122,11 +123,13 @@ diagnostic flat triangle is not production rendering. At this checkpoint:
 - These are experimental integrations, not proof of GPU pixels, complete
   renderer fidelity, reliable activation on hardware, or lower displayed frame
   time. No physical validation of these specific changes is recorded here.
-- Battle backdrop snapshots with a real `BmapScene` remain rejected by native
-  preflight (`snapshot->backdrop.scene != NULL`); mapped textures, fog, sprite
-  depth/cover, translucency, and front passes are not implemented. Scene-less
-  sky-color backdrops are supported. There is no complete native battle-map
-  renderer.
+- A new experimental path records sky plus opaque mapped `BmapScene` draws,
+  including tiled texture mip chains, UV animation, camera/billboard/bob
+  transforms, fog, and the shared backdrop camera transform. Native preflight
+  still rejects front-only maps, leaves, and translucent draws. Correct GPU
+  pixels, texture sampling, visual parity, and performance have not been
+  validated. Scene-less sky-color backdrops remain supported. There is no
+  complete native battle-map renderer.
 - Production shader coverage, secondary-screen path, resource correctness,
   and true native-detail 1080p rendering remain incomplete.
 
@@ -193,14 +196,14 @@ The story event source calls `GAME_EVENT_CallProc` for overlay 93 at battle
 task state 3. `GAME_EVENT_CallProcSeq` calls `GAMESYSTEM_CallProc` and waits
 for the proc to finish. This source inspection does not establish which state
 the reported story run reached. The next battle task is to trace that real
-handoff with existing evidence or an isolated host path. Separately, keep
-working on native battle map rendering; keep the mapped-scene rejection guard
-until the full `BmapScene` semantics are implemented.
+handoff with existing evidence or an isolated host path. Separately, continue
+native battle map rendering; every mapped-scene feature outside the current
+experimental opaque subset must retain CPU fallback.
 
-Current native preflight in `engine/platform/ps4/video_ps4.cpp` rejects a
-snapshot with non-null `backdrop.scene`; native snapshot conversion in
-`engine/platform/ps4/snapshot_vertices_ps4.c` does not implement the full
-`BmapScene` contract. Desktop reference paths are around `bd_draw` in
+Current native preflight in `engine/platform/ps4/video_ps4.cpp` accepts a
+bounded subset of mapped scenes and rejects unsupported features. Native
+snapshot conversion in `engine/platform/ps4/snapshot_vertices_ps4.c` does not
+implement the full `BmapScene` contract. Desktop reference paths are around `bd_draw` in
 `engine/platform/plat_sdlgpu3d.c` and `backdrop_matrix`/draw code in
 `engine/platform/plat_gl3d.c`. Shared battle types are in
 `engine/world/bmap.h`; the desktop backdrop shader is

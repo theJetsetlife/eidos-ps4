@@ -94,6 +94,10 @@ int eidos_ps4_video_prepare_game_frame(EidosPs4Video *video,
     const struct G3dSnapshot *snapshot, uint32_t width, uint32_t height,
     EidosPs4TextureUploadStats *stats);
 
+/* True when the PS4 recorder implements every feature used by this
+ * snapshot's backdrop. Unsupported mapped-scene passes must retain CPU output. */
+int eidos_ps4_video_backdrop_supported(const struct G3dSnapshot *snapshot);
+
 /* Experimental offscreen polygon recorder. Rejects unsupported snapshot
  * effects/backdrops; callers must fall back. Records into the current
  * context without submitting or presenting. A compositor must consume the

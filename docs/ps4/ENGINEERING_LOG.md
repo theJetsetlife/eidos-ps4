@@ -2644,3 +2644,26 @@ official x86-64 Orbis compiler and the existing 24-shader manifest. This is
 compile/link evidence only; sky-only pixels, the mapped-scene fallback, and
 all gameplay behavior remain unverified on PS4. No tests, package, or console
 operation were performed.
+
+## 2026-11-29 — Experimental mapped battle backdrop recording
+
+Extended the opt-in PS4 game recorder to accept a bounded `BmapScene` subset:
+sky geometry and opaque map draws with tiled RGBA texture mip chains, UV
+animation, camera/billboard/bob transforms, fog, and the shared battle camera
+matrix. Preflight retains CPU fallback for front-only maps, leaf geometry, and
+translucent draws. Scene and texture storage is cached per backbuffer and
+reported in renderer resource statistics. Review caught and corrected vertex
+range selection (each draw now binds its own `first` offset) and culling-state
+leakage before the incremental build.
+
+`/tmp/eidos-build-tools/bin/ninja -C /tmp/eidos-lp64-audit-build
+eidos_boot.elf` compiled and linked with official Sony Orbis SDK 12.508.041,
+24 offline PSSL shaders, and clean pinned Aletheia
+`995615a30f1b1d47109d435a7cb355983ec32e18`. The ELF SHA-256 was
+`59271a98731ea3fb5a62ae4c07e978cf5d721f3b4892479f1b0f82d65aced78e`.
+Build provenance reports Eidos base `a0465726f25fe13f3d04b37a351e22af6d11337a`
+with a dirty source tree, so this artifact does not prove a clean committed
+revision. `git diff --check` passed. No tests, package, or console operation
+were performed. There is no GPU pixel, visual parity, battle flow, or
+performance evidence for the new mapped-scene path; it remains experimental and
+is not ready for hardware acceptance.
