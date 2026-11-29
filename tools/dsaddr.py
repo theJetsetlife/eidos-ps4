@@ -1893,11 +1893,173 @@ def native_game_allocations(source: str, path: str) -> str:
 def native_mystery_palette_resource(source: str, path: str, pointer_width: int) -> str:
     """Resolve Mystery Gift's NCLR payload without widening its DS record."""
     normalized = path.replace("\\", "/")
-    if pointer_width <= 4 or not normalized.endswith("/src/game/ov121/mystery.c"):
+    if pointer_width <= 4:
         return source
-    return _need(source,
-        "    data=*(char * *)&((MysteryClactResource *)res)->data;",
-        "    data = (char *)res + *(const u32 *)((const u8 *)res + 0x0c);")
+    if normalized.endswith("/src/game/ov121/mystery.c"):
+        return _need(source,
+            "    data=*(char * *)&((MysteryClactResource *)res)->data;",
+            "    data = (char *)res + *(const u32 *)((const u8 *)res + 0x0c);")
+    if normalized.endswith("/src/game/ov121/mystery_album.c"):
+        return _need(source,
+            "    data=((MysteryUtilResData *)res)->data;",
+            "    data = (char *)res + *(const u32 *)((const u8 *)res + 0x0c);")
+    return source
+
+
+def native_mystery_util_layouts(source: str, path: str, pointer_width: int) -> str:
+    """Size Mystery Gift's native menu-window record by its LP64 layout."""
+    normalized = path.replace("\\", "/")
+    if pointer_width <= 4 or not normalized.endswith("/src/game/ov121/mystery_util.c"):
+        return source
+    source = _need(source,
+        "} MysteryUtilWindow;",
+        "} MysteryUtilWindow;\n"
+        "#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4\n"
+        "typedef char MysteryUtilWindow_VisibleOffsetCheck[\n"
+        "    __builtin_offsetof(MysteryUtilWindow, visible) == 0x08 ? 1 : -1];\n"
+        "typedef char MysteryUtilWindow_SizeCheck[\n"
+        "    sizeof(MysteryUtilWindow) == 0x40 ? 1 : -1];\n"
+        "#endif")
+    source = _need(source,
+        "} MysteryUtilMenuWindow;",
+        "} MysteryUtilMenuWindow;\n"
+        "#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4\n"
+        "typedef char MysteryUtilMenuWindow_KeyCursorOffsetCheck[\n"
+        "    __builtin_offsetof(MysteryUtilMenuWindow, keyCursor) == 0x58 ? 1 : -1];\n"
+        "typedef char MysteryUtilMenuWindow_SizeCheck[\n"
+        "    sizeof(MysteryUtilMenuWindow) == 0x70 ? 1 : -1];\n"
+        "#endif")
+    source = _need(source,
+        "} MysteryUtilWindowSlot;",
+        "} MysteryUtilWindowSlot;\n"
+        "#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4\n"
+        "typedef char MysteryUtilWindowList_ItemsOffsetCheck[\n"
+        "    __builtin_offsetof(MysteryUtilWindowList, items) == 0x20 ? 1 : -1];\n"
+        "typedef char MysteryUtilWindowSlot_WindowOffsetCheck[\n"
+        "    __builtin_offsetof(MysteryUtilWindowSlot, window) == 0x10 ? 1 : -1];\n"
+        "#endif")
+    source = _need(source,
+        "p = allocate(heap, 0x40, d_021DFBA0, PM_SRC_LINE(0x184, 0x182));",
+        "p = allocate(heap, sizeof(MysteryUtilMenuWindow), d_021DFBA0, PM_SRC_LINE(0x184, 0x182));")
+    source = _need(source,
+        "p = GFL_HEAP_Alloc(heap, 0x40, 0, (char *)d_021DFBA0, PM_SRC_LINE(0x1ae, 0x1ac));",
+        "p = GFL_HEAP_Alloc(heap, sizeof(MysteryUtilMenuWindow), 0, (char *)d_021DFBA0, PM_SRC_LINE(0x1ae, 0x1ac));")
+    source = _need(source,
+        "p = GFL_HEAP_Alloc(heap, 0x28, 0, (char *)d_021DFBA0, PM_SRC_LINE(0x55, 0x53));",
+        "p = GFL_HEAP_Alloc(heap, sizeof(MysteryUtilWindow), 0, (char *)d_021DFBA0, PM_SRC_LINE(0x55, 0x53));")
+    source = source.replace("MI_CpuFill8(p, 0, 0x40);",
+                            "MI_CpuFill8(p, 0, sizeof(MysteryUtilMenuWindow));")
+    source = source.replace("MI_CpuFill8(p, 0, 0x28);",
+                            "MI_CpuFill8(p, 0, sizeof(MysteryUtilWindow));")
+    source = source.replace("p[4]", "((MysteryUtilWindow *)p)->visible")
+    source = _need(source,
+        "MysteryUtilWindowSlot *slot=(MysteryUtilWindowSlot *)(out+i*4);",
+        "MysteryUtilWindowSlot *slot=(MysteryUtilWindowSlot *)(out + "
+        "__builtin_offsetof(MysteryUtilWindowList, items) - "
+        "__builtin_offsetof(MysteryUtilWindowSlot, window) + i * sizeof(void *));")
+    source = _need(source,
+        "void *MYSTERY_UTIL_CreateWindowList(void *a,const char *desc,u32 n,u16 b,u8 c,struct PrintQueue *d,struct MsgBank *e,struct GfFont *f,u16 heap)\n{\n    u32 i;",
+        "extern u32 bw_ds_addr_of(const void *);\n"
+        "extern void *bw_ds_ptr(u32);\n"
+        "\n"
+        "void *MYSTERY_UTIL_CreateWindowList(void *a,const char *desc,u32 n,u16 b,u8 c,struct PrintQueue *d,struct MsgBank *e,struct GfFont *f,u16 heap)\n{\n"
+        "    u32 i;\n    u32 descriptorStride;\n    int nativeEntries;\n    MysteryUtilMenuEntry entry;\n")
+    source = _need(source,
+        "    int size=n*sizeof(void *)+(sizeof(MysteryUtilWindowList)-sizeof(void *));",
+        "    int size=n*sizeof(void *)+(sizeof(MysteryUtilWindowList)-sizeof(void *));\n"
+        "    nativeEntries = bw_ds_addr_of(desc) == 0;\n"
+        "    descriptorStride = nativeEntries ? sizeof(MysteryUtilMenuEntry) : 24;\n")
+    source = _need(source,
+        "        const char *v=desc+i*24;",
+        "        const char *v=desc+i*descriptorStride;\n"
+        "        if (nativeEntries) {\n"
+        "            entry = *(const MysteryUtilMenuEntry *)v;\n"
+        "        } else {\n"
+        "            u32 stringAddress;\n"
+        "            entry.u0.flags = *(const u32 *)v;\n"
+        "            entry.messageId = *(const int *)(v + 4);\n"
+        "            stringAddress = *(const u32 *)(v + 8);\n"
+        "            entry.str.stringPtr = stringAddress >= 0x02000000u && stringAddress <= 0x07ffffffu\n"
+        "                ? bw_ds_ptr(stringAddress) : (void *)(uptr)stringAddress;\n"
+        "            entry.layoutMode = *(const int *)(v + 12);\n"
+        "            entry.posX = *(const short *)(v + 16);\n"
+        "            entry.posY = *(const short *)(v + 18);\n"
+        "            entry.color = *(const unsigned short *)(v + 20);\n"
+        "        }")
+    for old, new in (
+        ("((MysteryUtilMenuEntry *)v)->u0.bytes[0]", "entry.u0.bytes[0]"),
+        ("((MysteryUtilMenuEntry *)v)->u0.bytes[1]", "entry.u0.bytes[1]"),
+        ("((MysteryUtilMenuEntry *)v)->u0.bytes[2]", "entry.u0.bytes[2]"),
+        ("((MysteryUtilMenuEntry *)v)->u0.bytes[3]", "entry.u0.bytes[3]"),
+        ("((MysteryUtilMenuEntry *)v)->posX", "entry.posX"),
+        ("((MysteryUtilMenuEntry *)v)->posY", "entry.posY"),
+        ("((MysteryUtilMenuEntry *)v)->layoutMode", "entry.layoutMode"),
+        ("((MysteryUtilMenuEntry *)v)->color", "entry.color"),
+        ("((MysteryUtilMenuEntry *)v)->str.stringPtr", "entry.str.stringPtr"),
+        ("((MysteryUtilMenuEntry *)v)->messageId", "entry.messageId"),
+    ):
+        source = _need(source, old, new)
+    source = _need(source,
+        "    t = d_021DF7C0;",
+        "    if (sizeof(void *) == 4) {\n"
+        "        t = d_021DF7C0;\n"
+        "    } else {\n"
+        "        for (i = 0; i < 4; i++) {\n"
+        "            const u8 *record = (const u8 *)&d_021DF7C0 + i * 24;\n"
+        "            MI_CpuCopy8(record, &t.r[i], 8);\n"
+        "            MI_CpuCopy8(record + 12, t.r[i].rest, 12);\n"
+        "        }\n"
+        "    }")
+    return source
+
+
+def native_mystery_graphic_layouts(source: str, path: str, pointer_width: int) -> str:
+    """Allocate Mystery Gift graphics work at its native camera-bearing extent."""
+    normalized = path.replace("\\", "/")
+    if pointer_width <= 4 or not normalized.endswith("/src/game/ov121/mystery_graphic.c"):
+        return source
+    source = _need(source,
+        "#include \"mystery.h\"",
+        "#include \"mystery.h\"\n"
+        "#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4\n"
+        "typedef char MysteryGraphicWork_CameraOffsetCheck[\n"
+        "    __builtin_offsetof(MysteryGraphicWork, camera) == 0x18 ? 1 : -1];\n"
+        "typedef char MysteryGraphicWork_SizeCheck[\n"
+        "    sizeof(MysteryGraphicWork) == 0x38 ? 1 : -1];\n"
+        "#endif")
+    source = _need(source,
+        "p=GFL_HEAP_Alloc(heap,28,0,(char *)d_021DFB8C,448);",
+        "p=GFL_HEAP_Alloc(heap,sizeof(MysteryGraphicWork),0,(char *)d_021DFB8C,448);")
+    source = _need(source,
+        "MI_CpuFill8(p,0,28);",
+        "MI_CpuFill8(p,0,sizeof(MysteryGraphicWork));")
+    return source
+
+
+def native_mystery_album_descriptors(source: str, path: str, pointer_width: int) -> str:
+    """Materialize static 24-byte album descriptors into native records."""
+    normalized = path.replace("\\", "/")
+    if pointer_width <= 4 or not normalized.endswith("/src/game/ov121/mystery_album.c"):
+        return source
+    source = _need(source,
+        "    config=d_021DF99C;",
+        "    {\n"
+        "        u32 descriptorIndex;\n"
+        "        for (descriptorIndex = 0; descriptorIndex < 5; descriptorIndex++) {\n"
+        "            const u8 *record = (const u8 *)&d_021DF99C + descriptorIndex * 24;\n"
+        "            u32 stringAddress;\n"
+        "            MI_CpuCopy8(record, &config.e[descriptorIndex], 8);\n"
+        "            stringAddress = *(const u32 *)(record + 8);\n"
+        "            config.e[descriptorIndex].str.stringPtr =\n"
+        "                stringAddress >= 0x02000000u && stringAddress <= 0x07ffffffu\n"
+        "                    ? bw_ds_ptr(stringAddress) : (void *)(uptr)stringAddress;\n"
+        "            MI_CpuCopy8(record + 12, (u8 *)&config.e[descriptorIndex] + 16, 12);\n"
+        "        }\n"
+        "    }")
+    source = _need(source,
+        "#include \"mystery_album_types.h\"",
+        "#include \"mystery_album_types.h\"\nextern void *bw_ds_ptr(u32);")
+    return source
 
 
 def native_nns_cell_draw(source: str, path: str, pointer_width: int) -> str:
@@ -3066,6 +3228,9 @@ def main(argv=None) -> int:
     source = _read(src_path)
     source = native_game_allocations(source, src_path)
     source = native_mystery_palette_resource(source, src_path, a.pointer_width)
+    source = native_mystery_util_layouts(source, src_path, a.pointer_width)
+    source = native_mystery_graphic_layouts(source, src_path, a.pointer_width)
+    source = native_mystery_album_descriptors(source, src_path, a.pointer_width)
     source = native_nns_cell_draw(source, src_path, a.pointer_width)
     source = native_nns_renderer_views(source, src_path, a.pointer_width)
     source = native_particle_callback_view(source, src_path, a.pointer_width)

@@ -3388,3 +3388,27 @@ the feature-state byte into a live pointer or another member. The camera patch
 compiled with Orbis SDK 12.508.041 against the pinned Aletheia headers. This is
 layout and compile evidence only; C-Gear camera-path reachability and teardown
 remain runtime-unverified.
+
+## 2026-11-29 — Exercise Mystery Gift native LP64 routes
+
+The Mystery Gift menu exposed several ordinary DS-record assumptions that
+were invalid for its native LP64 work records. The native generator now sizes
+menu and graphic work from their compiler layouts, uses pointer-width list
+slots and native descriptor strides for native callers, decodes fixed 24-byte
+DS descriptors field by field, and resolves the serialized NCLR payload offset
+for both the main menu and card album. Static descriptor tables retain their
+original 24-byte serialized stride while copying into native entries. Layout
+assertions and focused generator regression tests cover these rules. Five
+focused host tests pass; Album and Info routes were also run in the isolated
+host profile, reaching the four-slot album and information submenu without a
+crash. These observations are host gameplay evidence, not PS4 hardware
+validation.
+
+The Receive Gift route's wireless-disabled message and error 50699 are
+accepted as expected unsupported wireless behavior. Quit invokes the original
+soft-reset path and reaches a fresh title boot, but that restart still crashes
+in title logo BG DMA (`bw_dma_run` -> `GX_LoadBG1Char` ->
+`ov088_STARTMENU_LogoScreenMain`) at approximately frame 516. The observed DMA
+source was `0x7fffd015e000`; root cause is unresolved. Do not mark Quit/reset
+fixed. Mystery Gift Info subentries/back navigation and Album Back remain to
+be runtime-checked. No source change to reset/DMA behavior is justified yet.

@@ -226,6 +226,68 @@ class NativeTypes(unittest.TestCase):
         self.assertEqual(dsaddr.native_mystery_palette_resource(original, path, 4), original)
         self.assertEqual(dsaddr.native_mystery_palette_resource(original, "/other/mystery.c", 8), original)
 
+    def test_mystery_album_palette_uses_the_same_ds_relative_resolver(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        path = os.path.join(CFG.aletheia_root, "src/game/ov121/mystery_album.c")
+        with open(path, encoding="utf-8") as stream:
+            original = stream.read()
+        native = dsaddr.native_mystery_palette_resource(original, path, 8)
+        self.assertIn("(char *)res + *(const u32 *)((const u8 *)res + 0x0c)", native)
+        self.assertNotIn("data=((MysteryUtilResData *)res)->data;", native)
+        self.assertEqual(dsaddr.native_mystery_palette_resource(original, path, 4), original)
+
+    def test_mystery_menu_window_uses_native_extent_on_lp64(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        path = os.path.join(CFG.aletheia_root, "src/game/ov121/mystery_util.c")
+        with open(path, encoding="utf-8") as stream:
+            original = stream.read()
+        native = dsaddr.native_mystery_util_layouts(original, path, 8)
+        self.assertIn("sizeof(MysteryUtilMenuWindow) == 0x70", native)
+        self.assertIn("keyCursor) == 0x58", native)
+        self.assertIn("MysteryUtilWindow) == 0x40", native)
+        self.assertIn("visible) == 0x08", native)
+        self.assertIn("MysteryUtilWindowList, items) == 0x20", native)
+        self.assertIn("i * sizeof(void *)", native)
+        self.assertNotIn("(out+i*4)", native)
+        self.assertIn("nativeEntries = bw_ds_addr_of(desc) == 0", native)
+        self.assertIn("descriptorStride = nativeEntries ? sizeof(MysteryUtilMenuEntry) : 24", native)
+        self.assertIn("entry.layoutMode = *(const int *)(v + 12)", native)
+        self.assertIn("entry = *(const MysteryUtilMenuEntry *)v", native)
+        self.assertIn("(const u8 *)&d_021DF7C0 + i * 24", native)
+        self.assertIn("MI_CpuCopy8(record + 12, t.r[i].rest, 12)", native)
+        self.assertEqual(native.count("sizeof(MysteryUtilMenuWindow),"), 2)
+        self.assertEqual(native.count("MI_CpuFill8(p, 0, sizeof(MysteryUtilMenuWindow));"), 2)
+        self.assertIn("sizeof(MysteryUtilWindow), 0, (char *)d_021DFBA0", native)
+        self.assertNotIn("p[4]", native)
+        self.assertEqual(dsaddr.native_mystery_util_layouts(original, path, 4), original)
+
+    def test_mystery_graphic_work_uses_native_extent_on_lp64(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        path = os.path.join(CFG.aletheia_root, "src/game/ov121/mystery_graphic.c")
+        with open(path, encoding="utf-8") as stream:
+            original = stream.read()
+        native = dsaddr.native_mystery_graphic_layouts(original, path, 8)
+        self.assertIn("MysteryGraphicWork, camera) == 0x18", native)
+        self.assertIn("sizeof(MysteryGraphicWork) == 0x38", native)
+        self.assertIn("GFL_HEAP_Alloc(heap,sizeof(MysteryGraphicWork)", native)
+        self.assertIn("MI_CpuFill8(p,0,sizeof(MysteryGraphicWork));", native)
+        self.assertEqual(dsaddr.native_mystery_graphic_layouts(original, path, 4), original)
+
+    def test_mystery_album_static_descriptors_keep_ds_stride(self):
+        if not CFG.aletheia_root:
+            self.skipTest("requires the Aletheia source checkout")
+        path = os.path.join(CFG.aletheia_root, "src/game/ov121/mystery_album.c")
+        with open(path, encoding="utf-8") as stream:
+            original = stream.read()
+        native = dsaddr.native_mystery_album_descriptors(original, path, 8)
+        self.assertIn("(const u8 *)&d_021DF99C + descriptorIndex * 24", native)
+        self.assertIn("(u8 *)&config.e[descriptorIndex] + 16, 12", native)
+        self.assertNotIn("config=d_021DF99C;", native)
+        self.assertEqual(dsaddr.native_mystery_album_descriptors(original, path, 4), original)
+
     def _extract(self, source, pattern):
         found = re.search(pattern, source, re.MULTILINE | re.DOTALL)
         self.assertIsNotNone(found, pattern)
