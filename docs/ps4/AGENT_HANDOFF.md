@@ -1,7 +1,8 @@
 # Eidos PS4 — agent handoff
 
-Checkpoint: 2026-11-29, LP64 battle-event ownership fix and host integration
-regression are on `origin/release` through `fc3889b`.
+Checkpoint: 2026-11-29, LP64 battle-event ownership fix, host integration
+regression, and camera ownership layout assertion are on `origin/release`
+through `bf04053`.
 The product goal remains open and this is not a playable alpha. Verify the
 release head before future release operations.
 
@@ -10,9 +11,10 @@ release head before future release operations.
 - Repository: `https://github.com/theJetsetlife/eidos-ps4`.
 - The source checkout and Aletheia pin are recorded below. The latest
   milestones pushed directly to the existing `release` branch are the LP64
-  event-state ownership correction (`ab37543`) and its host integration
-  regression (`fc3889b`), after the static overlay audit (`3c2a63c`), handoff
-  refresh (`b6925ca`), and optional camera failure-path trace (`057d9a0`).
+  event-state ownership correction (`ab37543`), its host integration
+  regression (`fc3889b`), and the camera ownership layout assertion
+  (`bf04053`), after the static overlay audit (`3c2a63c`), handoff refresh
+  (`b6925ca`), and optional camera failure-path trace (`057d9a0`).
   Earlier milestones include New Game slot selection (`83ad4cc`), the native
   UI/script ABI checkpoint (`6d18dfa`), and its Hall of Fame overlay compile
   fix (`6a055a1`). No branch or PR was created.
