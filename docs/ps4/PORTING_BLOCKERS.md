@@ -1,6 +1,6 @@
 # PS4 porting blockers
 
-Status at 2026-11-28 `release` checkpoint `fb1ebe342e60dfbd560e4857e61bc5277e666649`.
+Updated 2026-11-28 at release checkpoint `39501d7db4f1fc94332c8f20ae974258512cdcb1`.
 This list reflects current known product blockers; historical build facts are
 in `ENGINEERING_LOG.md`. Order follows dependencies and observed impact.
 
