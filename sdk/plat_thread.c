@@ -516,6 +516,7 @@ unsigned long long bw_clock_ns(void)
 #else /* POSIX */
 
 #include <pthread.h>
+#include <stdio.h>
 #include <unistd.h>
 #if defined(__ORBIS__)
 #include <_kernel.h>
@@ -525,6 +526,15 @@ unsigned long long bw_clock_ns(void)
 struct BwMutex  { pthread_mutex_t mx; };
 struct BwCond   { pthread_cond_t cv; };
 struct BwThread { pthread_t th; void (*fn)(void *); void *arg; };
+
+#if defined(__ORBIS__)
+static pthread_once_t g_beside_priority_warning_once = PTHREAD_ONCE_INIT;
+
+static void warn_beside_priority_failure(void)
+{
+    fprintf(stderr, "eidos: cannot lower beside-game worker priority\n");
+}
+#endif
 
 BwMutex *bw_mutex_create(void)
 {
@@ -596,7 +606,26 @@ BwThread *bw_thread_start(void (*fn)(void *arg), void *arg)
 
 BwThread *bw_thread_start_beside(void (*fn)(void *arg), void *arg)
 {
-    return bw_thread_start(fn, arg);    /* (no priority of its own here) */
+    BwThread *t = bw_thread_start(fn, arg);
+#if defined(__ORBIS__)
+    /* Match the Windows implementation's below-normal policy without
+     * lowering the pool workers that carry frame-critical parallel work.
+     * Orbis priorities use larger numbers for lower scheduling priority. */
+    int caller_priority = pthread_getprio(pthread_self());
+
+    if (caller_priority < 0) {
+        (void)pthread_once(&g_beside_priority_warning_once,
+                           warn_beside_priority_failure);
+    } else if (caller_priority < SCE_KERNEL_PRIO_FIFO_LOWEST) {
+        int result = pthread_setprio(t->th, caller_priority + 1);
+
+        if (result != 0) {
+            (void)pthread_once(&g_beside_priority_warning_once,
+                               warn_beside_priority_failure);
+        }
+    }
+#endif
+    return t;
 }
 
 int bw_thread_beside(void)
