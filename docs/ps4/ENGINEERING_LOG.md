@@ -2466,4 +2466,7 @@ Each newly added stage compiled individually with Sony's
 regenerating and rebuilding to verify the complete manifest and generated
 headers. This adds shader binaries only: no new PS4 draw passes, resource
 bindings, or runtime feature claims. SDK/PSSL syntax and build environment
-notes are in `SDK_ENVIRONMENT.md`.
+notes are in `SDK_ENVIRONMENT.md`. The Orbis `eidos_platform_ps4` target then
+compiled `video_ps4.cpp` and `shader_blobs_ps4.cpp` and linked its static
+library against the generated backdrop shader headers. No game package or
+hardware run was made.
