@@ -1320,6 +1320,69 @@ static void test_snapshot_reset(void)
     g3d_hw_snapshot_enable(0);
 }
 
+static void mark_snapshot_backdrop(G3dBackdrop *backdrop)
+{
+    backdrop->valid = 1u;
+}
+
+/* A native submission can fail after SWAP_BUFFERS. The CPU reference must
+ * then be reconstructible from the immutable snapshot, pixel-identically to
+ * the eager raster path. */
+static void test_deferred_snapshot_raster(void)
+{
+    u8 commands[16384];
+    u32 length, i;
+
+    make_textures();
+    build_scene();
+    render_reference(1);
+    length = pack(commands, g_cmds, g_ncmd);
+    boot();
+    load_vram();
+    hw_setup_frame(0x0009u);
+    g3d_hw_snapshot_enable(1);
+    g3d_hw_skip_raster(1);
+    for (i = 0; i < length; i += 4u) {
+        w32(G3D_HW_GXFIFO, bw_rd32(commands + i));
+    }
+    w32(G3D_HW_SWAP_BUFFERS, 0u);
+    g3d_hw_flush();
+    BW_CHECK_EQ("eligible snapshot skipped eager CPU raster",
+                g3d_hw_snapshot_raster_skipped(), 1);
+    BW_CHECK_EQ("deferred snapshot CPU raster succeeds",
+                g3d_hw_render_snapshot_cpu(), 0);
+    BW_CHECK_EQ("deferred raster clears skipped state",
+                g3d_hw_snapshot_raster_skipped(), 0);
+    BW_CHECK_EQ("textured deferred frame matches independent CPU reference",
+                frame_diff(g3d_hw_frame(), g_ref.rgba), 0);
+
+    /* Renderer fallbacks must never be omitted for an active backdrop or a
+     * frame using a feature outside the native snapshot contract. */
+    boot();
+    g3d_hw_snapshot_enable(1);
+    g3d_hw_skip_raster(1);
+    g3d_hw_set_backdrop_hook(mark_snapshot_backdrop);
+    hw_setup_frame(0x0008u);
+    fullscreen_quad(0x001F00C0u, 31u << 5);
+    w32(G3D_HW_SWAP_BUFFERS, 0u);
+    g3d_hw_flush();
+    BW_CHECK_EQ("active backdrop keeps eager raster", g3d_hw_snapshot_raster_skipped(), 0);
+
+    g3d_hw_set_backdrop_hook(NULL);
+    boot();
+    g3d_hw_snapshot_enable(1);
+    g3d_hw_skip_raster(1);
+    hw_setup_frame(0x0088u); /* fog is not in the native snapshot feature set */
+    fullscreen_quad(0x001F00C0u, 31u << 5);
+    w32(G3D_HW_SWAP_BUFFERS, 0u);
+    g3d_hw_flush();
+    BW_CHECK_EQ("unsupported fog keeps eager raster", g3d_hw_snapshot_raster_skipped(), 0);
+
+    g3d_hw_snapshot_enable(0);
+    g3d_hw_skip_raster(0);
+    g3d_hw_set_backdrop_hook(NULL);
+}
+
 int main(void)
 {
     test_identity();
@@ -1332,6 +1395,7 @@ int main(void)
     test_no_cracks();
     test_texgen_mode1();
     test_snapshot_reset();
+    test_deferred_snapshot_raster();
     g3d_target_free(&g_ref);
     BW_REPORT("test_g3dhw");
 }

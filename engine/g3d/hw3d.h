@@ -137,11 +137,11 @@ u32       g3d_hw_frame_count(void);
  * The frame as a GPU renderer needs it.  With the snapshot enabled, every
  * SWAP_BUFFERS also copies what the rasteriser was given (the polygons after
  * the per-frame attribute fix-ups, their vertices and decoded textures, and
- * the register state that shades them) into a buffer this module owns.  The
+ * the register state that shades them) into a buffer this module owns. The
  * copy is made on the game's thread; the renderer reads it later on the
- * thread that owns the graphics context.  The CPU rasteriser still renders
- * the frame at g3d_hw_scale() as usual (the capture and the 2D layer
- * priorities need it).  NULL before the first swap or while disabled.
+ * thread that owns the graphics context. The CPU raster can be deferred for
+ * supported frames; display capture and frames with unsupported features
+ * retain the eager CPU output. NULL before the first swap or while disabled.
  */
 typedef struct G3dSnapTex {
     u32 w, h;
@@ -244,12 +244,17 @@ typedef struct G3dSnapshot {
  * outside this set is marked unsupported and drawn by the CPU rasteriser. */
 void g3d_hw_gpu_features(u32 snap_mask);
 
-/* With the snapshot on, skip the CPU rasteriser for the following frames: a
- * GPU renderer draws them from the snapshot and g3d_hw_frame() goes stale.
- * Frames the snapshot marks unsupported (G3D_SNAP_*) need it back. */
+/* With the snapshot on, defer the CPU rasteriser for supported frames. A GPU
+ * renderer draws them from the snapshot and g3d_hw_frame() goes stale until
+ * g3d_hw_render_snapshot_cpu() is called. Frames using unsupported features,
+ * rear-plane bitmaps, or an active battle backdrop rasterize eagerly. */
 void g3d_hw_skip_raster(int on);
 void g3d_hw_snapshot_enable(int on);
 const G3dSnapshot *g3d_hw_snapshot(void);
+/* True when the current swap deliberately left the CPU target unrasterized.
+ * If the GPU submission cannot be used, rasterize that captured frame now. */
+int  g3d_hw_snapshot_raster_skipped(void);
+int  g3d_hw_render_snapshot_cpu(void);
 /* Called on the game's thread when a snapshot is complete (after the
  * backdrop hook): a reader of the frame's polygons, such as the one-screen
  * battle finding where each Pokemon's sprite is.  NULL (the default): none. */

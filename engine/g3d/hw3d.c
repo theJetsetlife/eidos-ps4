@@ -898,6 +898,7 @@ static struct {
 static G3dSnapshot g_snap;
 static int g_snap_on;
 static int g_snap_valid;
+static int g_snap_raster_skipped;
 static u32 g_snap_cap_ptex;
 
 static int g_skip_raster;
@@ -937,6 +938,93 @@ void g3d_hw_snapshot_enable(int on)
 const G3dSnapshot *g3d_hw_snapshot(void)
 {
     return g_snap_on && g_snap_valid ? &g_snap : NULL;
+}
+
+int g3d_hw_snapshot_raster_skipped(void)
+{
+    return g_snap_raster_skipped;
+}
+
+typedef struct SnapshotRasterLookup {
+    const G3dSnapshot *snapshot;
+    G3dTexture *textures;
+} SnapshotRasterLookup;
+
+static const G3dTexture *snapshot_raster_texture(void *user, u32 poly_index)
+{
+    SnapshotRasterLookup *lookup = (SnapshotRasterLookup *)user;
+    s32 slot;
+
+    if (lookup == NULL || lookup->snapshot == NULL ||
+        poly_index >= lookup->snapshot->n_polys ||
+        lookup->snapshot->poly_tex == NULL) {
+        return NULL;
+    }
+    slot = lookup->snapshot->poly_tex[poly_index];
+    if (slot < 0 || (u32)slot >= lookup->snapshot->n_tex ||
+        lookup->snapshot->tex == NULL || lookup->textures == NULL) {
+        return NULL;
+    }
+    return &lookup->textures[slot];
+}
+
+int g3d_hw_render_snapshot_cpu(void)
+{
+    const G3dSnapshot *snapshot = &g_snap;
+    SnapshotRasterLookup lookup;
+    G3dGeom geom;
+    G3dTarget *target = &g_hw.front;
+    G3dTexture *textures = NULL;
+    unsigned long long start;
+    u32 i;
+
+    if (!g_snap_raster_skipped || !g_snap_valid || target->rgba == NULL ||
+        target->width == 0 || target->height == 0 ||
+        (snapshot->n_polys != 0 && (snapshot->verts == NULL ||
+         snapshot->idx == NULL || snapshot->polys == NULL))) {
+        return -1;
+    }
+    if (snapshot->n_tex != 0) {
+        if (snapshot->tex == NULL || snapshot->poly_tex == NULL) {
+            return -1;
+        }
+        textures = (G3dTexture *)calloc(snapshot->n_tex, sizeof(*textures));
+        if (textures == NULL) {
+            return -1;
+        }
+        for (i = 0; i < snapshot->n_tex; ++i) {
+            textures[i].width = snapshot->tex[i].w;
+            textures[i].height = snapshot->tex[i].h;
+            textures[i].format = G3D_TEXFMT_DIRECT;
+            textures[i].rgba = snapshot->tex[i].rgba;
+        }
+    }
+    memset(&geom, 0, sizeof(geom));
+    geom.verts = snapshot->verts;
+    geom.n_verts = snapshot->n_verts;
+    geom.idx = snapshot->idx;
+    geom.n_idx = snapshot->n_idx;
+    geom.polys = snapshot->polys;
+    geom.n_polys = snapshot->n_polys;
+    target->wbuffer = snapshot->wbuffer;
+    target->alpha_ref = snapshot->alpha_ref;
+    target->toon = snapshot->toon;
+    target->highlight = snapshot->highlight;
+    target->aa = (snapshot->disp3dcnt >> 4) & 1u;
+    clear_planes(target, snapshot->disp3dcnt, snapshot->clear_color,
+                 snapshot->clear_depth);
+    lookup.snapshot = snapshot;
+    lookup.textures = textures;
+    start = eidos_prof_begin();
+    g3d_raster_geom(target, &geom, snapshot_raster_texture, &lookup);
+    eidos_prof_end(EIDOS_PROF_RASTER, start);
+    rear_passes(target, snapshot->disp3dcnt, snapshot->clear_color,
+                snapshot->clear_depth);
+    free(textures);
+    g_clean.on = 0;
+    g_hw.have_frame = 1;
+    g_snap_raster_skipped = 0;
+    return 0;
 }
 
 static int snap_grow(void **p, u32 *cap, u32 need, size_t elem)
@@ -1026,6 +1114,7 @@ static void build_snapshot(u32 d3, u32 cc, u32 cd, const G3dTarget *t,
     u32 n_seen = 0, cap_seen = 0, i;
 
     g_snap_valid = 0;
+    g_snap_raster_skipped = 0;
     s->n_verts = s->n_idx = s->n_polys = 0;
     /* Last frame's copies are kept for this one: a texture whose source is
      * unchanged keeps its copy, so a frame copies only what is new. */
@@ -1360,13 +1449,16 @@ static void render_frame(void)
         eidos_prof_end(EIDOS_PROF_SNAP, ts);
     }
     if (g_skip_raster && g_snap_on && g_snap_valid
-        && g_snap.unsupported == 0u) {
+        && g_snap.unsupported == 0u && !g_snap.backdrop.valid
+        && (g_snap.disp3dcnt & 0x4000u) == 0u) {
         /* A GPU renderer draws this frame from the snapshot. */
         cache_clear();
         g_hw.unsup_frame = unsup;
         g_hw.have_frame = 1;
+        g_snap_raster_skipped = 1;
         return;
     }
+    g_snap_raster_skipped = 0;
     g_clean.on = 0;                     /* the rasteriser draws into the target */
     {
         unsigned long long tr = eidos_prof_begin();
@@ -1887,6 +1979,8 @@ void g3d_hw_reset(void)
     /* A snapshot belongs to the prior hardware run. Keep its allocations
      * for reuse, but do not expose its polygons after the reset. */
     g_snap_valid = 0;
+    g_snap_raster_skipped = 0;
+    g_skip_raster = 0;
     cache_clear();
     memset(&g_hw, 0, sizeof(g_hw));
     g_hw.front = front;
