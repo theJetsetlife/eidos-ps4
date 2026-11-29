@@ -31,6 +31,16 @@ of implemented or verified functionality.
 - Keep both internal DS graphics engines where needed, with faithful priorities,
   windows, palettes, compositing, effects, and timing. Every interaction must
   remain accessible through the unified layout.
+- Treat LP64 correctness and the native 2D/3D rework as one integration gate.
+  Trace native sprite and model state through DS-format OAM, palette and VRAM
+  data, then through the 2D export and 3D snapshot that GNMX consumes. Verify
+  both screens, screen swaps, display capture, and fallback with focused
+  subsystem tests and direct loading of original resources. Use compiler
+  layouts and ownership checks for ABI fixes without requiring game replays.
+- Establish correct native output and fallback on hardware before removing
+  duplicate CPU work. Preserve CPU results wherever capture, an unsupported
+  frame, or a failed GPU submission requires them. Measure game command
+  recording, GPU execution, presentation cadence, and fallback separately.
 - Enhance textures and sprites one-to-one using original assets as the artistic
   reference. Preserve colors, silhouettes, proportions, geometry, animation,
   atmosphere, camera choices, and cinematic staging. Retain animated Generation
@@ -67,13 +77,14 @@ audio, and saves before extensive asset enhancement. The software-frame upload
 and color-bar diagnostics remain valid intermediate milestones. They are not
 release rendering acceptance evidence.
 
-Current staging behavior: the PS4 boot frame hook composes both DS engines at
-256×192, uploads them into per-back-buffer 512×192 textures, and uses a
-point-sampled PSSL shader to draw a centered 3× side-by-side compatibility
-view into the 1920×1080 GNM target. The game image still contains DS-resolution
-detail; this does not satisfy native-detail 1080p presentation. The source
-passes SDK-header syntax checks and CMake shader-graph generation, but the PSSL
-compiler, Sony target compiler, and hardware have not verified it.
+The compatibility path composes both DS engines on the CPU and presents
+their framebuffers through GNM. The experimental PS4 path can record game
+geometry and composite the main engine's 2D layers against native 3D in the
+same frame. It retains CPU reference output for capture and fallback, and
+the other engine still uses CPU-composed output. The official SDK links
+this path. Physical GPU activation, rendering fidelity, and presentation
+timing remain acceptance checks. Generate the GoldHEN FPKG after the entire
+source and regression audit is complete.
 
 The standalone minimal diagnostic has a separate GNMX fullscreen-quad path
 that writes eight color bars through a PSSL pixel shader into a 1920×1080 GNM
