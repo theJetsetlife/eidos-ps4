@@ -29,6 +29,12 @@ ordering, and lifetimes are absent. The user-reported battle initialization
 failure is a separate unresolved behavior until traced to an actual violated
 invariant; do not assume it is itself a 3D rendering defect.
 
+The shared battle camera/projection matrix now lives in
+`engine/world/bmap.h::bmap_battle_view_matrix`; the OpenGL and SDL GPU desktop
+backends use it. `test_bmap_matrix` checks the full transform without game
+data. This prevents desktop backend drift and provides a reusable matrix
+primitive; it does not constitute PS4 backdrop rendering or battle support.
+
 The correct next method is shared-subsystem and evidence driven: verify exact
 Eidos/Aletheia revisions and build provenance; trace an observed failure to its
 shared contract; check upstream behavior; establish the defect with source,

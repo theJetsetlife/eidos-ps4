@@ -68,8 +68,9 @@ user requests it.
 - Repository: `https://github.com/theJetsetlife/eidos-ps4`
 - Current worktree: `/home/majorxghost/eidos-ps4/.claude/worktrees/game-pkg-and-dev`
 - Branch: `release`
-- HEAD: `fb1ebe342e60dfbd560e4857e61bc5277e666649`
-- `origin/release` points to the same revision. This checkpoint began clean.
+- This handoff is maintained with the current checkpoint commit on `release`;
+  verify `HEAD` and `origin/release` before acting. The primary checkout remains
+  separate and must not be touched.
 - Primary checkout `/home/majorxghost/eidos-ps4` is a separate dirty worktree
   on `port/ps4-orbis-sdk1250`; do not clean, reset, or overwrite it.
 - Other worktrees include `/home/majorxghost/eidos-release-build` at detached
@@ -167,16 +168,19 @@ and destruction.
 
 ## Immediate technical lead at stop
 
-No code changes were made in the resumed investigation before this handoff.
-The inspected `plat_gl3d.c` and `plat_sdlgpu3d.c` contain duplicated battle
-backdrop camera/projection matrix logic (`backdrop_matrix` / `bd_matrix`). A
-shared helper in `engine/world/bmap.h` was considered as a safe first step to
-prevent backend drift and provide a canonical transform for a later PS4 map
-renderer. It is not implemented and would not, by itself, fix battles or
-rendering. Before editing, compare the functions exactly and inspect callers,
-conventions, and tests. Then validate a focused equivalence regression without
-requiring a game replay. Continue with source-backed implementation rather
-than stopping at an architecture proposal.
+The duplicated battle backdrop camera/projection calculation was consolidated
+as `bmap_battle_view_matrix` in `engine/world/bmap.h`. The OpenGL and SDL GPU
+backends call the same helper while retaining their existing `g3d_mtx_view_scale`
+conversion. The new ROM-independent `test_bmap_matrix` checks all matrix
+coefficients for a known projection and nonuniform scale (16/16 passed). Both
+desktop GPU translation units pass syntax-only compilation with configured
+optimized flags. CMake build target validation was interrupted while it
+regenerated the full overlay plan; the direct strict-C99/GNU-C99 test passed.
+This removes backend transform drift, but does not fix battle initialization,
+render battle maps on PS4, or establish hardware output. Keep the backdrop
+rejection guard. The next source task is to trace battle startup separately
+from backdrop rendering, then implement and validate actual battle map semantics
+in the native path.
 
 Current native preflight in `engine/platform/ps4/video_ps4.cpp` rejects a
 snapshot with `backdrop.valid`; native snapshot conversion in

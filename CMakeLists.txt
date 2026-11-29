@@ -1934,6 +1934,15 @@ target_link_libraries(test_bmap PRIVATE eidos)
 add_test(NAME test_bmap COMMAND test_bmap ${BW_DATA_ROOT_ABS} ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(test_bmap PROPERTIES SKIP_RETURN_CODE 77)
 
+# The shared battle-camera transform is a pure engine primitive and needs no
+# game archive or extracted ROM data.
+add_executable(test_bmap_matrix ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_bmap_matrix.c)
+target_include_directories(test_bmap_matrix PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+if(BW_HAVE_LIBM)
+    target_link_libraries(test_bmap_matrix PRIVATE m)
+endif()
+add_test(NAME test_bmap_matrix COMMAND test_bmap_matrix)
+
 # The audio test reads its sequence list out of the audio oracle's own
 # manifest, so the set of sequences is changed in one place
 # (BW_AUDIO_SEQS above), and writes its own note dump next to the oracle's

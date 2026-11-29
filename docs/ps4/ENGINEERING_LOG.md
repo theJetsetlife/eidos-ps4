@@ -1,5 +1,30 @@
 # PS4 engineering log
 
+## 2026-11-28 — Canonical battle-backdrop camera transform
+
+The OpenGL and SDL GPU renderers contained identical local implementations of
+the battle backdrop's camera/projection matrix. Moved the shared calculation
+to `bmap_battle_view_matrix` in `engine/world/bmap.h`; both backends continue
+to obtain the game view scale through `g3d_mtx_view_scale` and convert fx32 to
+float before calling it. The helper preserves the existing look-at basis,
+projection coefficients, and clip-row convention. It does not implement the
+PS4 battle backdrop or fix battle initialization.
+
+Added `test_bmap_matrix`, independent of ROM/game data, checking all 16 matrix
+coefficients for a known camera, projection, and nonuniform view scale. The
+test compiled under strict C99 with the project's POSIX feature macro and
+under GNU C99, and passed 16/16 checks. Both desktop GPU translation units
+passed syntax-only compilation using their configured optimized build flags.
+`git diff --check` passed. CMake's incremental build was interrupted during
+its automatic full overlay-plan regeneration, before target compilation; the
+focused test was therefore run directly. No full host/Orbis link, hardware
+run, gameplay replay, or package was performed.
+
+Next: trace the reported battle initialization failure independently, then
+extend the renderer to consume real battle backdrop semantics. Retain the PS4
+preflight rejection until map/sky/fog/front/leaf/translucency behavior and
+resource ownership are actually implemented and validated.
+
 ## 2026-11-28 — Context-driven rendering and battle handoff checkpoint
 
 Saved the authoritative state for continuation by another developer. Eidos

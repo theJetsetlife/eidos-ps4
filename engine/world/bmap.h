@@ -457,6 +457,55 @@ void bmap_set_weather(int weather_id);
  * EIDOS_NO_REMADE_STORE=1 turns it off. */
 void bmap_set_remade_store(const char *dir, const char *stamp);
 
+/* Battle backdrop projection used by the desktop GPU renderers and the PS4
+ * backend. `scale_x/y` are the game's G3D view scales converted from fx32.
+ * Rows match the GPU clip-space convention used by the existing renderers. */
+static inline void bmap_battle_view_matrix(const float eye[3], const float target[3], const float up[3],
+                                           float fovy_sin, float fovy_cos, float aspect,
+                                           float znear, float zfar, float scale_x, float scale_y,
+                                           float out[4][4])
+{
+    float f[3], rt[3], u[3], len, t, m0, m5, a, c, ex, ey, ef;
+    int i;
+
+    for (i = 0; i < 3; i++) {
+        f[i] = target[i] - eye[i];
+    }
+    len = sqrtf(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+    if (len > 1e-6f) {
+        f[0] /= len; f[1] /= len; f[2] /= len;
+    }
+    rt[0] = f[1] * up[2] - f[2] * up[1];
+    rt[1] = f[2] * up[0] - f[0] * up[2];
+    rt[2] = f[0] * up[1] - f[1] * up[0];
+    len = sqrtf(rt[0] * rt[0] + rt[1] * rt[1] + rt[2] * rt[2]);
+    if (len > 1e-6f) {
+        rt[0] /= len; rt[1] /= len; rt[2] /= len;
+    }
+    u[0] = rt[1] * f[2] - rt[2] * f[1];
+    u[1] = rt[2] * f[0] - rt[0] * f[2];
+    u[2] = rt[0] * f[1] - rt[1] * f[0];
+
+    t = fovy_sin / fovy_cos;
+    m5 = 1.0f / t;
+    m0 = m5 / aspect;
+    a = -(zfar + znear) / (zfar - znear);
+    c = -2.0f * zfar * znear / (zfar - znear);
+    ex = rt[0] * eye[0] + rt[1] * eye[1] + rt[2] * eye[2];
+    ey = u[0] * eye[0] + u[1] * eye[1] + u[2] * eye[2];
+    ef = f[0] * eye[0] + f[1] * eye[1] + f[2] * eye[2];
+    for (i = 0; i < 3; i++) {
+        out[0][i] = m0 * scale_x * rt[i];
+        out[1][i] = m5 * scale_y * u[i];
+        out[2][i] = -a * f[i];
+        out[3][i] = f[i];
+    }
+    out[0][3] = -m0 * scale_x * ex;
+    out[1][3] = -m5 * scale_y * ey;
+    out[2][3] = a * ef + c;
+    out[3][3] = -ef;
+}
+
 #ifdef __cplusplus
 }
 #endif
