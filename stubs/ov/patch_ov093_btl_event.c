@@ -17,71 +17,32 @@
  *   gBtlEventVarStack    0x021F3ECC  data  a4
  */
 
-typedef unsigned char u8;
-typedef unsigned short u16;
-typedef unsigned int u32;
+#include "btl_event_types.h"
 
-#define BTL_EVENT_TYPE_ANY 7
-
-struct BtlEventFactor;
-
-typedef int (*BtlEventSkipCheck)(struct BtlEventFactor *other, void *context, int factorType, int eventId, u16 key,
-                                 u8 ownerId);
-
-typedef struct {
-    int eventId;
-    void (*handler)(struct BtlEventFactor *factor, void *context, u8 ownerId, void *work);
-} BtlEventHandler;
-
-/* btl_event_types.h: one event factor (0x3C bytes) */
-struct BtlEventFactor {
-    struct BtlEventFactor *prev, *next;
-    const BtlEventHandler *handlers;
-    BtlEventSkipCheck skipCheck;
-    int factorType;
-    u32 priority;
-    u32 addDepth : 16;
-    u32 handlerCount : 8;
-    u32 running : 1;
-    u32 suspended : 1;
-    u32 answersSpecial : 1;
-    u32 removePending : 1;
-    u32 keepRunning : 1;
-    u32 active : 1;
-    u32 disabled : 1;
-    u32 reserved31 : 1;
-    u32 work[7];
-    u16 key;
-    u8 ownerId;
-    u8 pokeId;
-};
-
-/* the head of btl_event_types.h's struct BtlEventFactorList */
-struct BtlEventFactorList {
-    u32 dispatchDepth;
-    struct BtlEventFactor *head;
-};
+#if __SIZEOF_POINTER__ > 4
+#undef gBtlEventFactorList
+#undef gBtlEventVarStack
+extern struct BtlEventFactorList bw_native_ov093_gBtlEventFactorList;
+extern struct BtlEventVarStack bw_native_ov093_gBtlEventVarStack;
+#define gBtlEventFactorList bw_native_ov093_gBtlEventFactorList
+#define gBtlEventVarStack bw_native_ov093_gBtlEventVarStack
+_Static_assert(sizeof(struct BtlEventFactorList) == 0x438, "LP64 BtlEventFactorList layout");
+_Static_assert(__builtin_offsetof(struct BtlEventFactorList, head) == 0x08, "LP64 BtlEventFactorList.head");
+_Static_assert(__builtin_offsetof(struct BtlEventFactorList, usedCount) == 0x10, "LP64 BtlEventFactorList.usedCount");
+_Static_assert(__builtin_offsetof(struct BtlEventFactorList, freePool) == 0x18, "LP64 BtlEventFactorList.freePool");
+#endif
 
 struct BtlServerFlow;
 
-typedef int s32;
-typedef long long s64;
-typedef __INTPTR_TYPE__ sptr;   /* (types.h: an address-sized integer off the DS) */
-
-#define BTL_EVENT_VAR_MAX 0x60
-
-/* btl_event_types.h */
-struct BtlEventVarStack {
-    u32 frameTop;
-    u16 keys[BTL_EVENT_VAR_MAX];
-    sptr values[BTL_EVENT_VAR_MAX];
-    u32 maxValues[BTL_EVENT_VAR_MAX];
-    u32 minValues[BTL_EVENT_VAR_MAX];
-    u8 modes[BTL_EVENT_VAR_MAX];
-};
-
-extern struct BtlEventFactorList gBtlEventFactorList;
-extern struct BtlEventVarStack gBtlEventVarStack;
+#if __SIZEOF_POINTER__ > 4
+_Static_assert(__builtin_offsetof(struct BtlEventFactorList, dispatchDepth) == 0x00, "LP64 BtlEventFactorList.dispatchDepth");
+_Static_assert(sizeof(struct BtlEventVarStack) == 0x728, "LP64 BtlEventVarStack layout");
+_Static_assert(__builtin_offsetof(struct BtlEventVarStack, keys) == 0x04, "LP64 BtlEventVarStack.keys");
+_Static_assert(__builtin_offsetof(struct BtlEventVarStack, values) == 0xC8, "LP64 BtlEventVarStack.values");
+_Static_assert(__builtin_offsetof(struct BtlEventVarStack, maxValues) == 0x3C8, "LP64 BtlEventVarStack.maxValues");
+_Static_assert(__builtin_offsetof(struct BtlEventVarStack, minValues) == 0x548, "LP64 BtlEventVarStack.minValues");
+_Static_assert(__builtin_offsetof(struct BtlEventVarStack, modes) == 0x6C8, "LP64 BtlEventVarStack.modes");
+#endif
 
 int BTL_EVENT_IsEventBlocked(struct BtlServerFlow *context, struct BtlEventFactor *target, int eventId);
 void BTL_EVENT_RemoveFactor(struct BtlEventFactor *factor);

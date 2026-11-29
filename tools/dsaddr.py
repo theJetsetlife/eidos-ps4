@@ -2194,6 +2194,23 @@ def native_defined_locals(source: str, path: str) -> str:
              "  monId = 0;\n  condition = 0;\n  state = 6;\n"
              "  if (targetSlot != 6)"),
         ),
+        "/src/game/ov114/dwci_nd.c": (
+            # HTTP request producers assign reasons 1, 2, or 3. A damaged or
+            # partially initialized request must report the module's generic
+            # connection failure instead of passing an indeterminate result
+            # to the completion callback.
+            ("                case 3:\n"
+             "                    result = DWCi_Ndi_response_contents(res, hrq) ? 0 : 3;\n"
+             "                    break;\n"
+             "                }",
+             "                case 3:\n"
+             "                    result = DWCi_Ndi_response_contents(res, hrq) ? 0 : 3;\n"
+             "                    break;\n"
+             "                default:\n"
+             "                    result = 3;\n"
+             "                    break;\n"
+             "                }"),
+        ),
     }
     for suffix, edits in replacements.items():
         if normalized.endswith(suffix):
@@ -3156,14 +3173,16 @@ def main(argv=None) -> int:
             "static struct BtlEventFactor gBtlEventFactorStorage[BTL_EVENT_FACTOR_MAX];")
         source = _need(source, "extern struct BtlEventFactorList gBtlEventFactorList;",
             "#undef gBtlEventFactorList\n"
-            "static struct BtlEventFactorList gBtlEventFactorList;")
+            "struct BtlEventFactorList bw_native_ov093_gBtlEventFactorList;\n"
+            "#define gBtlEventFactorList bw_native_ov093_gBtlEventFactorList")
         source = _need(source,
             "extern struct BtlEventFactor *gBtlEventFactorFreePool[BTL_EVENT_FACTOR_MAX];",
             "#undef gBtlEventFactorFreePool\n"
             "#define gBtlEventFactorFreePool (gBtlEventFactorList.freePool)")
         source = _need(source, "extern struct BtlEventVarStack gBtlEventVarStack;",
             "#undef gBtlEventVarStack\n"
-            "static struct BtlEventVarStack gBtlEventVarStack;")
+            "struct BtlEventVarStack bw_native_ov093_gBtlEventVarStack;\n"
+            "#define gBtlEventVarStack bw_native_ov093_gBtlEventVarStack")
     if (a.pointer_width and a.pointer_width > 4
             and src_path.replace("\\", "/").endswith("/src/game/ov093/btl_msg.c")):
         source = _need(source, "extern struct BtlMsgState gBtlMsgState;",

@@ -147,11 +147,13 @@ release head before future release operations.
   leaves SCFG clear, so `OS_IsRunOnTwl()` is false; if the local-camera branch
   is entered, `CTVT_CAMERA_Create` calls `OS_Terminate`. The no-signal branch
   is selected using network-idle state, while later camera operations and
-  teardown use that state rather than camera-pointer ownership. A safe fallback
-  must preserve child-heap and buffer ownership; simply returning null from
-  camera creation would leave invalid calls or mismatched cleanup. This
-  optional path was not run and has no implementation change. Natural battle
-  lifecycle remains the highest-priority gameplay investigation.
+  teardown use that state rather than camera-pointer ownership. The current
+  `patch_ov172_ctvt_camera_ps4.c` selects the original no-signal images on PS4,
+  records camera ownership in the existing alignment bytes, and guards camera
+  calls and child-heap cleanup consistently. It compiled and linked in the
+  full Orbis target with clean pinned Aletheia and SDK 12.508.041; runtime
+  reachability and teardown remain unverified. Natural battle lifecycle
+  remains the highest-priority gameplay investigation.
 - Natural wild encounter source tracing now follows the field's grid-event
   creator through encounter selection, battle task creation, field close,
   battle/result proc calls, and field reopen. The generic event/proc work uses

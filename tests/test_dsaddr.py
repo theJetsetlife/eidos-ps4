@@ -643,6 +643,16 @@ int main(void) {
             dsaddr.native_defined_locals(source, "/other/btl_server_flow.c"),
             source)
 
+    def test_native_download_callback_rejects_invalid_reason(self):
+        source = ("                case 3:\n"
+                  "                    result = DWCi_Ndi_response_contents(res, hrq) ? 0 : 3;\n"
+                  "                    break;\n"
+                  "                }\n")
+        native = dsaddr.native_defined_locals(
+            source, "/r/src/game/ov114/dwci_nd.c")
+        self.assertIn("default:\n                    result = 3;", native)
+        self.assertEqual(dsaddr.native_defined_locals(source, "/other.c"), source)
+
     def test_native_musical_camera_skips_missing_actor_target(self):
         if not CFG.aletheia_root:
             self.skipTest("requires the Aletheia source checkout")
@@ -1268,6 +1278,28 @@ class Lp64PathRules(unittest.TestCase):
         self.assertIn("u32 buf;", out)
         self.assertIn("(void **)out", out)
 
+    def test_battle_event_state_is_shared_across_native_translation_units(self):
+        src = ("extern struct BtlEventFactor gBtlEventFactorStorage[BTL_EVENT_FACTOR_MAX];\n"
+               "extern struct BtlEventFactorList gBtlEventFactorList;\n"
+               "extern struct BtlEventFactor *gBtlEventFactorFreePool[BTL_EVENT_FACTOR_MAX];\n"
+               "extern struct BtlEventVarStack gBtlEventVarStack;\n")
+        rc, out = self.run_tool("src/game/ov093/btl_event.c", src)
+        self.assertEqual(rc, 0)
+        self.assertIn("struct BtlEventFactorList bw_native_ov093_gBtlEventFactorList;", out)
+        self.assertIn("#define gBtlEventFactorList bw_native_ov093_gBtlEventFactorList", out)
+        self.assertIn("#define gBtlEventFactorFreePool (gBtlEventFactorList.freePool)", out)
+        self.assertIn("struct BtlEventVarStack bw_native_ov093_gBtlEventVarStack;", out)
+        self.assertNotIn("static struct BtlEventFactorList gBtlEventFactorList", out)
+        self.assertNotIn("static struct BtlEventVarStack gBtlEventVarStack", out)
+        legacy = ("extern struct BtlEventFactor gBtlEventFactorStorage[BTL_EVENT_FACTOR_MAX];\n"
+                  "extern struct BtlEventFactorList gBtlEventFactorList;\n"
+                  "extern struct BtlEventFactor *gBtlEventFactorFreePool[BTL_EVENT_FACTOR_MAX];\n"
+                  "extern struct BtlEventVarStack gBtlEventVarStack;\n")
+        rc, out = self.run_tool("src/game/ov093/btl_event.c", legacy, width=4)
+        self.assertEqual(rc, 0)
+        self.assertIn("extern struct BtlEventFactorList gBtlEventFactorList;", out)
+        self.assertIn("extern struct BtlEventVarStack gBtlEventVarStack;", out)
+
     def test_matched_heap_reporter_logs_before_legacy_queries(self):
         src = ("typedef unsigned int u32;\n"
                "void GFL_HEAP_ReportOutOfMemory(u32 heapId, u32 size, const char *site, int tag)\n"
@@ -1420,17 +1452,19 @@ class Lp64PathRules(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertNotIn("static struct FontState", out)
 
-    def test_battle_event_state_is_native_storage_owned_by_one_unit(self):
-        # btl_event.c's list and variable stack are two DS objects that
-        # native pointers enlarge; they become the unit's own storage.
+    def test_battle_event_state_is_native_storage_shared_with_patch_unit(self):
+        # Native event management and the replacement dispatcher must share
+        # the same LP64 objects rather than mixing native and DS storage.
         src = ("extern struct BtlEventFactor gBtlEventFactorStorage[BTL_EVENT_FACTOR_MAX];\n"
                "extern struct BtlEventFactorList gBtlEventFactorList;\n"
                "extern struct BtlEventFactor *gBtlEventFactorFreePool[BTL_EVENT_FACTOR_MAX];\n"
                "extern struct BtlEventVarStack gBtlEventVarStack;\n")
         rc, out = self.run_tool("src/game/ov093/btl_event.c", src)
         self.assertEqual(rc, 0)
-        self.assertIn("static struct BtlEventFactorList gBtlEventFactorList;", out)
-        self.assertIn("static struct BtlEventVarStack gBtlEventVarStack;", out)
+        self.assertIn("struct BtlEventFactorList bw_native_ov093_gBtlEventFactorList;", out)
+        self.assertIn("struct BtlEventVarStack bw_native_ov093_gBtlEventVarStack;", out)
+        self.assertIn("#define gBtlEventFactorList bw_native_ov093_gBtlEventFactorList", out)
+        self.assertIn("#define gBtlEventVarStack bw_native_ov093_gBtlEventVarStack", out)
 
 
 class LeftAlone(unittest.TestCase):

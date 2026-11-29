@@ -3081,6 +3081,45 @@ access, or gameplay test was performed. Physical USB import, game selection,
 the vertical presentation, White save/reload, and save durability remain
 unverified. Further package generation is deferred until the user gives
 notice.
+
+## 2026-11-29 — Synchronize battle-map worker completion
+
+The battle-map builder and field-map prebuild exchanged `done` through
+`volatile int` fields. The worker writes these flags while the game/frame
+thread polls them; `volatile` does not synchronize threads in C, so this was a
+data race and did not publish worker results with a defined memory ordering.
+Changed both completion fields to ordinary `int` and routed all completion
+reads and writes through the recursive `bw_shared_lock`/`bw_shared_unlock`
+pair. The game thread still joins before consuming or freeing worker-owned
+results, so the lock only publishes completion and the join remains the
+lifetime boundary.
+
+The changed `sdk/battle_view.c` compiled with the host C compiler using the
+existing C99 boot flags. The Orbis configuration does not include that unit:
+it is conditionally attached only when the SDL-backed `eidos_platform` target
+exists, and SDL is unavailable in the PS4 build. An initial all-overlay build
+also exposed a missing canonical DS register header in the separate C-Gear
+camera fallback patch; after adding `sdk_ioreg.h` there, the full Orbis target
+compiled and linked. No runtime, gameplay, test-suite, package, or console
+evidence was produced. This correction removes undefined completion-flag
+accesses from the host battle-map renderer; it does not establish native PS4
+battle-map correctness or natural battle progression.
+
+## 2026-11-29 — Restore register definitions to the C-Gear camera fallback
+
+The in-progress PS4 C-Gear no-camera fallback used `REG_BG3PA_ADDR` and the
+WIN0/WIN1 register addresses but did not include their owning header. Added the
+same `sdk_ioreg.h` include used by the original Aletheia `ctvt_camera.c`.
+This preserves the original DS register constants and leaves camera/heap
+ownership logic unchanged.
+
+The patch source compiled with Sony Orbis SDK 12.508.041 in the full
+`EIDOS_OVERLAYS=ALL` build against clean pinned Aletheia
+`995615a30f1b1d47109d435a7cb355983ec32e18`; all 973 matched overlay sources
+were included and `eidos_boot.elf` linked successfully (SHA-256
+`d5ab8ab7ca8c2880619e35c83b46bc283068cf207eb91bd46bcb7348a3566b39`). This is
+compile/link evidence only. The fallback remains runtime-unverified and does
+not establish whether the optional C-Gear path is reachable in ordinary use.
 # Native renderer default and emulator campaign reference (2026-11-29)
 
 Changed the PS4 boot selection so native GNMX 3D/2D is the default. The old
@@ -3255,3 +3294,42 @@ performed. The next useful evidence is a single authorized trace recording the
 field creator callback, returned event identity/sequence, selected setup
 fields, process pushes/status, and return to `FIELD_EVENT_CHECK_RunGrid` for
 both title variants.
+
+## 2026-11-29 — Check host natural-battle trace prerequisites
+
+Prepared an isolated profile using a copy of the supplied 512 KiB
+`pokeblack.sav` and launched the existing traced host binary with
+`EIDOS_EVENT_LOG`, `EIDOS_BATTLE_PROC_TRACE`, and `EIDOS_DEBUG_WHERE`. The
+binary refused to start before boot because the selected `--data-root`
+identifies Pokémon White while `--game black` was requested. The save copy
+remains isolated under `/tmp/eidos-natural-battle`; the source archive and
+installed extraction were not modified. No gameplay or battle trace occurred.
+The currently available host extraction cannot be used to validate the Black
+save; a matching Black extraction or a White save is needed for the next
+natural-transition trace.
+
+## 2026-11-29 — Unify LP64 battle event state across translation units
+
+The LP64 rewrite in `tools/dsaddr.py` had made `gBtlEventFactorList` and
+`gBtlEventVarStack` file-local to `btl_event.c`, while the replacement
+dispatcher in `patch_ov093_btl_event.c` used the generated DS-bound symbols.
+That violated the invariant that factor creation and event dispatch operate on
+the same list, and let `BTL_EVENT_MultiplyVar` address DS memory using native
+LP64 offsets. The rewrite now defines the two objects under port-owned external
+names and aliases the native source's original identifiers to them. The
+dispatcher switches to those names only on LP64; the 32-bit path is unchanged.
+Both translation units now include canonical `btl_event_types.h` types. Orbis
+compile-time assertions pin the LP64 list/stack sizes and every accessed field
+offset.
+
+The focused `Lp64PathRules.test_battle_event_state_is_shared_across_native_translation_units`
+regression passes for pointer widths 8 and 4. Both changed objects compile
+with Orbis SDK 12.508.041. `nm` reports the generated native object as the
+definition of both symbols and the patch object as their sole consumer. The
+existing Orbis ELF link command succeeds after regenerating `btl_event.c`
+with its original asm cut list; `nm -S eidos_boot.elf` reports one 0x438 list
+and one 0x728 stack under the shared names. Generic DS binding records remain
+in the overlay ELF but are not referenced from the dispatcher patch object.
+No focused event-handler execution or natural battle was run, so this closes
+the object ownership split but does not prove battle mechanics or campaign
+progression.

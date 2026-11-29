@@ -182,7 +182,7 @@ typedef struct BvJob {
     int trainer_id;                 /* the opponent's trainer number, 0 unknown */
     BmapPlaceSpec spec;
     int rc;
-    volatile int done;
+    int done;
     BwThread *thread;
     int reach;                      /* EIDOS_DEBUG_BMAP_AT: 0 the table, < 0 the
                                        spot as given, > 0 a search that far */
@@ -790,6 +790,27 @@ static void base_release(BvBase *b)
     }
 }
 
+/* Completion is shared with the game/frame thread.  volatile prevents some
+ * compiler elision but does not synchronize the worker's result fields with
+ * the reader.  Use the platform's shared recursive lock as the publication
+ * barrier; every result consumer joins before reading worker-owned outputs. */
+static int async_done(const int *done)
+{
+    int value;
+
+    bw_shared_lock();
+    value = *done;
+    bw_shared_unlock();
+    return value;
+}
+
+static void async_mark_done(int *done)
+{
+    bw_shared_lock();
+    *done = 1;
+    bw_shared_unlock();
+}
+
 static void job_main(void *arg)
 {
     BvJob *j = (BvJob *)arg;
@@ -802,7 +823,7 @@ static void job_main(void *arg)
         b = (BvBase *)calloc(1, sizeof *b);
         if (b == NULL) {
             j->rc = -1;
-            j->done = 1;
+            async_mark_done(&j->done);
             return;
         }
         bmap_set_wfbc(j->has_wfbc ? &j->wfbc : NULL);     /* else a full place */
@@ -820,7 +841,7 @@ static void job_main(void *arg)
             fprintf(stderr, "bmap: zone %u at %.0f %.0f: the map was not built (bmap_build: %d)\n", j->zone, (double)j->px,
                     (double)j->pz, j->rc);
             free(b);
-            j->done = 1;
+            async_mark_done(&j->done);
             return;
         }
         if (j->has_py) {
@@ -855,7 +876,7 @@ static void job_main(void *arg)
         fprintf(stderr, "bmap: zone %u: no memory for the battle's copy of the map\n", j->zone);
         free(p);
         j->rc = -1;
-        j->done = 1;
+        async_mark_done(&j->done);
         return;
     }
     p->base = b;
@@ -872,7 +893,7 @@ static void job_main(void *arg)
     if (getenv("BMAP_PLACE_LOG") != NULL) {
         fprintf(stderr, "bmap: ready in %.0f ms\n", 1000.0 * (double)(clock() - t_job) / CLOCKS_PER_SEC);
     }
-    j->done = 1;
+    async_mark_done(&j->done);
 }
 
 /* Black City and White Forest: the blocks the field built from the save
@@ -1443,7 +1464,7 @@ typedef struct BvWarm {
     unsigned zone;
     float px, pz;
     int season;
-    volatile int done;
+    int done;
     BwThread *thread;
 } BvWarm;
 static BvWarm *g_warm;
@@ -1466,7 +1487,7 @@ static void warm_main(void *arg)
     if (getenv("BMAP_PLACE_LOG") != NULL) {
         fprintf(stderr, "bmap: zone %u made ahead in %.0f ms\n", w->zone, 1000.0 * (double)(clock() - t0) / CLOCKS_PER_SEC);
     }
-    w->done = 1;
+    async_mark_done(&w->done);
 }
 
 /* The build ahead, when one runs: waited for and put away. */
@@ -1488,7 +1509,7 @@ static void warm_field(uintptr_t gd, unsigned zone)
     if (off < 0) {
         off = getenv("EIDOS_BMAP_NO_WARM") != NULL;
     }
-    if (g_warm != NULL && g_warm->done) {
+    if (g_warm != NULL && async_done(&g_warm->done)) {
         warm_wait();
     }
     if (off || zone == g_warm_zone || g_warm != NULL || g_job != NULL || !real_map() || !gptr_ok(gd)
@@ -1802,7 +1823,7 @@ static void ahead_field(uintptr_t gs, uintptr_t gd, uintptr_t fm)
         return;
     }
     if (g_warm != NULL) {
-        if (!g_warm->done) {
+        if (!async_done(&g_warm->done)) {
             return;                     /* (one map at a time: the next frame asks again) */
         }
         warm_wait();
@@ -1868,7 +1889,7 @@ static void battle_begin(uintptr_t eff)
             if (getenv("BMAP_PLACE_LOG") != NULL) {
                 if (why == NULL) {
                     fprintf(stderr, "bmap: the battle's map: the one started at the encounter, %u frames ago (%s)\n",
-                            (unsigned)(g_begin_frame - g_job->ahead_frame), g_job->done ? "ready" : "still at work");
+                            (unsigned)(g_begin_frame - g_job->ahead_frame), async_done(&g_job->done) ? "ready" : "still at work");
                 } else {
                     fprintf(stderr, "bmap: the battle's map: started again now: since the encounter, %s changed\n", why);
                 }
@@ -2651,7 +2672,7 @@ void __wrap_G3D_SYSTEM_DrawObject(void *obj, void *status)
         g_in_battle = 1;
         g_last_frame = now;
         mount_frame();
-        if (g_job != NULL && g_job->done) {
+        if (g_job != NULL && async_done(&g_job->done)) {
             job_finish();
         }
         if (kind == OBJ_FIELD) {

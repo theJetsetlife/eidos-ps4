@@ -264,11 +264,26 @@ function(eidos_overlays name)
         set(copy ${dir}/src/${rel})
         get_filename_component(src_dir "${src}" DIRECTORY)
         set(src_includes "${src_dir}")
-        if(rel STREQUAL "port/patch_ov194_namein_main.c" OR
-           rel STREQUAL "port/patch_ov094_btlv_input.c" OR
-           rel STREQUAL "port/patch_ov094_btlv_gauge.c" OR
-           rel STREQUAL "port/patch_ov094_btlv_ballbar.c")
-            list(APPEND src_includes "${A_ROOT}/src")
+        if(rel MATCHES "^port/patch_.*\\.c$")
+            # Patch units compile as separate translation units, so quoted
+            # includes are resolved from the patch file's directory instead
+            # of the matched game unit's directory. Give every patch the
+            # owning unit's directory plus src/ for project-rooted
+            # `game/...` includes. The `patches:` contract is validated by
+            # ovlink.py before this point.
+            file(STRINGS "${src}" patch_declarations
+                REGEX "^[ \t]*\\* patches:[ \t]+src/game/")
+            if(patch_declarations)
+                list(GET patch_declarations 0 patch_declaration)
+                string(REGEX MATCH "patches:[ \t]+([^ \t]+)"
+                    _patch_match "${patch_declaration}")
+                set(patched_source "${CMAKE_MATCH_1}")
+                get_filename_component(patched_source_dir
+                    "${A_ROOT}/${patched_source}" DIRECTORY)
+                list(APPEND src_includes
+                    "${A_ROOT}/src"
+                    "${patched_source_dir}")
+            endif()
         endif()
         # A src/game unit's copy has its asm bodies cut (docs/game-tree.md).
         set(cut_args)

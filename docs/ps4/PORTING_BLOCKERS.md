@@ -22,7 +22,13 @@ list reflects unresolved product blockers; historical build facts are in
    unverified. Natural encounter entry, player-controlled battle, capture/party
    updates, and field return still need evidence. The next focused trace should
    capture the first divergence across field-event, event-sequence and
-   proc-status transitions.
+   proc-status transitions. A separate P0 LP64 defect was confirmed in
+   `ov093`: native battle code populated private factor-list and variable-stack
+   objects while the replacement dispatcher read DS-bound objects. The
+   generator and dispatcher now share compiler-asserted canonical native
+   objects; both Orbis objects compile, and the full ELF link succeeds with
+   one object of each expected native size. Handler execution and natural
+   battle validation remain outstanding (see F1 in `AUDIT_REPORT.md`).
 2. **Native 3D/2D production renderer.** Release `c0ab099` selects
    the experimental native game snapshot path and GPU layer composition by
    default, with `--ps4-compat-renderer` retained as a diagnostic override.
@@ -131,9 +137,11 @@ list reflects unresolved product blockers; historical build facts are in
     DS register image and no initializer sets it. In overlay 172's C-Gear
     video chat, the local-camera branch can still call `CTVT_CAMERA_Create`,
     which terminates when TWL is unavailable; later camera operations also use
-    network-idle state rather than pointer ownership. A safe no-signal fallback
-    must account for child-heap and buffer cleanup. This optional path is
-    unrun and not established as generally reachable. The broader 72-name inventory also mixes
+    network-idle state rather than pointer ownership. The current PS4 patch
+    selects the original no-signal images and guards camera calls and child
+    heap cleanup with explicit view ownership; it now compiles and links in
+    the full Orbis target. This optional path remains runtime-unverified and
+    is not established as generally reachable. The broader 72-name inventory also mixes
     boot-defined symbols, trampolines, compile-time macros and unsupported
     service imports. No successful runtime path is inferred from the full
     link. Details and exact generated report path are in `ENGINEERING_LOG.md`.
