@@ -2303,6 +2303,171 @@ def native_lp64_pointer_arrays(source: str, path: str) -> str:
     return source
 
 
+def native_particle_callback_view(source: str, path: str,
+                                  pointer_width: int) -> str:
+    """Keep the DS Obj3D callback contract at the native particle boundary.
+
+    Native SPL emitters have widened list links and cannot be passed as the
+    old Obj3D layout. Give each native emitter a persistent Obj3D-shaped view;
+    callbacks keep using the game accessors while the native update loop
+    forwards motion and transform state to the actual SPL emitter.
+    """
+    if not pointer_width or pointer_width <= 4:
+        return source
+    path = path.replace("\\", "/")
+
+    if path.endswith("/src/game/arm9/particle.c"):
+        obj3d = (
+            "    void  (*callback)(void *, int);\n"
+            "    void   *userData;\n"
+            "};")
+        source = _need(
+            source, obj3d,
+            "    void  (*callback)(void *, int);\n"
+            "    void   *userData;\n"
+            "    struct SPLEmitter *native;\n"
+            "};\n"
+            "typedef char eidos_obj3d_blk_offset[__builtin_offsetof(struct Obj3D, blk) == 0x40 ? 1 : -1];\n"
+            "typedef char eidos_obj3d_emit_pos_offset[__builtin_offsetof(struct Obj3D, emitPos) == 0x4c ? 1 : -1];\n"
+            "typedef char eidos_obj3d_pos_offset[__builtin_offsetof(struct Obj3D, pos) == 0x58 ? 1 : -1];\n"
+            "typedef char eidos_obj3d_callback_offset[__builtin_offsetof(struct Obj3D, callback) == 0xb8 ? 1 : -1];\n\n"
+            "typedef char eidos_obj3d_block_ents_offset[__builtin_offsetof(struct Blk, ents) == 0x30 ? 1 : -1];\n"
+            "typedef char eidos_obj3d_inner_pos_offset[__builtin_offsetof(struct BlkInner, pos) == 4 ? 1 : -1];\n\n"
+            "extern void SPL_EMITTER_SetGamePosition(struct SPLEmitter *, const Vec3 *);")
+        source = _need(
+            source,
+            "    e->emitPos.z = q->z + e->blk->inner->pos.z;\n"
+            "}",
+            "    e->emitPos.z = q->z + e->blk->inner->pos.z;\n"
+            "#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4\n"
+            "    if (e->native != 0)\n"
+            "        SPL_EMITTER_SetGamePosition(e->native, &e->emitPos);\n"
+            "#endif\n"
+            "}")
+        return source
+
+    if not path.endswith("/src/game/arm9/spl_emitter.c"):
+        return source
+
+    emitter = (
+        "typedef struct SPLEmitter {\n"
+        "    struct SPLEmitter *next;")
+    source = _need(
+        source, emitter,
+        "typedef struct SPLCompatInner {\n"
+        "    u8 pad00[4];\n"
+        "    VecFx32 pos;\n"
+        "} SPLCompatInner;\n\n"
+        "typedef struct SPLCompatEnt {\n"
+        "    void *fn;\n"
+        "    void *data;\n"
+        "} SPLCompatEnt;\n\n"
+        "typedef struct SPLCompatBlock {\n"
+        "    SPLCompatInner *inner;\n"
+        "    SPLCompatEnt *optional[5];\n"
+        "    SPLCompatEnt *ents;\n"
+        "    u16 count;\n"
+        "} SPLCompatBlock;\n\n"
+        "typedef struct SPLCompatObj {\n"
+        "    void *next, *prev;\n"
+        "    struct { void *first; int count; void *last; } particles[2];\n"
+        "    SPLCompatBlock *blk;\n"
+        "    u8 pad24[4];\n"
+        "    VecFx32 emitPos;\n"
+        "    VecFx32 pos;\n"
+        "    u8 pad40[0x10];\n"
+        "    VecFx16 rot;\n"
+        "    u8 pad56[6];\n"
+        "    s32 scaleX, scaleY, offsetX, offsetY, angle;\n"
+        "    u16 alpha;\n"
+        "    u8 pad72[0x1e];\n"
+        "    void (*callback)(void *, int);\n"
+        "    void *userData;\n"
+        "    struct SPLEmitter *native;\n"
+        "} SPLCompatObj;\n"
+        "typedef char eidos_spl_compat_blk_offset[__builtin_offsetof(SPLCompatObj, blk) == 0x40 ? 1 : -1];\n"
+        "typedef char eidos_spl_compat_emit_pos_offset[__builtin_offsetof(SPLCompatObj, emitPos) == 0x4c ? 1 : -1];\n"
+        "typedef char eidos_spl_compat_pos_offset[__builtin_offsetof(SPLCompatObj, pos) == 0x58 ? 1 : -1];\n"
+        "typedef char eidos_spl_compat_rot_offset[__builtin_offsetof(SPLCompatObj, rot) == 0x74 ? 1 : -1];\n"
+        "typedef char eidos_spl_compat_scale_offset[__builtin_offsetof(SPLCompatObj, scaleX) == 0x80 ? 1 : -1];\n"
+        "typedef char eidos_spl_compat_callback_offset[__builtin_offsetof(SPLCompatObj, callback) == 0xb8 ? 1 : -1];\n"
+        "typedef char eidos_spl_compat_ents_offset[__builtin_offsetof(SPLCompatBlock, ents) == 0x30 ? 1 : -1];\n\n"
+        "typedef struct SPLEmitter {\n"
+        "    struct SPLEmitter *next;")
+    source = _need(
+        source,
+        "    union {\n"
+        "        u32 u32;\n"
+        "        u16 u16[2];\n"
+        "        u8 u8[4];\n"
+        "    } userData;\n"
+        "} SPLEmitter;",
+        "    union {\n"
+        "        u32 u32;\n"
+        "        u16 u16[2];\n"
+        "        u8 u8[4];\n"
+        "    } userData;\n"
+        "    SPLCompatObj gameObj;\n"
+        "    SPLCompatBlock gameBlock;\n"
+        "    SPLCompatInner gameInner;\n"
+        "} SPLEmitter;")
+    source = _need(
+        source,
+        "#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4\n"
+        "static fx16 SPL_TextureExtent(unsigned tiles, int flip)",
+        "#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4\n"
+        "static void SPLCompatSync(SPLEmitter *emitter)\n"
+        "{\n"
+        "    SPLCompatObj *obj = &emitter->gameObj;\n"
+        "    emitter->position = obj->emitPos;\n"
+        "    emitter->axis.x = (fx16)obj->rot.x;\n"
+        "    emitter->axis.y = (fx16)obj->rot.y;\n"
+        "    emitter->axis.z = (fx16)obj->rot.z;\n"
+        "    emitter->initAngle = (u16)obj->angle;\n"
+        "    emitter->misc.baseAlpha = (u8)obj->alpha;\n"
+        "    emitter->baseScale = (fx32)((((s64)emitter->resource->header->baseScale * obj->scaleX) >> 12) * obj->scaleY >> 12);\n"
+        "}\n\n"
+        "static void SPLCompatUpdate(SPLEmitter *emitter, enum SPLUpdateCallbackType type)\n"
+        "{\n"
+        "    SPLCompatObj *obj = &emitter->gameObj;\n"
+        "    if (type != SPL_CALLBACK_POST_UPDATE) return;\n"
+        "    if (obj->callback != NULL)\n"
+        "        obj->callback(obj, emitter->state.terminate ? 0 : 1);\n"
+        "    SPLCompatSync(emitter);\n"
+        "}\n\n"
+        "void SPL_EMITTER_SetGamePosition(SPLEmitter *emitter, const VecFx32 *position)\n"
+        "{\n"
+        "    emitter->position = *position;\n"
+        "}\n\n"
+        "static fx16 SPL_TextureExtent(unsigned tiles, int flip)")
+    source = _need(
+        source,
+        "    if (callback != NULL)\n"
+        "        callback(emitter);\n"
+        "    SPLList_PushFront(&heap->activeEmitters, (SPLNode *)emitter);",
+        "    emitter->gameObj.native = emitter;\n"
+        "    emitter->gameObj.blk = &emitter->gameBlock;\n"
+        "    emitter->gameObj.emitPos = emitter->position;\n"
+        "    emitter->gameObj.pos = emitter->position;\n"
+        "    emitter->gameObj.rot.x = (u16)emitter->axis.x;\n"
+        "    emitter->gameObj.rot.y = (u16)emitter->axis.y;\n"
+        "    emitter->gameObj.rot.z = (u16)emitter->axis.z;\n"
+        "    emitter->gameObj.scaleX = FX32_ONE;\n"
+        "    emitter->gameObj.scaleY = FX32_ONE;\n"
+        "    emitter->gameObj.angle = emitter->initAngle;\n"
+        "    emitter->gameObj.alpha = emitter->misc.baseAlpha;\n"
+        "    emitter->gameBlock.inner = &emitter->gameInner;\n"
+        "    emitter->gameInner.pos = header->emitterBasePos;\n"
+        "    emitter->gameBlock.ents = (SPLCompatEnt *)resource->behaviors;\n"
+        "    emitter->gameBlock.count = resource->behaviorCount;\n"
+        "    emitter->updateCallback = SPLCompatUpdate;\n"
+        "    if (callback != NULL)\n"
+        "        callback(&emitter->gameObj);\n"
+        "    SPLCompatSync(emitter);\n"
+        "    SPLList_PushFront(&heap->activeEmitters, (SPLNode *)emitter);")
+    return source
+
+
 def native_wordwin_thumb_row(source: str, path: str) -> str:
     """Define the row result for every thumb coordinate in the word window.
 
@@ -2764,6 +2929,7 @@ def main(argv=None) -> int:
     source = native_game_allocations(source, src_path)
     source = native_nns_cell_draw(source, src_path, a.pointer_width)
     source = native_nns_renderer_views(source, src_path, a.pointer_width)
+    source = native_particle_callback_view(source, src_path, a.pointer_width)
     source = native_variadic_abi(source, src_path)
     source = native_defined_locals(source, src_path)
     source = native_musical_camera_target(source, src_path)

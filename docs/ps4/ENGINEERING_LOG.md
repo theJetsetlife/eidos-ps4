@@ -2515,6 +2515,27 @@ into the existing platform library. These accessors make the compiled
 programs available to future native passes; the current renderer has not yet
 created or bound those passes.
 
+## 2026-11-28 — Preserve the battle particle callback ABI on LP64
+
+The existing host battle trace crashes in `PARTICLE_EMITTER_SetEmitPos` from
+`BTLV_EFFVM_ParticleStartCallback`. The pinned game source showed that the
+native `SPL_StartNativeEmitter` passed its widened `SPLEmitter *` directly to
+callbacks written against `Obj3D`; those types diverge after pointer-bearing
+emitter lists widen. The LP64 source rewrite now embeds an `Obj3D`-shaped view
+and its block/behavior view in each native emitter, passes that view to game
+callbacks, synchronizes callback motion and transform state into the native
+emitter after callback setup and each post-update, and routes `SetEmitPos`
+through the native emitter position. Compile-time offset checks guard the
+shared `Obj3D` and behavior-view fields. The four-byte pointer path is
+unchanged.
+
+The Sony Orbis compiler compiled the transformed `particle.c` and
+`spl_emitter.c` translation units as x86-64 objects. This is compile evidence
+only: no link, battle replay, PS4 run, or particle image validation was done.
+The native particle position/axis/angle/alpha/scale bridge is in place;
+offset semantics and complete effect rendering still need audit against the
+original battle resources and other callback consumers.
+
 ## 2026-11-28 — Native snapshot support for sky-only battle backdrops
 
 The shared `G3dBackdrop` contract defines `valid` with `scene == NULL` as a

@@ -4,15 +4,19 @@ Status at 2026-11-28 `release` checkpoint `fb1ebe342e60dfbd560e4857e61bc5277e666
 This list reflects current known product blockers; historical build facts are
 in `ENGINEERING_LOG.md`. Order follows dependencies and observed impact.
 
-1. **Battle initialization and lifecycle.** The user has reported a battle
-   failing to initialize. No verified root cause or correction is recorded at
-   this checkpoint. Trace transition state, battle overlay closure/dispatch,
-   native allocations and pointers, initialization order, and earliest logged
-   state divergence. Separate a real init failure from a rendering path that
-   cannot draw its backdrop. Do not replay the game to validate every source
-   edit; use existing traces, source-derived tests and a focused harness. A
-   hardware run is only needed if physical behavior remains the unresolved
-   proof gate.
+1. **Battle initialization and lifecycle.** Existing host battle trace
+   `eidos-codex-battle-only-probe6.log` reaches overlays 93–96 and faults in
+   `PARTICLE_EMITTER_SetEmitPos` during `BTLV_EFFVM_ParticleStartCallback`.
+   Source inspection confirmed that native LP64 `SPL_StartNativeEmitter`
+   passed a widened `SPLEmitter *` where callback code dereferences an
+   `Obj3D` with its own widened LP64 fields. The LP64 generator now supplies
+   a persistent compatible view, behavior block, and update bridge; Sony
+   compiler object builds passed for the transformed particle units. Runtime
+   battle initialization remains unverified, and the remaining battle
+   progression/return lifecycle is still open. Do not replay to validate each
+   source edit; use existing traces, source-derived layout checks, and focused
+   compiler evidence. A hardware run is only needed if physical behavior
+   remains the unresolved proof gate.
 2. **Native 3D/2D production renderer.** Current HEAD has an opt-in
    experimental game snapshot path and GPU layer composition, with eligible
    CPU rasterization/main-screen composition deferral and fallback. It is not
