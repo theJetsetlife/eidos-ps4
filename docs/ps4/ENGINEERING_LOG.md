@@ -2523,18 +2523,21 @@ native `SPL_StartNativeEmitter` passed its widened `SPLEmitter *` directly to
 callbacks written against `Obj3D`; those types diverge after pointer-bearing
 emitter lists widen. The LP64 source rewrite now embeds an `Obj3D`-shaped view
 and its block/behavior view in each native emitter, passes that view to game
-callbacks, synchronizes callback motion and transform state into the native
-emitter after callback setup and each post-update, and routes `SetEmitPos`
-through the native emitter position. Compile-time offset checks guard the
-shared `Obj3D` and behavior-view fields. The four-byte pointer path is
-unchanged.
+callbacks, maps callback fields to the corresponding native emitter state
+(position, velocity, axis, radius, length, velocity amplifiers, base scale,
+and particle lifetime), and synchronizes motion after callback setup and each
+post-update. Public effect handles now point to the view; effect deletion
+translates back to the native emitter. Compile-time offset checks guard the
+shared `Obj3D`, `SPLResource`, `SPLEmitter`, and behavior-view fields. The
+four-byte pointer path is unchanged.
 
 The Sony Orbis compiler compiled the transformed `particle.c` and
 `spl_emitter.c` translation units as x86-64 objects. This is compile evidence
 only: no link, battle replay, PS4 run, or particle image validation was done.
-The native particle position/axis/angle/alpha/scale bridge is in place;
-offset semantics and complete effect rendering still need audit against the
-original battle resources and other callback consumers.
+The callback field mapping follows shared DS offsets. The Sony compile checks
+cover the source layout, but battle runtime behavior, remaining callback
+consumers, and rendered particle output still need validation against original
+resources.
 
 ## 2026-11-28 — Native snapshot support for sky-only battle backdrops
 

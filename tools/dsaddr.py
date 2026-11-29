@@ -2309,8 +2309,8 @@ def native_particle_callback_view(source: str, path: str,
 
     Native SPL emitters have widened list links and cannot be passed as the
     old Obj3D layout. Give each native emitter a persistent Obj3D-shaped view;
-    callbacks keep using the game accessors while the native update loop
-    forwards motion and transform state to the actual SPL emitter.
+    public effect handles and callbacks use that view, while kill and update
+    paths translate to or synchronize the actual SPL emitter.
     """
     if not pointer_width or pointer_width <= 4:
         return source
@@ -2333,7 +2333,11 @@ def native_particle_callback_view(source: str, path: str,
             "typedef char eidos_obj3d_callback_offset[__builtin_offsetof(struct Obj3D, callback) == 0xb8 ? 1 : -1];\n\n"
             "typedef char eidos_obj3d_block_ents_offset[__builtin_offsetof(struct Blk, ents) == 0x30 ? 1 : -1];\n"
             "typedef char eidos_obj3d_inner_pos_offset[__builtin_offsetof(struct BlkInner, pos) == 4 ? 1 : -1];\n\n"
-            "extern void SPL_EMITTER_SetGamePosition(struct SPLEmitter *, const Vec3 *);")
+            "extern void SPL_EMITTER_SetGamePosition(struct SPLEmitter *, const Vec3 *);\n"
+            "static struct SPLEmitter *PARTICLE_GetNativeEmitterHandle(struct SPLEmitter *effect)\n"
+            "{\n"
+            "    return ((struct Obj3D *)effect)->native;\n"
+            "}")
         source = _need(
             source,
             "    e->emitPos.z = q->z + e->blk->inner->pos.z;\n"
@@ -2344,6 +2348,23 @@ def native_particle_callback_view(source: str, path: str,
             "        SPL_EMITTER_SetGamePosition(e->native, &e->emitPos);\n"
             "#endif\n"
             "}")
+        source = _need(
+            source,
+            "void PARTICLE_KillEffect(struct ParticleSys *sys, struct SPLEmitter *effect)\n",
+            "static struct SPLEmitter *PARTICLE_GetNativeEmitterHandle(struct SPLEmitter *effect);\n\n"
+            "void PARTICLE_KillEffect(struct ParticleSys *sys, struct SPLEmitter *effect)\n")
+        source = _need(
+            source,
+            "void PARTICLE_KillEffect(struct ParticleSys *sys, struct SPLEmitter *effect)\n"
+            "{\n"
+            "    SPL_EMITTER_FreeResource((char *)sys->engine, (char *)effect);",
+            "void PARTICLE_KillEffect(struct ParticleSys *sys, struct SPLEmitter *effect)\n"
+            "{\n"
+            "#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4\n"
+            "    if (effect != NULL && effect != (struct SPLEmitter *)-1)\n"
+            "        effect = PARTICLE_GetNativeEmitterHandle(effect);\n"
+            "#endif\n"
+            "    SPL_EMITTER_FreeResource((char *)sys->engine, (char *)effect);")
         return source
 
     if not path.endswith("/src/game/arm9/spl_emitter.c"):
@@ -2364,7 +2385,7 @@ def native_particle_callback_view(source: str, path: str,
         "} SPLCompatEnt;\n\n"
         "typedef struct SPLCompatBlock {\n"
         "    SPLCompatInner *inner;\n"
-        "    SPLCompatEnt *optional[5];\n"
+        "    void *optional[5];\n"
         "    SPLCompatEnt *ents;\n"
         "    u16 count;\n"
         "} SPLCompatBlock;\n\n"
@@ -2391,7 +2412,18 @@ def native_particle_callback_view(source: str, path: str,
         "typedef char eidos_spl_compat_rot_offset[__builtin_offsetof(SPLCompatObj, rot) == 0x74 ? 1 : -1];\n"
         "typedef char eidos_spl_compat_scale_offset[__builtin_offsetof(SPLCompatObj, scaleX) == 0x80 ? 1 : -1];\n"
         "typedef char eidos_spl_compat_callback_offset[__builtin_offsetof(SPLCompatObj, callback) == 0xb8 ? 1 : -1];\n"
-        "typedef char eidos_spl_compat_ents_offset[__builtin_offsetof(SPLCompatBlock, ents) == 0x30 ? 1 : -1];\n\n"
+        "typedef char eidos_spl_compat_ents_offset[__builtin_offsetof(SPLCompatBlock, ents) == 0x30 ? 1 : -1];\n"
+        "typedef char eidos_spl_header_pos_alias[__builtin_offsetof(SPLResourceHeader, emitterBasePos) == __builtin_offsetof(SPLCompatInner, pos) ? 1 : -1];\n"
+        "typedef char eidos_spl_header_ptr_alias[__builtin_offsetof(SPLResource, header) == __builtin_offsetof(SPLCompatBlock, inner) ? 1 : -1];\n"
+        "typedef char eidos_spl_scale_anim_alias[__builtin_offsetof(SPLResource, scaleAnim) == __builtin_offsetof(SPLCompatBlock, optional[0]) ? 1 : -1];\n"
+        "typedef char eidos_spl_color_anim_alias[__builtin_offsetof(SPLResource, colorAnim) == __builtin_offsetof(SPLCompatBlock, optional[1]) ? 1 : -1];\n"
+        "typedef char eidos_spl_alpha_anim_alias[__builtin_offsetof(SPLResource, alphaAnim) == __builtin_offsetof(SPLCompatBlock, optional[2]) ? 1 : -1];\n"
+        "typedef char eidos_spl_tex_anim_alias[__builtin_offsetof(SPLResource, texAnim) == __builtin_offsetof(SPLCompatBlock, optional[3]) ? 1 : -1];\n"
+        "typedef char eidos_spl_child_alias[__builtin_offsetof(SPLResource, childResource) == __builtin_offsetof(SPLCompatBlock, optional[4]) ? 1 : -1];\n"
+        "typedef char eidos_spl_behaviors_alias[__builtin_offsetof(SPLResource, behaviors) == __builtin_offsetof(SPLCompatBlock, ents) ? 1 : -1];\n"
+        "typedef char eidos_spl_behavior_count_alias[__builtin_offsetof(SPLResource, behaviorCount) == __builtin_offsetof(SPLCompatBlock, count) ? 1 : -1];\n"
+        "typedef char eidos_spl_behavior_callback_alias[__builtin_offsetof(SPLBehavior, applyFunc) == __builtin_offsetof(SPLCompatEnt, fn) ? 1 : -1];\n"
+        "typedef char eidos_spl_behavior_data_alias[__builtin_offsetof(SPLBehavior, object) == __builtin_offsetof(SPLCompatEnt, data) ? 1 : -1];\n\n"
         "typedef struct SPLEmitter {\n"
         "    struct SPLEmitter *next;")
     source = _need(
@@ -2410,22 +2442,54 @@ def native_particle_callback_view(source: str, path: str,
         "    SPLCompatObj gameObj;\n"
         "    SPLCompatBlock gameBlock;\n"
         "    SPLCompatInner gameInner;\n"
-        "} SPLEmitter;")
+        "} SPLEmitter;\n"
+        "typedef char eidos_spl_resource_alias[__builtin_offsetof(SPLEmitter, resource) == __builtin_offsetof(SPLCompatObj, blk) ? 1 : -1];\n"
+        "typedef char eidos_spl_position_alias[__builtin_offsetof(SPLEmitter, position) == __builtin_offsetof(SPLCompatObj, emitPos) ? 1 : -1];\n"
+        "typedef char eidos_spl_velocity_alias[__builtin_offsetof(SPLEmitter, velocity) == __builtin_offsetof(SPLCompatObj, pos) ? 1 : -1];\n"
+        "typedef char eidos_spl_axis_alias[__builtin_offsetof(SPLEmitter, axis) == __builtin_offsetof(SPLCompatObj, rot) ? 1 : -1];\n"
+        "typedef char eidos_spl_radius_alias[__builtin_offsetof(SPLEmitter, radius) == __builtin_offsetof(SPLCompatObj, scaleX) ? 1 : -1];\n"
+        "typedef char eidos_spl_length_alias[__builtin_offsetof(SPLEmitter, length) == __builtin_offsetof(SPLCompatObj, scaleY) ? 1 : -1];\n"
+        "typedef char eidos_spl_pos_amp_alias[__builtin_offsetof(SPLEmitter, initVelPositionAmplifier) == __builtin_offsetof(SPLCompatObj, offsetX) ? 1 : -1];\n"
+        "typedef char eidos_spl_axis_amp_alias[__builtin_offsetof(SPLEmitter, initVelAxisAmplifier) == __builtin_offsetof(SPLCompatObj, offsetY) ? 1 : -1];\n"
+        "typedef char eidos_spl_scale_alias[__builtin_offsetof(SPLEmitter, baseScale) == __builtin_offsetof(SPLCompatObj, angle) ? 1 : -1];\n"
+        "typedef char eidos_spl_lifetime_alias[__builtin_offsetof(SPLEmitter, particleLifeTime) == __builtin_offsetof(SPLCompatObj, alpha) ? 1 : -1];")
+    source = _need(
+        source,
+        "#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4\n"
+        "    return SPL_StartNativeEmitter((struct VramNodeHeap *)p, b, c, NULL);",
+        "#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4\n"
+        "    return SPLCompatHandle(SPL_StartNativeEmitter((struct VramNodeHeap *)p, b, c, NULL));")
+    source = _need(
+        source,
+        "#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4\n"
+        "    const VecFx32 position = { 0, 0, 0 };\n"
+        "    return SPL_StartNativeEmitter((struct VramNodeHeap *)p, b, &position, fn);",
+        "#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4\n"
+        "    const VecFx32 position = { 0, 0, 0 };\n"
+        "    return SPLCompatHandle(SPL_StartNativeEmitter((struct VramNodeHeap *)p, b, &position, fn));")
     source = _need(
         source,
         "#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4\n"
         "static fx16 SPL_TextureExtent(unsigned tiles, int flip)",
         "#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ > 4\n"
+        "static SPLEmitter *SPLCompatHandle(SPLEmitter *emitter)\n"
+        "{\n"
+        "    return emitter == NULL ? NULL : (SPLEmitter *)&emitter->gameObj;\n"
+        "}\n\n"
         "static void SPLCompatSync(SPLEmitter *emitter)\n"
         "{\n"
         "    SPLCompatObj *obj = &emitter->gameObj;\n"
         "    emitter->position = obj->emitPos;\n"
+        "    emitter->velocity = obj->pos;\n"
         "    emitter->axis.x = (fx16)obj->rot.x;\n"
         "    emitter->axis.y = (fx16)obj->rot.y;\n"
         "    emitter->axis.z = (fx16)obj->rot.z;\n"
-        "    emitter->initAngle = (u16)obj->angle;\n"
-        "    emitter->misc.baseAlpha = (u8)obj->alpha;\n"
-        "    emitter->baseScale = (fx32)((((s64)emitter->resource->header->baseScale * obj->scaleX) >> 12) * obj->scaleY >> 12);\n"
+        "    emitter->radius = obj->scaleX;\n"
+        "    emitter->length = obj->scaleY;\n"
+        "    emitter->initVelPositionAmplifier = obj->offsetX;\n"
+        "    emitter->initVelAxisAmplifier = obj->offsetY;\n"
+        "    emitter->baseScale = obj->angle;\n"
+        "    emitter->particleLifeTime = obj->alpha;\n"
         "}\n\n"
         "static void SPLCompatUpdate(SPLEmitter *emitter, enum SPLUpdateCallbackType type)\n"
         "{\n"
@@ -2448,16 +2512,23 @@ def native_particle_callback_view(source: str, path: str,
         "    emitter->gameObj.native = emitter;\n"
         "    emitter->gameObj.blk = &emitter->gameBlock;\n"
         "    emitter->gameObj.emitPos = emitter->position;\n"
-        "    emitter->gameObj.pos = emitter->position;\n"
+        "    emitter->gameObj.pos = emitter->velocity;\n"
         "    emitter->gameObj.rot.x = (u16)emitter->axis.x;\n"
         "    emitter->gameObj.rot.y = (u16)emitter->axis.y;\n"
         "    emitter->gameObj.rot.z = (u16)emitter->axis.z;\n"
-        "    emitter->gameObj.scaleX = FX32_ONE;\n"
-        "    emitter->gameObj.scaleY = FX32_ONE;\n"
-        "    emitter->gameObj.angle = emitter->initAngle;\n"
-        "    emitter->gameObj.alpha = emitter->misc.baseAlpha;\n"
+        "    emitter->gameObj.scaleX = emitter->radius;\n"
+        "    emitter->gameObj.scaleY = emitter->length;\n"
+        "    emitter->gameObj.offsetX = emitter->initVelPositionAmplifier;\n"
+        "    emitter->gameObj.offsetY = emitter->initVelAxisAmplifier;\n"
+        "    emitter->gameObj.angle = emitter->baseScale;\n"
+        "    emitter->gameObj.alpha = emitter->particleLifeTime;\n"
         "    emitter->gameBlock.inner = &emitter->gameInner;\n"
         "    emitter->gameInner.pos = header->emitterBasePos;\n"
+        "    emitter->gameBlock.optional[0] = resource->scaleAnim;\n"
+        "    emitter->gameBlock.optional[1] = resource->colorAnim;\n"
+        "    emitter->gameBlock.optional[2] = resource->alphaAnim;\n"
+        "    emitter->gameBlock.optional[3] = resource->texAnim;\n"
+        "    emitter->gameBlock.optional[4] = resource->childResource;\n"
         "    emitter->gameBlock.ents = (SPLCompatEnt *)resource->behaviors;\n"
         "    emitter->gameBlock.count = resource->behaviorCount;\n"
         "    emitter->updateCallback = SPLCompatUpdate;\n"
